@@ -73,8 +73,8 @@ were extracted from `folder.rs` so `FolderSource`/`ZipSource`/`RarSource` recogn
 identically. `enclosed_name` is the traversal/zip-slip guard rejecting absolute /
 root-or-prefix / any `..` paths, mirroring `zip`'s protection for RAR entries; `MAX_ENTRY_BYTES`
 lives here (neutral shared 500 MB archive-entry ceiling imported by
-both `zip.rs` and `rar.rs`). Filename ordering logic (`natural_cmp` and its helpers) was
-extracted to `ordering.rs` in #82. The pre-allocation bound (`INITIAL_READ_CAPACITY`,
+both `zip.rs` and `rar.rs`). Page sources share the `natural_path_cmp` comparator in
+`ordering.rs`. The pre-allocation bound (`INITIAL_READ_CAPACITY`,
 `initial_capacity`) and the post-materialization rejection (`reject_over_actual`) live here too —
 see the two paragraphs below.
 
@@ -101,12 +101,12 @@ bounds the blast radius — it is **not** parity with Zip/Folder. The format-spe
 
 ### ordering.rs
 
-`ordering.rs`. Shared numeric-aware natural-ordering comparator: `pub(crate) natural_cmp`
-plus private helpers `take_digits`/`cmp_numeric`. Numeric-aware so `vol 1 < vol 2 < vol 10`
-(digit runs are compared by numeric value, not lexicographically). Extracted from
-`page_source::entry_policy` (#82) so the comparator is reachable from both page-source filename
-sorting (`FolderSource`/`ZipSource`/`RarSource`) and `Library` book ordering — a private submodule
-helper in `entry_policy.rs` could not be reused across the crate.
+The library orders titles with `natural_cmp`, which compares digit runs by numeric value
+(`vol 2 < vol 10`) and breaks natural ties with the raw title. Folder, ZIP, and RAR
+page sources use `natural_path_cmp`. It splits paths on either slash style and compares
+each component with `natural_cmp`, so folders that differ in padding or case stay distinct.
+A shorter component sequence sorts before its extensions. Raw paths break ties when all
+components match.
 
 ### ArchiveLoader
 
