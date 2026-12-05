@@ -389,6 +389,46 @@ fn dispatch_decode_and_cache_stores_then_get_cached_hits() {
 }
 
 #[test]
+fn slow_foreground_decode_does_not_outrank_a_newer_request() {
+    let source = hooked(6);
+    let cache = ImageCache::new(source.clone(), CacheConfig::new(4, 1));
+    for index in [0, 4, 5] {
+        cache.inner.cache_decoded(index, sized_image(4));
+    }
+
+    let inner = Arc::downgrade(&cache.inner);
+    let newer_generation = Arc::new(OnceLock::new());
+    let recorded = Arc::clone(&newer_generation);
+    assert!(source
+        .hook
+        .set(Box::new(move |index| {
+            if index == 1 {
+                let inner = inner.upgrade().unwrap();
+                let newer = inner.request_prefetch(5, 1);
+                recorded.set(newer.generation).unwrap();
+                inner.prefetch_blocking(newer);
+            }
+        }))
+        .is_ok());
+
+    // The scoped pool joins its worker after the spawned prefetch completes.
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build_scoped(
+            |worker| worker.run(),
+            |pool| pool.install(|| cache.dispatch_handle().decode_and_cache(1).unwrap()),
+        )
+        .unwrap();
+
+    let latest = cache.inner.latest_request.load(Ordering::SeqCst);
+    let displayed_page_cached = cache.inner.cache.lock().unwrap().contains(&4);
+    assert_eq!(
+        (latest, displayed_page_cached),
+        (*newer_generation.get().unwrap(), true)
+    );
+}
+
+#[test]
 fn miss_reads_and_decodes() {
     let (src, reads) = counting(5);
     let cache = ImageCache::new(src, CacheConfig::new(50, 0));

@@ -513,12 +513,13 @@ read and again before decoding. If another reader has populated the cache by the
 worker inserts its result, `cache_decoded` reuses the existing `Arc`. Each successful path
 schedules neighbour prefetch.
 
-The calling thread assigns the request generation before spawning prefetch. The latest
-request promotes resident pages in its window before reserving uncached work and again
-after inserting decoded neighbours. Each pass promotes the farthest neighbours first,
-using ascending page index within each distance, then promotes the current page last.
-The reservation phase holds `cache` before taking `in_flight`. Reads and decodes run
-outside both locks.
+`get_cached` assigns the request generation on the calling thread, and `decode_and_cache`
+assigns it before its blocking read, so a slow foreground decode cannot outrank a newer
+request. The latest request promotes resident pages in its window before reserving
+uncached work and again after inserting decoded neighbours. Each pass promotes the
+farthest neighbours first, using ascending page index within each distance, then promotes
+the current page last. The reservation phase holds `cache` before taking `in_flight`.
+Reads and decodes run outside both locks.
 
 ### Verify trait thread-safety at compile time
 
