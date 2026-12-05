@@ -19,6 +19,9 @@ impl FsThumbStore {
     }
 }
 
+/// A pre-#846 single-hash desktop cover key (no `<path hash>-` prefix).
+const LEGACY_KEY: &str = "8888a774ce848046";
+
 mod props {
     use super::*;
     use proptest::prelude::*;
@@ -343,7 +346,7 @@ fn purge_book_keeps_other_books_legacy_and_foreign_files() {
     store.put(a_fp, ThumbSlot::Cover, 512, &image).unwrap();
     store.put(a_fp, ThumbSlot::Page(9), 200, &image).unwrap();
     store.put(b_fp, ThumbSlot::Cover, 512, &image).unwrap();
-    let legacy = dir.path().join("8888a774ce848046.qoi");
+    let legacy = dir.path().join(format!("{LEGACY_KEY}.qoi"));
     let foreign = dir.path().join("notes.txt");
     std::fs::write(&legacy, b"legacy").unwrap();
     std::fs::write(&foreign, b"notes").unwrap();
@@ -361,10 +364,10 @@ fn prune_evicts_legacy_names_before_live_entries() {
     let dir = tempdir().unwrap();
     let store = FsThumbStore::with_dir(dir.path().to_owned());
     let fp = store.fingerprint(&BookId::new("/books/a.cbz"));
-    let legacy = dir.path().join("8888a774ce848046.qoi");
+    let legacy = dir.path().join(format!("{LEGACY_KEY}.qoi"));
     let live = dir.path().join(ThumbSlot::Cover.file_name(fp, 512));
     let image = tiny_decoded_image();
-    store.put_by_key("8888a774ce848046", &image).unwrap();
+    store.put_by_key(LEGACY_KEY, &image).unwrap();
     back_date(&legacy, 24 * 60 * 60);
     store.put(fp, ThumbSlot::Cover, 512, &image).unwrap();
     let size = live.metadata().unwrap().len();

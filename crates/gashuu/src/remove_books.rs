@@ -722,10 +722,21 @@ mod tests {
         use crate::recording_thumb_store::{Call, RecordingThumbStore};
 
         let dir = tempfile::tempdir().unwrap();
-        let mut library = lib_with_three();
+        let library = lib_with_three();
         let a = BookId::new("/manga/a.cbz");
         let b = BookId::new("/manga/b.cbz");
-        library.set_page_count(&a, NonZeroUsize::new(3).unwrap());
+        // A has an unknown page count and B has a known count, so a purge
+        // gated on a known page count would fail this test.
+        assert_eq!(
+            library.book(&a).and_then(|bk| bk.page_count_opt()),
+            None,
+            "book A should have no recorded page count"
+        );
+        assert_eq!(
+            library.book(&b).and_then(|bk| bk.page_count_opt()),
+            Some(80),
+            "book B should have a recorded page count of 80"
+        );
         let mut selection = LibrarySelectionState::default();
         for id in [&a, &b, &BookId::new("/manga/absent.cbz")] {
             selection.insert(id.clone());
