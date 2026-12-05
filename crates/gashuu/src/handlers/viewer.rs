@@ -558,6 +558,7 @@ mod tests {
         let status = pages.reserve_missing_slots(4, false, Some((5, true)));
         assert!(status.trailing_reserved);
         assert!(!status.blocked_by_in_flight);
+        assert!(pages.reserve_dispatch(4));
     }
 
     #[test]
