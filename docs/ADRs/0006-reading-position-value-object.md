@@ -162,6 +162,9 @@ whole Update (#65) type-system lift, are unaffected.
 | Amendment, Accepted side effects, bullet 2 | Construction clamps a known-total position. | `last_viewed()` clamps the position on read. |
 | Decision 2 | "It is TRANSIENT" | Each `Book` stores a `ReadingProgress` and serializes its two components through `BookRecord`. |
 | Amendment, Accepted side effects, bullet 2 | "`Library::set_page_count` and `merge_group` also repair the persisted pair" | A count update keeps the recorded index. A merge keeps a single member's progress pair. |
+| Amendment, Shipped formulas | `current() = last_viewed.saturating_add(1)` | `current()` uses the clamped read, `last_viewed().saturating_add(1)`. For example, `ReadingProgress::new(40, nz(5)).current() == 5`. See "Amendment: clamp on read". |
+| Amendment, Shipped formulas | `fraction()` uses the raw `last_viewed` and returns `0.0` for a known one-page total. | Unknown totals yield `0.0`. Known one-page totals yield `1.0`. Other known totals use the clamped `last_viewed() / (total - 1)`. See "Amendment: clamp on read". |
+| Amendment, note after this table | Architecture is "already consistent with the formulas above". | The architecture entry reflects "Amendment: clamp on read". |
 | Update (#65), bullet 2 | `Book::page_count_opt()` is the public accessor | Callers use `book.progress().total()`. |
 | Previous amendment, after this table | The book accessor remained unchanged. | Issue [2/45] removed the forwarding accessor. |
 | Amendment: `Book` stores `ReadingProgress`, first paragraph | The constructor and setters clamp the stored index. | Construction stores the index verbatim. A count update keeps it. Recording the displayed resume page also keeps it. |
