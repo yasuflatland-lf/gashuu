@@ -549,6 +549,8 @@ mod props {
     }
 
     proptest! {
+        /// Returning to the starting spread mode, cover mode, and viewport
+        /// restores the spread the reader was on.
         #[test]
         fn prop_mode_round_trip_restores_the_spread(
             total in 1usize..=40,
@@ -572,6 +574,8 @@ mod props {
             prop_assert_eq!(nav.index(), initial_index);
         }
 
+        /// After each navigation or mode change, the visible spread contains
+        /// the anchor page and `index()` is a valid leading page.
         #[test]
         fn prop_anchor_stays_on_screen(
             total in 1usize..=40,

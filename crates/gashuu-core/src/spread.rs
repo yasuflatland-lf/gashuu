@@ -365,30 +365,26 @@ impl SpreadNavigation {
     /// Advance one spread, returning whether the index moved.
     #[allow(clippy::should_implement_trait)] // Domain navigation, not iterator consumption.
     pub fn next(&mut self) -> bool {
-        let Some(context) = self.context() else {
-            return false;
-        };
-        let current = self.index();
-        let next = context.next(current);
-        let moved = next != current;
-        if moved {
-            self.anchor = next;
-        }
-        moved
+        self.step_by(SpreadContext::next)
     }
 
     /// Retreat one spread, returning whether the index moved.
     pub fn prev(&mut self) -> bool {
+        self.step_by(SpreadContext::prev)
+    }
+
+    /// Move the anchor to the target leading page when the spread changes.
+    fn step_by(&mut self, step: fn(&SpreadContext, usize) -> usize) -> bool {
         let Some(context) = self.context() else {
             return false;
         };
-        let current = self.index();
-        let prev = context.prev(current);
-        let moved = prev != current;
-        if moved {
-            self.anchor = prev;
+        let current = context.normalize(self.anchor);
+        let target = step(&context, current);
+        if target == current {
+            return false;
         }
-        moved
+        self.anchor = target;
+        true
     }
 
     /// Set the spread mode, returning whether it changed.
@@ -441,10 +437,10 @@ impl SpreadNavigation {
     /// When the current spread contains the final page, persist that final page
     /// so a finished book reaches 100%; otherwise persist the spread leading.
     pub fn resume_index_to_persist(&self) -> usize {
-        let index = self.index();
         let Some(context) = self.context() else {
-            return index;
+            return 0;
         };
+        let index = context.normalize(self.anchor);
         let final_index = context.total - 1;
         let spread = context.spread_at(index);
         if spread.contains(final_index) {
