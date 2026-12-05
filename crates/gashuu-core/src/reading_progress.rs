@@ -6,8 +6,8 @@ use std::num::NonZeroUsize;
 /// How far a reader got in a book: the last-viewed resume page index
 /// and the known total page count (`None` = unknown). The carousel and resume
 /// logic use this value to derive the reading fraction and 1-based display page.
-/// Each [`crate::Book`] stores this
-/// value and persists its components as the flat `last_page` and `page_count` fields.
+/// Each [`crate::Book`] stores this value and persists its components as the
+/// flat `last_page` and `page_count` fields.
 ///
 /// Semantics note (load-bearing): `last_viewed` stores the *leading page of the
 /// last-viewed spread*, except that a spread containing the final page stores the

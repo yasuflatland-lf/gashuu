@@ -149,6 +149,10 @@ proptest! {
         let mut lib = Library::new();
         let ids = ["/m/A/0.cbz", "/m/A 2/1.cbz", "/m/b/2.cbz", "/m/absent.cbz"].map(BookId::new);
         let mut model = [(0, None); 3];
+        // The model's resume read: the recorded index clamped into a known total.
+        let clamp = |recorded: usize, total: Option<usize>| {
+            total.map_or(recorded, |count| recorded.min(count - 1))
+        };
         for id in &ids[..model.len()] {
             assert!(lib.add(id.clone(), title(id)).is_some());
         }
@@ -167,8 +171,7 @@ proptest! {
                 let old = (*recorded, *total);
                 match op {
                     ProgressOp::SetResume(_, page) => {
-                        let shown = total.map_or(*recorded, |count| (*recorded).min(count - 1));
-                        if page != shown {
+                        if page != clamp(*recorded, *total) {
                             *recorded = page;
                         }
                     }
@@ -184,7 +187,7 @@ proptest! {
 
             for (id, (recorded, total)) in ids.iter().zip(model) {
                 let progress = lib.book(id).unwrap().progress();
-                let expected = (total.map_or(recorded, |count| recorded.min(count - 1)), total);
+                let expected = (clamp(recorded, total), total);
                 prop_assert_eq!((progress.last_viewed(), progress.total().map(NonZeroUsize::get)), expected, "{:?} after {:?}", id, op);
             }
         }
