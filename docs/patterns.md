@@ -592,6 +592,8 @@ status line so the deletion or empty-book notice remains visible.
 
 ### Cover generations and cache hits
 
+A carousel rebuild resolves focus against the new visible rows before dispatching covers, so the focused book is requested first.
+
 `CoverController` calls `backend.cancel_covers()` before dispatching each generation.
 Its `ui_done` callbacks also check the epoch for cover and count results. The controller
 fetches the model and builds the `slint::Image` on the UI thread.

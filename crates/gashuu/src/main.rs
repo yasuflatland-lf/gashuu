@@ -60,8 +60,7 @@ mod window_state;
 
 pub(crate) use carousel_refresh::{
     apply_add_report, finalize_empty_book_rejected, finalize_remove, push_selection_toolbar_state,
-    refresh_library_carousel, snap_carousel_focus_to_last_opened, visible_index_to_id,
-    CarouselRefresh,
+    refresh_library_carousel, visible_index_to_id, CarouselFocus, CarouselRefresh,
 };
 use dialog_session::DialogSession;
 #[cfg(target_arch = "wasm32")]
@@ -468,10 +467,7 @@ fn run_app(
     wire_storage_status(&ui, &carousel, &settings, &settings_store);
     #[cfg(target_arch = "wasm32")]
     wire_startup_sweep(&ui, &carousel, importer.as_deref(), library_loaded);
-    refresh_library_carousel(&ui, &carousel, true);
-    // Continue reading: override the refresh's reset-to-0 with a one-shot snap to the
-    // last-read book's visible row (resolved through the empty-query visible set).
-    snap_carousel_focus_to_last_opened(&ui, &library, &search);
+    refresh_library_carousel(&ui, &carousel, CarouselFocus::LastOpened);
 
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -762,7 +758,7 @@ fn wire_storage_status(
                 ui.set_storage_protected(protection.into());
                 ui.set_storage_notice_text(notice.into());
                 ui.set_storage_notice_visible(visible);
-                refresh_library_carousel(&ui, &carousel, false);
+                refresh_library_carousel(&ui, &carousel, CarouselFocus::Keep);
             });
         }
     });
@@ -1214,7 +1210,7 @@ fn finalize_open(
                 }
                 // Page-count refresh, NOT a filter change: never reset the carousel's
                 // focused index (matches the old open-coded path).
-                refresh_library_carousel(ui, deps, false);
+                refresh_library_carousel(ui, deps, CarouselFocus::Keep);
             }
             thumbs.start(
                 ui.as_weak(),
@@ -1277,7 +1273,7 @@ fn apply_viewport(ui: &ViewerWindow, viewport: &ViewportState) {
 /// back, `last_opened` has changed but the bound rows have not. Rebuilding here
 /// re-derives those rows from the CURRENT library, restarting cover loading from
 /// the (already-warm) cache and re-applying the path-keyed selection — both
-/// handled inside the chokepoint, so neither flashes nor drops. We then snap the
+/// handled inside the chokepoint, so neither flashes nor drops. The rebuild sets the
 /// carousel focus to the last-read book so Return resumes it. This is a ONE-SHOT
 /// set at the entry moment, NOT a binding — after entry the user owns focus.
 fn go_to_library(ui: &ViewerWindow, nav: &RefCell<NavState>, deps: &CarouselRefresh) {
@@ -1286,11 +1282,8 @@ fn go_to_library(ui: &ViewerWindow, nav: &RefCell<NavState>, deps: &CarouselRefr
     // Clear status-text on entry: the Library strip renders it, so the Viewer's page
     // status would otherwise leak under the carousel. Add/save feedback is set AFTER.
     ui.set_status_text("".into());
-    // Rebuild so the model reflects the CURRENT `last_opened`, then override the
-    // reset-to-0 with the continue-reading snap (reset_focus=true: entry owns focus).
     deps.covers.resume();
-    refresh_library_carousel(ui, deps, true);
-    snap_carousel_focus_to_last_opened(ui, &deps.library, &deps.search);
+    refresh_library_carousel(ui, deps, CarouselFocus::LastOpened);
     // Restore keyboard focus to the carousel so its key seams work immediately.
     ui.invoke_focus_carousel();
 }
