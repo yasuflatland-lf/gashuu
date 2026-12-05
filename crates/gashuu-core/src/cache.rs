@@ -246,12 +246,17 @@ impl Inner {
         self.latest_request.load(Ordering::SeqCst) == request.generation
     }
 
-    /// Fire-and-forget background prefetch around `center` on the rayon pool.
+    /// Assign the generation for a cache hit and queue its prefetch.
     fn spawn_prefetch(self: &Arc<Self>, center: usize, radius: usize) {
         if radius == 0 {
             return;
         }
         let request = self.request_prefetch(center, radius);
+        self.spawn_request(request);
+    }
+
+    /// Queue prefetch with the generation assigned when the page was requested.
+    fn spawn_request(self: &Arc<Self>, request: PrefetchRequest) {
         let inner = Arc::clone(self);
         rayon::spawn(move || inner.prefetch_blocking(request));
     }
@@ -407,21 +412,23 @@ impl CacheDispatch {
 
     /// Read + decode page `index` on the calling thread, insert it into the
     /// shared cache, and warm neighbouring pages.
+    /// The prefetch generation is assigned before the cache lookup and blocking
+    /// read, so a slow foreground decode cannot supersede a newer request.
     pub fn decode_and_cache(&self, index: usize) -> Result<Arc<DecodedImage>, CoreError> {
-        if let Some(img) = self.cached(index) {
-            self.inner.spawn_prefetch(index, self.radius);
-            return Ok(img);
+        let request = (self.radius > 0).then(|| self.inner.request_prefetch(index, self.radius));
+        let img = match self.cached(index) {
+            Some(img) => img,
+            None => {
+                let bytes = self.read_raw(index)?;
+                match self.cached(index) {
+                    Some(img) => img,
+                    None => self.insert_decoded(index, decode(&bytes)?),
+                }
+            }
+        };
+        if let Some(request) = request {
+            self.inner.spawn_request(request);
         }
-
-        let bytes = self.read_raw(index)?;
-
-        if let Some(img) = self.cached(index) {
-            self.inner.spawn_prefetch(index, self.radius);
-            return Ok(img);
-        }
-
-        let img = self.insert_decoded(index, decode(&bytes)?);
-        self.inner.spawn_prefetch(index, self.radius);
         Ok(img)
     }
 }

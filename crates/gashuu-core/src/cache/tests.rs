@@ -1,6 +1,7 @@
 use super::*;
 use crate::page_source::PageEntry;
 use std::io::Cursor;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
@@ -66,6 +67,7 @@ fn counting(pages: usize) -> (Arc<dyn PageSource>, Arc<AtomicUsize>) {
 struct HookedSource {
     pages: usize,
     hook: OnceLock<Box<dyn Fn(usize) + Send + Sync>>,
+    fail_index: Option<usize>,
 }
 
 impl PageSource for HookedSource {
@@ -77,8 +79,33 @@ impl PageSource for HookedSource {
         if let Some(hook) = self.hook.get() {
             hook(index);
         }
-        Ok(tiny_png())
+        if Some(index) == self.fail_index {
+            Ok(vec![1, 2, 3])
+        } else {
+            Ok(tiny_png())
+        }
     }
+}
+
+fn hooked(pages: usize) -> Arc<HookedSource> {
+    Arc::new(HookedSource {
+        pages,
+        hook: OnceLock::new(),
+        fail_index: None,
+    })
+}
+
+/// Run one prefetch on a one-thread pool so its tasks run in FIFO queue order.
+fn prefetch_on_one_thread(cache: &ImageCache, center: usize, radius: usize) {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap()
+        .install(|| {
+            cache
+                .inner
+                .prefetch_blocking(request(cache, center, radius))
+        });
 }
 
 mod props {
@@ -362,6 +389,46 @@ fn dispatch_decode_and_cache_stores_then_get_cached_hits() {
 }
 
 #[test]
+fn slow_foreground_decode_does_not_outrank_a_newer_request() {
+    let source = hooked(6);
+    let cache = ImageCache::new(source.clone(), CacheConfig::new(4, 1));
+    for index in [0, 4, 5] {
+        cache.inner.cache_decoded(index, sized_image(4));
+    }
+
+    let inner = Arc::downgrade(&cache.inner);
+    let newer_generation = Arc::new(OnceLock::new());
+    let recorded = Arc::clone(&newer_generation);
+    assert!(source
+        .hook
+        .set(Box::new(move |index| {
+            if index == 1 {
+                let inner = inner.upgrade().unwrap();
+                let newer = inner.request_prefetch(5, 1);
+                recorded.set(newer.generation).unwrap();
+                inner.prefetch_blocking(newer);
+            }
+        }))
+        .is_ok());
+
+    // The scoped pool joins its worker after the spawned prefetch completes.
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build_scoped(
+            |worker| worker.run(),
+            |pool| pool.install(|| cache.dispatch_handle().decode_and_cache(1).unwrap()),
+        )
+        .unwrap();
+
+    let latest = cache.inner.latest_request.load(Ordering::SeqCst);
+    let displayed_page_cached = cache.inner.cache.lock().unwrap().contains(&4);
+    assert_eq!(
+        (latest, displayed_page_cached),
+        (*newer_generation.get().unwrap(), true)
+    );
+}
+
+#[test]
 fn miss_reads_and_decodes() {
     let (src, reads) = counting(5);
     let cache = ImageCache::new(src, CacheConfig::new(50, 0));
@@ -521,11 +588,27 @@ fn stale_request_reserves_and_reads_nothing() {
 }
 
 #[test]
+fn stale_request_with_resident_pages_promotes_nothing() {
+    let (source, reads) = counting(10);
+    let cache = ImageCache::new(source, CacheConfig::new(50, 3));
+    for index in [0, 1, 5] {
+        cache.inner.cache_decoded(index, sized_image(4));
+    }
+    let stale = request(&cache, 0, 3);
+    let _current = request(&cache, 5, 3);
+
+    cache.inner.prefetch_blocking(stale);
+
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+    assert!(cache.inner.in_flight.lock().unwrap().is_empty());
+    let store = cache.inner.cache.lock().unwrap();
+    let order: Vec<_> = store.lru.iter().map(|(&index, _)| index).collect();
+    assert_eq!(order, [5, 1, 0]);
+}
+
+#[test]
 fn prefetch_reserves_at_most_the_radius() {
-    let source = Arc::new(HookedSource {
-        pages: 100,
-        hook: OnceLock::new(),
-    });
+    let source = hooked(100);
     let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
     let reads = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&reads);
@@ -534,21 +617,14 @@ fn prefetch_reserves_at_most_the_radius() {
         .set(Box::new(move |index| recorded.lock().unwrap().push(index)))
         .is_ok());
 
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap()
-        .install(|| cache.inner.prefetch_blocking(request(&cache, 50, 3)));
+    prefetch_on_one_thread(&cache, 50, 3);
 
     assert_eq!(*reads.lock().unwrap(), [51, 49, 52]);
 }
 
 #[test]
 fn overlapping_prefetch_shares_the_radius() {
-    let source = Arc::new(HookedSource {
-        pages: 100,
-        hook: OnceLock::new(),
-    });
+    let source = hooked(100);
     let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
     let inner = Arc::downgrade(&cache.inner);
     let observations = Arc::new(Mutex::new(Vec::new()));
@@ -569,11 +645,7 @@ fn overlapping_prefetch_shares_the_radius() {
         }))
         .is_ok());
 
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap()
-        .install(|| cache.inner.prefetch_blocking(request(&cache, 5, 3)));
+    prefetch_on_one_thread(&cache, 5, 3);
 
     let observations = observations.lock().unwrap();
     let reads: Vec<_> = observations.iter().map(|&(index, _)| index).collect();
@@ -586,10 +658,7 @@ fn overlapping_prefetch_shares_the_radius() {
 
 #[test]
 fn finished_task_frees_its_reservation() {
-    let source = Arc::new(HookedSource {
-        pages: 100,
-        hook: OnceLock::new(),
-    });
+    let source = hooked(100);
     let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
     let inner = Arc::downgrade(&cache.inner);
     let reads = Arc::new(Mutex::new(Vec::new()));
@@ -610,21 +679,75 @@ fn finished_task_frees_its_reservation() {
         }))
         .is_ok());
 
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap()
-        .install(|| cache.inner.prefetch_blocking(request(&cache, 5, 3)));
+    prefetch_on_one_thread(&cache, 5, 3);
 
     assert_eq!(*reads.lock().unwrap(), [6, 4, 7]);
 }
 
 #[test]
+fn failed_task_frees_its_reservation() {
+    let mut source = hooked(100);
+    Arc::get_mut(&mut source).unwrap().fail_index = Some(6);
+    let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
+    let inner = Arc::downgrade(&cache.inner);
+    assert!(source
+        .hook
+        .set(Box::new(move |index| {
+            if index == 4 {
+                let inner = inner.upgrade().unwrap();
+                let reserved = inner.in_flight.lock().unwrap().contains(&6);
+                assert!(!reserved, "page 6's reservation should be released");
+            }
+        }))
+        .is_ok());
+
+    prefetch_on_one_thread(&cache, 5, 3);
+
+    assert!(cache.get_cached(6).is_none());
+}
+
+#[test]
+fn finished_task_reservation_reused_by_a_newer_request_survives_the_old_guard() {
+    let mut source = hooked(100);
+    Arc::get_mut(&mut source).unwrap().fail_index = Some(6);
+    let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
+    let inner = Arc::downgrade(&cache.inner);
+    assert!(source
+        .hook
+        .set(Box::new(move |index| {
+            if index == 4 {
+                // Simulate a newer request reserving page 6 after its task failed.
+                let inserted = inner.upgrade().unwrap().in_flight.lock().unwrap().insert(6);
+                assert!(inserted);
+            }
+        }))
+        .is_ok());
+
+    prefetch_on_one_thread(&cache, 5, 3);
+
+    assert_eq!(*cache.inner.in_flight.lock().unwrap(), HashSet::from([6]));
+}
+
+#[test]
+fn panicking_prefetch_task_leaves_no_reservation() {
+    let source = hooked(100);
+    let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
+    assert!(source
+        .hook
+        .set(Box::new(|index| {
+            assert_ne!(index, 4, "page 4 read panicked");
+        }))
+        .is_ok());
+
+    let result = catch_unwind(AssertUnwindSafe(|| prefetch_on_one_thread(&cache, 5, 3)));
+
+    assert!(result.is_err());
+    assert!(cache.inner.in_flight.lock().unwrap().is_empty());
+}
+
+#[test]
 fn prefetch_reads_pages_nearest_first() {
-    let source = Arc::new(HookedSource {
-        pages: 100,
-        hook: OnceLock::new(),
-    });
+    let source = hooked(100);
     let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
     let reads = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&reads);
@@ -633,21 +756,14 @@ fn prefetch_reads_pages_nearest_first() {
         .set(Box::new(move |index| recorded.lock().unwrap().push(index)))
         .is_ok());
 
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap()
-        .install(|| cache.inner.prefetch_blocking(request(&cache, 5, 3)));
+    prefetch_on_one_thread(&cache, 5, 3);
 
     assert_eq!(*reads.lock().unwrap(), [6, 4, 7]);
 }
 
 #[test]
 fn prefetched_page_is_cached_before_the_next_page_is_read() {
-    let source = Arc::new(HookedSource {
-        pages: 100,
-        hook: OnceLock::new(),
-    });
+    let source = hooked(100);
     let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
     let inner = Arc::downgrade(&cache.inner);
     let reads = Arc::new(Mutex::new(Vec::new()));
@@ -669,11 +785,7 @@ fn prefetched_page_is_cached_before_the_next_page_is_read() {
         }))
         .is_ok());
 
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap()
-        .install(|| cache.inner.prefetch_blocking(request(&cache, 5, 3)));
+    prefetch_on_one_thread(&cache, 5, 3);
 
     let observations: Vec<_> = reads
         .lock()
@@ -704,10 +816,7 @@ fn prefetch_keeps_the_center_most_recently_used() {
 
 #[test]
 fn prefetch_does_not_replace_a_page_cached_during_the_decode() {
-    let source = Arc::new(HookedSource {
-        pages: 100,
-        hook: OnceLock::new(),
-    });
+    let source = hooked(100);
     let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 0));
     let dispatch = Arc::new(cache.dispatch_handle());
     let dispatch_for_hook = Arc::downgrade(&dispatch);
