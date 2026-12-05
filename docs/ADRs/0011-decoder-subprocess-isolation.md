@@ -243,7 +243,6 @@ serving it requires no archive parser. If the shelf requests a count for that
 book, the count fails with `FormatDisabled`. The browser worker opens only ZIP
 archives for covers and counts.
 
-
 ## Note 2026-12-06: behaviour while Proposed (FD-16)
 
 No decoder runs in a subprocess yet. A panic inside a decoder job on rayon (`rayon::spawn`, with no `panic_handler` configured anywhere in `crates/`) aborts the whole process. The doc and code agree this is unimplemented; this is information, not a defect.

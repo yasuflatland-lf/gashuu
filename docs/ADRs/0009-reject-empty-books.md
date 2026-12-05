@@ -166,7 +166,6 @@ open. Closing alone left the outgoing book's view in the runtime, so that reconc
 per-book preferences into the global defaults. With the runtime restored to the global view, the
 reconciliation is a no-op.
 
-
 ## Amendment 2026-12-06: "clean open" means the container opened (FD-01, FD-02) and cover-time removal keeps the viewer (U-47)
 
 A clean open in Decision 2 means the archive container or folder opened. Per-entry skips do not make an open unclean: ZIP entries can be skipped for zip-slip, oversized content, encryption, unsupported compression methods, or `by_index` errors, and a RAR listing can be truncated by a corrupt header.

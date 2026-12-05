@@ -233,7 +233,6 @@ of which controls the user touched.
 - Existing full four-field overrides require no migration and receive no load-time rewrite. They
   narrow naturally to the fields that differ from global on their next leave point.
 
-
 ### Sub-amendment 2026-12-06: opening and closing the Library dialog may move the bookmark (FC-03)
 
 When an open book's spread or cover mode differs from the global mode, entering the Library, opening Settings, and closing it without changes re-normalizes the runtime position under the global layout and then the book's layout. The leave point saves that position, which can be up to two pages earlier.

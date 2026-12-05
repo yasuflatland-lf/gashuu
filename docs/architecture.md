@@ -129,7 +129,7 @@ Without the `rar` feature, both extension and magic-byte detection still recogni
 The path entry points are `open_with_policy(path, policy)`, `open_book(path, policy)`, and
 `probe_page_count_with_policy(path, policy)`; there are no policy-less path entry points.
 Safe Mode sets `allow_rar: false`, so these path entry points
-returns `CoreError::FormatDisabled` for RAR/CBR. See
+return `CoreError::FormatDisabled` for RAR/CBR. See
 [ADR-0011](ADRs/0011-decoder-subprocess-isolation.md) phase 1.
 
 `open_with_policy` also owns the admission gate: a path that is not valid UTF-8 is rejected with
