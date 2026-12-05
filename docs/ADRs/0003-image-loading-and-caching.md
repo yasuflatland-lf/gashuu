@@ -3,6 +3,7 @@
 - Status: Accepted
 - Decided: 2026-05-31 (transcribed: 2026-06-01)
 - Amendment (2026-11-23): Set the capacity floor to `2 * radius + 2` to hold the prefetch window and a double spread (F12). Corrected the resident memory bound (F10).
+- Amendment (2026-12-05): Derive the default byte budget as `CacheConfig::default_max_bytes(radius)`, 256 MiB at the default radius. Window residency is what matters; re-decoding takes about 10 to 20 ms off the UI thread.
 - Related: [ADR-0001](0001-gui-framework-slint.md) (native memory control), [ADR-0004](0004-archive-abstraction-and-extraction.md) (`PageSource`)
 
 ## Context
@@ -42,7 +43,7 @@ Use **lazy decode-on-demand plus background prefetch, fronted by a bounded LRU c
 ## Consequences
 
 ### Positive
-- The decoded-page cache evicts at the byte budget (`DEFAULT_MAX_BYTES` = 512 MiB, about 537 MB)
+- The decoded-page cache evicts at the byte budget (`DEFAULT_MAX_BYTES` = 256 MiB, about 268 MB at the default radius)
   or the page count ceiling (default 50), whichever binds first. If a single page exceeds the
   budget, the cache keeps that page alone, up to `MAX_PIXELS` × 4 bytes (512 MiB).
   In-flight prefetch decodes add up to `radius` pages outside the cache. The < 500 MB target

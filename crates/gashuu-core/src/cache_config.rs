@@ -13,10 +13,17 @@ pub const MAX_CACHE_CAPACITY: usize = 100;
 pub const MAX_PREFETCH_RADIUS: usize = 5;
 
 const _: () = assert!(CacheConfig::min_capacity(MAX_PREFETCH_RADIUS) <= MAX_CACHE_CAPACITY);
+const _: () = assert!(
+    DEFAULT_MAX_BYTES
+        >= CacheConfig::min_capacity(DEFAULT_PREFETCH_RADIUS) as u64 * REFERENCE_PAGE_BYTES
+);
 
-/// Default total decoded-page byte budget (512 MiB). Used by `CacheConfig::new`
-/// when no explicit budget is supplied via `with_max_bytes`.
-pub const DEFAULT_MAX_BYTES: u64 = 512 * 1024 * 1024;
+/// RGBA8 bytes of one 3840x2160 page. The default budget must hold a full
+/// prefetch window of pages this large.
+pub const REFERENCE_PAGE_BYTES: u64 = 3840 * 2160 * 4;
+
+/// Floor of the default decoded-page byte budget (256 MiB).
+pub const DEFAULT_MAX_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Hard lower bound for the decoded-page byte budget (64 MiB). `with_max_bytes`
 /// clamps to `[MIN_MAX_BYTES, u64::MAX]` so the budget can always hold at least
@@ -34,7 +41,7 @@ pub const MIN_MAX_BYTES: u64 = 64 * 1024 * 1024;
 ///
 /// The decoded-page cache evicts by two dimensions: the `capacity` count
 /// ceiling and `max_bytes`, the total decoded-byte budget. `new` keeps its
-/// two-argument signature and defaults `max_bytes` to `DEFAULT_MAX_BYTES`;
+/// two-argument signature and derives `max_bytes` from the prefetch radius;
 /// callers tune the budget with the chainable `with_max_bytes`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CacheConfig {
@@ -50,15 +57,26 @@ impl CacheConfig {
         2 * radius + 2
     }
 
+    /// Default byte budget for a (clamped) prefetch radius:
+    /// `max(DEFAULT_MAX_BYTES, min_capacity(radius) as u64 * REFERENCE_PAGE_BYTES)`.
+    pub const fn default_max_bytes(radius: usize) -> u64 {
+        let window_bytes = Self::min_capacity(radius) as u64 * REFERENCE_PAGE_BYTES;
+        if window_bytes > DEFAULT_MAX_BYTES {
+            window_bytes
+        } else {
+            DEFAULT_MAX_BYTES
+        }
+    }
+
     /// Clamp the capacity between the window floor and `MAX_CACHE_CAPACITY`.
     /// `radius` is clamped to `[0, MAX_PREFETCH_RADIUS]` (`0` disables prefetch).
-    /// `max_bytes` defaults to `DEFAULT_MAX_BYTES`; use `with_max_bytes` to change it.
+    /// `max_bytes` is derived from the clamped radius; use `with_max_bytes` to change it.
     pub fn new(capacity: usize, radius: usize) -> Self {
         let radius = radius.min(MAX_PREFETCH_RADIUS);
         Self {
             capacity: capacity.clamp(Self::min_capacity(radius), MAX_CACHE_CAPACITY),
             radius,
-            max_bytes: DEFAULT_MAX_BYTES,
+            max_bytes: Self::default_max_bytes(radius),
         }
     }
 
@@ -98,6 +116,45 @@ impl Default for CacheConfig {
 mod tests {
     use super::*;
 
+    #[test]
+    fn default_config_budget_is_256_mib() {
+        assert_eq!(CacheConfig::default().max_bytes(), 256 * 1024 * 1024);
+    }
+
+    #[test]
+    fn default_max_bytes_per_radius() {
+        for (radius, expected) in (0..=5).zip([
+            268_435_456,
+            268_435_456,
+            268_435_456,
+            268_435_456,
+            331_776_000,
+            398_131_200,
+        ]) {
+            assert_eq!(CacheConfig::default_max_bytes(radius), expected);
+        }
+    }
+
+    #[test]
+    fn default_budget_holds_a_full_window_of_reference_pages() {
+        for radius in 0..=MAX_PREFETCH_RADIUS {
+            assert!(
+                CacheConfig::default_max_bytes(radius)
+                    >= CacheConfig::min_capacity(radius) as u64 * REFERENCE_PAGE_BYTES
+            );
+        }
+    }
+
+    #[test]
+    fn with_max_bytes_overrides_the_derived_default() {
+        assert_eq!(
+            CacheConfig::new(8, 5)
+                .with_max_bytes(MIN_MAX_BYTES)
+                .max_bytes(),
+            MIN_MAX_BYTES
+        );
+    }
+
     mod props {
         use super::*;
         use proptest::prelude::*;
@@ -124,7 +181,7 @@ mod tests {
                 let config = CacheConfig::new(capacity, radius);
                 prop_assert_eq!(config.radius(), expected_radius);
                 prop_assert_eq!(config.capacity(), expected_capacity);
-                prop_assert_eq!(config.max_bytes(), DEFAULT_MAX_BYTES);
+                prop_assert_eq!(config.max_bytes(), CacheConfig::default_max_bytes(expected_radius));
 
                 let configured = config.with_max_bytes(bytes);
                 prop_assert_eq!(configured.max_bytes(), bytes.clamp(MIN_MAX_BYTES, u64::MAX));
