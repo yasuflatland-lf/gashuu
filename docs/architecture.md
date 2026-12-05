@@ -229,8 +229,8 @@ reading order, `is_double()` reports whether the spread shows two pages, and `co
 checks whether it shows that page. Pairing is independent of reading direction and page placement.
 
 `scrub_fraction_to_page(fraction, page_count, direction: ReadingDirection)` maps the on-screen
-scrub position to a raw page index. It reverses the fraction for right-to-left reading before
-`SpreadNavigation` resolves the page to a spread.
+scrub position to a raw page index. For right-to-left reading, it mirrors the rounded
+left-to-right index (`last - ltr`) before `SpreadNavigation` resolves the page to a spread.
 
 ### viewport
 

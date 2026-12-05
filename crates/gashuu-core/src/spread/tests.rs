@@ -483,6 +483,41 @@ mod props {
     use super::*;
     use proptest::prelude::*;
 
+    proptest! {
+        #[test]
+        fn prop_scrub_rtl_mirrors_ltr(count in 1usize..=5000, f in 0f32..=1.0) {
+            let ltr = scrub_fraction_to_page(f, count, Ltr);
+            let rtl = scrub_fraction_to_page(f, count, Rtl);
+            prop_assert_eq!(ltr + rtl, count - 1);
+        }
+
+        #[test]
+        fn prop_scrub_rtl_mirrors_ltr_at_half_steps(count in 2usize..=500, k_seed in any::<usize>()) {
+            let last = count - 1;
+            let k = k_seed % (2 * last + 1);
+            let f = k as f32 / (2 * last) as f32;
+            let ltr = scrub_fraction_to_page(f, count, Ltr);
+            let rtl = scrub_fraction_to_page(f, count, Rtl);
+            prop_assert_eq!(ltr + rtl, last);
+        }
+
+        #[test]
+        fn prop_scrub_is_monotone_and_in_range(count in 1usize..=5000, a in 0f32..=1.0, b in 0f32..=1.0) {
+            let lo = a.min(b);
+            let hi = a.max(b);
+            let ltr = |f| scrub_fraction_to_page(f, count, Ltr);
+            let rtl = |f| scrub_fraction_to_page(f, count, Rtl);
+            prop_assert!(ltr(lo) <= ltr(hi));
+            prop_assert!(rtl(lo) >= rtl(hi));
+            prop_assert!(ltr(hi) < count);
+            prop_assert!(rtl(lo) < count);
+            prop_assert_eq!(ltr(0.0), 0);
+            prop_assert_eq!(ltr(1.0), count - 1);
+            prop_assert_eq!(rtl(0.0), count - 1);
+            prop_assert_eq!(rtl(1.0), 0);
+        }
+    }
+
     #[derive(Debug, Clone, Copy)]
     enum ModeOp {
         SetSpread(SpreadMode),
@@ -1217,6 +1252,12 @@ fn navigation_set_auto_uses_current_viewport() {
 }
 
 #[test]
+fn scrub_rtl_mirrors_ltr_at_the_half_step_of_two_pages() {
+    assert_eq!(scrub_fraction_to_page(0.5, 2, Ltr), 1);
+    assert_eq!(scrub_fraction_to_page(0.5, 2, Rtl), 0);
+}
+
+#[test]
 fn scrub_fraction_zero_count_is_zero_guard() {
     assert_eq!(scrub_fraction_to_page(0.0, 0, Ltr), 0);
     assert_eq!(scrub_fraction_to_page(0.5, 0, Ltr), 0);
@@ -1231,10 +1272,10 @@ fn scrub_fraction_ltr_maps_ends_and_midpoint() {
 }
 
 #[test]
-fn scrub_fraction_rtl_inverts_fraction() {
+fn scrub_fraction_rtl_mirrors_the_track() {
     assert_eq!(scrub_fraction_to_page(0.0, 10, Rtl), 9);
     assert_eq!(scrub_fraction_to_page(1.0, 10, Rtl), 0);
-    assert_eq!(scrub_fraction_to_page(0.5, 10, Rtl), 5);
+    assert_eq!(scrub_fraction_to_page(0.5, 10, Rtl), 4);
 }
 
 #[test]
@@ -1260,12 +1301,12 @@ fn scrub_fraction_clamps_out_of_range_input() {
 }
 
 #[test]
-fn scrub_fraction_rounds_half_up_at_exact_half_step() {
+fn scrub_fraction_ties_go_to_the_screen_right_page() {
     assert_eq!(scrub_fraction_to_page(0.125, 5, Ltr), 1);
     assert_eq!(scrub_fraction_to_page(0.375, 5, Ltr), 2);
     assert_eq!(scrub_fraction_to_page(0.124, 5, Ltr), 0);
-    assert_eq!(scrub_fraction_to_page(0.875, 5, Rtl), 1);
-    assert_eq!(scrub_fraction_to_page(0.625, 5, Rtl), 2);
+    assert_eq!(scrub_fraction_to_page(0.875, 5, Rtl), 0);
+    assert_eq!(scrub_fraction_to_page(0.625, 5, Rtl), 1);
 }
 
 #[test]
@@ -1275,8 +1316,9 @@ fn scrub_fraction_non_finite_single_page_is_zero() {
 }
 
 #[test]
-fn scrub_fraction_odd_span_rtl_half_step_rounds_half_up() {
-    assert_eq!(scrub_fraction_to_page(0.5, 4, Rtl), 2);
+fn scrub_fraction_odd_span_rtl_half_step_mirrors_ltr() {
+    assert_eq!(scrub_fraction_to_page(0.5, 4, Ltr), 2);
+    assert_eq!(scrub_fraction_to_page(0.5, 4, Rtl), 1);
 }
 
 #[test]

@@ -467,7 +467,8 @@ impl SpreadNavigation {
 /// 1.0 = screen-right edge) to a 0-based RAW page index. Pure and total: clamps
 /// the fraction to `[0, 1]` (a non-finite input clamps to 0), guards
 /// `page_count == 0` (returns 0), and rounds to the nearest page using the last
-/// index (`page_count - 1`) as the span so BOTH ends are reachable.
+/// index (`page_count - 1`) as the span. The RTL result is the last index minus
+/// the rounded LTR index, so ties go to the screen-right page in both directions.
 ///
 /// With `ReadingDirection::Rtl`, the screen-left edge maps to the last page
 /// and the screen-right edge to the first. With `ReadingDirection::Ltr`, the
@@ -489,15 +490,12 @@ pub fn scrub_fraction_to_page(
     } else {
         0.0
     };
-    let f = match direction {
-        ReadingDirection::Ltr => f,
-        ReadingDirection::Rtl => 1.0 - f,
-    };
     let last = page_count - 1;
-    // Round half-up: +0.5 then floor (via `as usize` truncation on a non-negative
-    // value). `last` fits f32 exactly for any realistic page count.
-    let scaled = (f * last as f32 + 0.5) as usize;
-    scaled.min(last)
+    let ltr = ((f * last as f32 + 0.5) as usize).min(last);
+    match direction {
+        ReadingDirection::Ltr => ltr,
+        ReadingDirection::Rtl => last - ltr,
+    }
 }
 
 #[cfg(test)]
