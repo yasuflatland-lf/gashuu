@@ -14,7 +14,7 @@ use gashuu_core::{
     COVER_MAX_SIDE,
 };
 use slint::{Model, VecModel};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -74,12 +74,20 @@ pub(crate) fn prioritize_by_focus(
     requests
 }
 
+/// Whether cover requests may be dispatched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CoverStream {
+    Active,
+    Suspended,
+}
+
 /// Keeps each carousel refresh's callbacks tied to its own rows.
 pub struct CoverController {
     backend: Rc<dyn BookBackend>,
     settings: Rc<RefCell<Settings>>,
     epoch: Arc<AtomicUsize>,
     prefetch: PageCountPrefetch,
+    stream: Cell<CoverStream>,
 }
 
 /// Purge the current cover and return its fingerprint for any strip cleanup.
@@ -145,7 +153,24 @@ impl CoverController {
             settings,
             epoch: Arc::new(AtomicUsize::new(0)),
             prefetch: PageCountPrefetch::new(),
+            stream: Cell::new(CoverStream::Active),
         }
+    }
+
+    /// Stop cover work: mark the stream suspended, cancel the backend's
+    /// pending cover requests and advance the epoch so late deliveries
+    /// are dropped. Idempotent.
+    pub fn suspend(&self) {
+        if self.stream.replace(CoverStream::Suspended) == CoverStream::Active {
+            self.backend.cancel_covers();
+            self.epoch.fetch_add(1, Relaxed);
+        }
+    }
+
+    /// Allow cover requests again. Dispatches nothing by itself: the
+    /// caller's next `start` does.
+    pub fn resume(&self) {
+        self.stream.set(CoverStream::Active);
     }
 
     fn request_cover(
@@ -222,6 +247,10 @@ impl CoverController {
         self.prefetch.apply(library, library_store);
         self.backend.cancel_covers();
         let my_epoch = self.epoch.fetch_add(1, Relaxed) + 1;
+        if self.stream.get() == CoverStream::Suspended {
+            tracing::debug!(dispatched = 0, "cover loading dispatched");
+            return;
+        }
         if ui_weak.upgrade().is_none() {
             return;
         }
@@ -456,20 +485,32 @@ mod tests {
 
     #[test]
     fn start_persists_previously_resolved_counts_before_cancelling() {
+        assert_start_persists_resolved_counts(false);
+    }
+
+    #[test]
+    fn start_while_suspended_still_persists_resolved_counts() {
+        assert_start_persists_resolved_counts(true);
+    }
+
+    fn assert_start_persists_resolved_counts(suspended: bool) {
         use gashuu_core::{BlobStore, LibraryStore};
 
         // The store observes the fake's call log at the instant the library is saved.
         thread_local! {
             static BACKEND: Rc<FakeBackend> = FakeBackend::new();
         }
-        #[derive(Debug, Default)]
-        struct Saves(AtomicUsize);
+        #[derive(Debug)]
+        struct Saves {
+            writes: AtomicUsize,
+            expected_calls: Vec<Call>,
+        }
         impl BlobStore for Saves {
             fn write_atomic(&self, _: &str, bytes: &[u8]) -> Result<(), CoreError> {
-                BACKEND.with(|backend| assert!(backend.calls().is_empty()));
+                BACKEND.with(|backend| assert_eq!(backend.calls(), self.expected_calls));
                 let saved = Library::from_json(std::str::from_utf8(bytes).unwrap())?;
                 assert_eq!(saved.books()[0].page_count_opt(), Some(1));
-                self.0.fetch_add(1, Relaxed);
+                self.writes.fetch_add(1, Relaxed);
                 Ok(())
             }
 
@@ -485,7 +526,15 @@ mod tests {
         let fake = BACKEND.with(Rc::clone);
         let controller =
             CoverController::new(fake.clone(), Rc::new(RefCell::new(Settings::default())));
-        let saves = Arc::new(Saves::default());
+        let mut expected_calls = Vec::new();
+        if suspended {
+            controller.suspend();
+            expected_calls.push(Call::CancelCovers);
+        }
+        let saves = Arc::new(Saves {
+            writes: AtomicUsize::new(0),
+            expected_calls: expected_calls.clone(),
+        });
         let store = Rc::new(Some(LibraryStore::with_blob_store(saves.clone())));
         let library = RefCell::new(Library::new());
         let id = req(0).id;
@@ -499,8 +548,9 @@ mod tests {
         );
         controller.start(slint::Weak::default(), &library, &store, vec![]);
         assert_eq!(library.borrow().books()[0].page_count_opt(), Some(1));
-        assert_eq!(saves.0.load(Relaxed), 1);
-        assert_eq!(fake.calls(), [Call::CancelCovers]);
+        assert_eq!(saves.writes.load(Relaxed), 1);
+        expected_calls.push(Call::CancelCovers);
+        assert_eq!(fake.calls(), expected_calls);
     }
 
     fn start_cover(ui: &ViewerWindow) -> (Rc<FakeBackend>, CoverController) {
@@ -517,6 +567,70 @@ mod tests {
             vec![request],
         );
         (fake, controller)
+    }
+
+    #[test]
+    fn suspend_cancels_covers_and_drops_late_deliveries() {
+        let ui = test_window();
+        let (fake, controller) = start_cover(&ui);
+        // Model a completion that has already passed the backend generation check.
+        let (on_cover, _) = fake.take_cover(0);
+        controller.suspend();
+        on_cover(Ok(cover_image()));
+        assert!(!ui.get_carousel_items().row_data(0).unwrap().cover_loaded);
+        assert_eq!(fake.calls().last(), Some(&Call::CancelCovers));
+    }
+
+    fn start_pair(controller: &CoverController, ui: &ViewerWindow) {
+        controller.start(
+            ui.as_weak(),
+            &RefCell::new(Library::new()),
+            &Rc::new(None),
+            prioritize_by_focus(vec![req(0), req(1)], 1),
+        );
+    }
+
+    #[test]
+    fn start_while_suspended_requests_no_covers() {
+        let ui = test_window();
+        let fake = FakeBackend::new();
+        let controller = CoverController::new(fake.clone(), Default::default());
+        controller.suspend();
+        start_pair(&controller, &ui);
+        assert_eq!(fake.calls(), [Call::CancelCovers, Call::CancelCovers]);
+    }
+
+    #[test]
+    fn resume_then_start_requests_covers_again() {
+        let ui = test_window();
+        let fake = FakeBackend::new();
+        let controller = CoverController::new(fake.clone(), Default::default());
+        controller.suspend();
+        controller.resume();
+        assert_eq!(fake.calls(), [Call::CancelCovers]);
+        start_pair(&controller, &ui);
+        let ids: Vec<_> = fake
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                Call::Cover { id, .. } => Some(id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids, [req(1).id, req(0).id]);
+    }
+
+    #[test]
+    fn suspend_is_idempotent() {
+        let ui = test_window();
+        let fake = FakeBackend::new();
+        let controller = CoverController::new(fake.clone(), Default::default());
+        controller.suspend();
+        controller.suspend();
+        assert_eq!(fake.calls(), [Call::CancelCovers]);
+        controller.resume();
+        start_pair(&controller, &ui);
+        assert!(matches!(fake.calls().last(), Some(Call::Cover { .. })));
     }
 
     fn cover_image() -> Arc<DecodedImage> {

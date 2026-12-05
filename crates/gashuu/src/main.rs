@@ -1265,6 +1265,7 @@ fn go_to_library(ui: &ViewerWindow, nav: &RefCell<NavState>, deps: &CarouselRefr
     ui.set_status_text("".into());
     // Rebuild so the model reflects the CURRENT `last_opened`, then override the
     // reset-to-0 with the continue-reading snap (reset_focus=true: entry owns focus).
+    deps.covers.resume();
     refresh_library_carousel(ui, deps, true);
     snap_carousel_focus_to_last_opened(ui, &deps.library, &deps.search);
     // Restore keyboard focus to the carousel so its key seams work immediately.
@@ -1274,9 +1275,15 @@ fn go_to_library(ui: &ViewerWindow, nav: &RefCell<NavState>, deps: &CarouselRefr
 /// Switch the app to the Viewer and sync the UI's `screen` property. The single
 /// chokepoint for "go to Viewer"; restores focus to the page area so keyboard
 /// navigation keeps working.
-fn go_to_viewer(ui: &ViewerWindow, nav: &RefCell<NavState>) {
+fn go_to_viewer(
+    ui: &ViewerWindow,
+    nav: &RefCell<NavState>,
+    covers: &cover_loader::CoverController,
+) {
     nav.borrow_mut().to_viewer();
     ui.set_screen(screen_to_index(nav.borrow().screen()));
+    covers.suspend();
+    carousel::release_carousel_covers(ui);
     ui.invoke_focus_pages();
 }
 
