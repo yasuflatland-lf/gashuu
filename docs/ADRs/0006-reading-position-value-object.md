@@ -164,6 +164,9 @@ whole Update (#65) type-system lift, are unaffected.
 | Update (#65), bullet 2 | `Book::page_count_opt()` is the public accessor | Callers use `book.progress().total()`. |
 | Previous amendment, after this table | The book accessor remained unchanged. | Issue [2/45] removed the forwarding accessor. |
 
+`Book::page_count_opt() -> Option<usize>` (Update #65, bullet 2) is UNCHANGED and still correct
+(`crates/gashuu-core/src/library.rs:120`).
+
 See [architecture.md](../architecture.md), "reading_progress", for the as-built module entry
 (already consistent with the formulas above).
 
