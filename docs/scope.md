@@ -31,7 +31,7 @@ guidance about eviction, quota and adding the app to the Home Screen.
 
 ### Cache and prefetch
 
-- Desktop caches up to `DEFAULT_CAPACITY` = 50 decoded pages by default, within a 512 MiB budget (`DEFAULT_MAX_BYTES`). Capacity is at least `2 × radius + 2`. Background prefetch defaults to ±3 pages (`DEFAULT_PREFETCH_RADIUS`).
+- Desktop caches up to `DEFAULT_CAPACITY` = 50 decoded pages by default, within a 256 MiB budget (`DEFAULT_MAX_BYTES`) at the default radius; the budget grows for larger prefetch windows. Capacity is at least `2 × radius + 2`. Background prefetch defaults to ±3 pages (`DEFAULT_PREFETCH_RADIUS`).
 - Web caches up to 6 pages within 128 MiB (`WEB_MAX_CACHE_BYTES`), with prefetch off (ADR-0015).
 
 ### Two-page spread, cover mode, and reading direction
