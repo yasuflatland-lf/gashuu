@@ -477,6 +477,12 @@ fn spread_accessors_report_the_pairing() {
     assert_eq!(last.trailing(), None);
     assert!(!last.is_double());
     assert!(last.contains(4));
+
+    let ctx = SpreadContext::new(2, SpreadLayout::Double, CoverMode::Standalone);
+    let cover = ctx.spread_at(0);
+    assert_eq!(cover.trailing(), None);
+    assert!(cover.contains(0));
+    assert!(!cover.contains(1));
 }
 
 mod props {
@@ -790,6 +796,10 @@ fn navigation_resume_index_to_persist_cases() {
     assert!(paired_mid.jump_to(2));
     assert_eq!(paired_mid.index(), 2);
     assert_eq!(paired_mid.resume_index_to_persist(), 2);
+
+    let standalone_cover = navigation_with(2, SpreadMode::Double, CoverMode::Standalone);
+    assert_eq!(standalone_cover.index(), 0);
+    assert_eq!(standalone_cover.resume_index_to_persist(), 0);
 }
 
 #[test]
