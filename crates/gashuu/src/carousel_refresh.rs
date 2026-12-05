@@ -640,6 +640,19 @@ mod tests {
     }
 
     #[test]
+    fn first_focus_dispatches_from_row_zero() {
+        let ui = cover_loader::test_window();
+        let (deps, backend) = refresh_deps(numbered_library(), "");
+        ui.set_carousel_focused_index(12);
+        refresh_library_carousel(&ui, &deps, CarouselFocus::First);
+        assert_eq!(ui.get_carousel_focused_index(), 0);
+        assert_eq!(
+            first_cover_after_last_cancel(&backend),
+            BookId::new("/manga/00.cbz")
+        );
+    }
+
+    #[test]
     fn book_focus_not_visible_keeps_the_current_focus() {
         let ui = cover_loader::test_window();
         let (deps, backend) = refresh_deps(numbered_library(), "");
