@@ -300,7 +300,7 @@ mod tests {
     use crate::backend::BackendError;
     use proptest::prelude::*;
     use slint::ComponentHandle;
-    use std::cell::{Cell, RefCell};
+    use std::cell::RefCell;
 
     fn headless_window() -> ViewerWindow {
         struct HeadlessPlatform;
@@ -439,16 +439,8 @@ mod tests {
     #[test]
     fn stale_spread_done_is_ignored() {
         let ui = headless_window();
-        let decode_errors = Rc::new(Cell::new(0));
-        ui.on_page_decode_error({
-            let decode_errors = Rc::clone(&decode_errors);
-            move |_, _, _| decode_errors.set(decode_errors.get() + 1)
-        });
-        let anchored_spreads = Rc::new(Cell::new(0));
-        ui.on_spread_anchored({
-            let anchored_spreads = Rc::clone(&anchored_spreads);
-            move |_, _, _, _, _, _| anchored_spreads.set(anchored_spreads.get() + 1)
-        });
+        let errors = capture_decode_errors(&ui);
+        let anchor = capture_anchor(&ui);
 
         let backend = FakeBackend::new();
         let pages = PageController::new(backend.clone());
@@ -470,8 +462,8 @@ mod tests {
                 trailing: None,
             },
         );
-        assert_eq!(decode_errors.get(), 0);
-        assert_eq!(anchored_spreads.get(), 0);
+        assert!(errors.borrow().is_empty());
+        assert_eq!(*anchor.borrow(), None);
         assert!(pages.dispatched.borrow().contains(&1));
         assert!(!pages.dispatched.borrow().contains(&0));
     }
@@ -479,11 +471,7 @@ mod tests {
     #[test]
     fn current_spread_leading_error_reports_page_index() {
         let ui = headless_window();
-        let failed_page = Rc::new(Cell::new(None));
-        ui.on_page_decode_error({
-            let failed_page = Rc::clone(&failed_page);
-            move |failed, leading, trailing| failed_page.set(Some((failed, leading, trailing)))
-        });
+        let errors = capture_decode_errors(&ui);
 
         let backend = FakeBackend::new();
         let pages = PageController::new(backend.clone());
@@ -504,7 +492,7 @@ mod tests {
             },
         );
 
-        assert_eq!(failed_page.get(), Some((3, 3, -1)));
+        assert_eq!(errors.borrow().as_slice(), &[(3, 3, -1)]);
     }
 
     type Anchor = (f32, f32, bool, i32, i32, i32);
@@ -518,6 +506,15 @@ mod tests {
             }
         });
         anchor
+    }
+
+    fn capture_decode_errors(ui: &ViewerWindow) -> Rc<RefCell<Vec<(i32, i32, i32)>>> {
+        let errors = Rc::new(RefCell::new(Vec::new()));
+        ui.on_page_decode_error({
+            let errors = Rc::clone(&errors);
+            move |failed, leading, trailing| errors.borrow_mut().push((failed, leading, trailing))
+        });
+        errors
     }
 
     fn image(w: u32, h: u32) -> Arc<DecodedImage> {
@@ -587,15 +584,6 @@ mod tests {
         assert_eq!(*anchor.borrow(), Some((5.0, 7.0, false, -1, 4, 5)));
     }
 
-    fn capture_decode_errors(ui: &ViewerWindow) -> Rc<RefCell<Vec<(i32, i32, i32)>>> {
-        let errors = Rc::new(RefCell::new(Vec::new()));
-        ui.on_page_decode_error({
-            let errors = Rc::clone(&errors);
-            move |failed, leading, trailing| errors.borrow_mut().push((failed, leading, trailing))
-        });
-        errors
-    }
-
     #[test]
     fn leading_failure_reports_the_whole_spread() {
         let ui = headless_window();
@@ -638,11 +626,7 @@ mod tests {
     fn failed_trailing_page_degrades_to_single_and_names_the_page() {
         let ui = headless_window();
         let anchor = capture_anchor(&ui);
-        let decode_errors = Rc::new(Cell::new(0));
-        ui.on_page_decode_error({
-            let decode_errors = Rc::clone(&decode_errors);
-            move |_, _, _| decode_errors.set(decode_errors.get() + 1)
-        });
+        let errors = capture_decode_errors(&ui);
         let backend = FakeBackend::new();
         let pages = PageController::new(backend.clone());
         dispatch_double(&ui, &backend, &pages);
@@ -655,6 +639,6 @@ mod tests {
         );
 
         assert_eq!(*anchor.borrow(), Some((3.0, 5.0, true, 5, 4, 5)));
-        assert_eq!(decode_errors.get(), 0);
+        assert!(errors.borrow().is_empty());
     }
 }
