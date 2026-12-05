@@ -911,6 +911,12 @@ fn navigation_resume_index_to_persist_cases() {
     assert_eq!(paired_mid.index(), 2);
     assert_eq!(paired_mid.resume_index_to_persist(), 2);
 
+    let mut standalone_mid = navigation_with(10, SpreadMode::Single, CoverMode::Standalone);
+    assert!(standalone_mid.jump_to(4));
+    assert!(standalone_mid.set_spread_mode(SpreadMode::Double));
+    assert_eq!(standalone_mid.index(), 3);
+    assert_eq!(standalone_mid.resume_index_to_persist(), 3);
+
     let standalone_cover = navigation_with(2, SpreadMode::Double, CoverMode::Standalone);
     assert_eq!(standalone_cover.index(), 0);
     assert_eq!(standalone_cover.resume_index_to_persist(), 0);
