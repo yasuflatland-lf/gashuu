@@ -137,11 +137,12 @@ impl ViewerState {
         self.session
     }
 
-    /// Jump to the spread containing `page`. The target is normalized to a valid
-    /// spread leading for the current modes (clicking a trailing member lands on
-    /// its spread start), so `index` stays a valid leading. No-op (returns
-    /// `false`) when no source is loaded or the resolved leading equals the
-    /// current index. Out-of-range `page` is clamped.
+    /// Anchor to the leading page of the spread containing `page` under the
+    /// current modes, after clamping `page` to the book.
+    ///
+    /// Returns whether the visible spread changed. Selecting a visible page
+    /// returns `false` but still sets the anchor used by later mode changes.
+    /// With no source loaded, returns `false` without changing the anchor.
     pub fn jump_to(&mut self, page: usize) -> bool {
         self.nav.jump_to(page)
     }

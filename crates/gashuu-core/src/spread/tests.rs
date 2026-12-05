@@ -477,6 +477,12 @@ fn spread_accessors_report_the_pairing() {
     assert_eq!(last.trailing(), None);
     assert!(!last.is_double());
     assert!(last.contains(4));
+
+    let ctx = SpreadContext::new(2, SpreadLayout::Double, CoverMode::Standalone);
+    let cover = ctx.spread_at(0);
+    assert_eq!(cover.trailing(), None);
+    assert!(cover.contains(0));
+    assert!(!cover.contains(1));
 }
 
 mod props {
@@ -578,6 +584,8 @@ mod props {
     }
 
     proptest! {
+        /// Returning to the starting spread mode, cover mode, and viewport
+        /// restores the spread the reader was on.
         #[test]
         fn prop_mode_round_trip_restores_the_spread(
             total in 1usize..=40,
@@ -601,6 +609,8 @@ mod props {
             prop_assert_eq!(nav.index(), initial_index);
         }
 
+        /// After each navigation or mode change, the visible spread contains
+        /// the anchor page and `index()` is a valid leading page.
         #[test]
         fn prop_anchor_stays_on_screen(
             total in 1usize..=40,
@@ -935,6 +945,16 @@ fn navigation_resume_index_to_persist_cases() {
     assert!(paired_mid.jump_to(2));
     assert_eq!(paired_mid.index(), 2);
     assert_eq!(paired_mid.resume_index_to_persist(), 2);
+
+    let mut standalone_mid = navigation_with(10, SpreadMode::Single, CoverMode::Standalone);
+    assert!(standalone_mid.jump_to(4));
+    assert!(standalone_mid.set_spread_mode(SpreadMode::Double));
+    assert_eq!(standalone_mid.index(), 3);
+    assert_eq!(standalone_mid.resume_index_to_persist(), 3);
+
+    let standalone_cover = navigation_with(2, SpreadMode::Double, CoverMode::Standalone);
+    assert_eq!(standalone_cover.index(), 0);
+    assert_eq!(standalone_cover.resume_index_to_persist(), 0);
 }
 
 #[test]
