@@ -297,8 +297,8 @@ impl ViewerState {
         self.nav.spread()
     }
 
-    /// Cycle Single -> Double -> Auto -> Single, then re-normalizes the index
-    /// (via the effective layout) so the currently visible page stays on screen.
+    /// Cycle Single -> Double -> Auto -> Single and derive the visible spread
+    /// from the anchor page.
     /// Always returns `true` (a 3-cycle always changes the configured mode).
     pub fn toggle_spread(&mut self) -> bool {
         let next = match self.nav.spread_mode() {
@@ -311,20 +311,17 @@ impl ViewerState {
 
     /// Update the window aspect ratio used to resolve `SpreadMode::Auto`. Returns
     /// `true` iff the EFFECTIVE layout changed (only possible in Auto, crossing
-    /// the square boundary). On a change, re-normalizes the index so the
-    /// currently visible page stays on screen. A degenerate window size — any
-    /// `width`/`height` whose ratio is non-finite or non-positive — falls back to
-    /// aspect `1.0`, so the navigation value object always holds a valid ratio.
+    /// the square boundary). A layout change derives the visible spread from
+    /// the anchor page. A non-finite or non-positive `width`/`height` ratio
+    /// falls back to `1.0`.
     /// No-op-safe with no folder open (index stays 0).
     pub fn set_viewport_size(&mut self, width: f32, height: f32) -> bool {
         self.nav.set_viewport_size(width, height)
     }
 
-    /// Flip Standalone <-> Paired cover, then re-normalize the index so the
-    /// currently visible page stays on screen. Returns `true` when the cover
-    /// changed; a 2-variant toggle always flips, so this is currently always
-    /// `true`. The bool is retained for forward-compatibility with multi-valued
-    /// modes (e.g. a future `CoverMode` variant).
+    /// Flip Standalone <-> Paired cover and derive the visible spread from the
+    /// anchor page. Returns `true` when the cover mode changes. With two
+    /// variants, every toggle changes the mode.
     pub fn toggle_cover(&mut self) -> bool {
         let next = match self.nav.cover_mode() {
             CoverMode::Standalone => CoverMode::Paired,
@@ -348,15 +345,15 @@ impl ViewerState {
     }
 
     /// Set the spread mode to an exact value (vs. `toggle_spread`'s cycle).
-    /// Re-anchors the index inside `SpreadNavigation` so the visible page stays
-    /// on screen. Idempotent: returns `false` (no change) when already set.
+    /// The visible spread is derived from the anchor page. Returns `false`
+    /// when the mode is already set.
     pub fn set_spread_mode(&mut self, mode: SpreadMode) -> bool {
         self.nav.set_spread_mode(mode)
     }
 
     /// Set the cover mode to an exact value (vs. `toggle_cover`'s flip).
-    /// Re-anchors the index inside `SpreadNavigation` so the visible page stays
-    /// on screen. Idempotent: returns `false` (no change) when already set.
+    /// The visible spread is derived from the anchor page. Returns `false`
+    /// when the mode is already set.
     pub fn set_cover_mode(&mut self, mode: CoverMode) -> bool {
         self.nav.set_cover_mode(mode)
     }
@@ -387,8 +384,7 @@ impl ViewerState {
     /// ViewportState; this method is the one place the pairing happens.
     pub fn apply_resolved_view(&mut self, view: ResolvedView, viewport: &mut ViewportState) {
         self.set_reading_direction(view.reading_direction);
-        self.set_spread_mode(view.spread_mode);
-        self.set_cover_mode(view.cover_mode);
+        self.nav.set_modes(view.spread_mode, view.cover_mode);
         viewport.set_fit(view.fit_mode);
     }
 
