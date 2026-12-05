@@ -6,8 +6,8 @@ use std::num::NonZeroUsize;
 /// How far a reader got in a book: the last-viewed resume page index
 /// and the known total page count (`None` = unknown). The carousel and resume
 /// logic use this value to derive the reading fraction and 1-based display page.
-/// Each [`crate::Book`] stores this
-/// value and persists its components as the flat `last_page` and `page_count` fields.
+/// Each [`crate::Book`] stores this value and persists its components as the
+/// flat `last_page` and `page_count` fields.
 ///
 /// Semantics note (load-bearing): `last_viewed` stores the *leading page of the
 /// last-viewed spread*, except that a spread containing the final page stores the
@@ -114,6 +114,21 @@ mod tests {
     }
 
     #[test]
+    fn with_last_viewed_of_the_clamped_read_keeps_the_recorded_index() {
+        let original = ReadingProgress::new(9, nz(5));
+        let progress = original.with_last_viewed(4);
+        assert_eq!(progress.recorded(), 9);
+        assert_eq!(progress, original);
+    }
+
+    #[test]
+    fn with_last_viewed_of_another_page_records_it() {
+        let progress = ReadingProgress::new(9, nz(5)).with_last_viewed(3);
+        assert_eq!(progress.recorded(), 3);
+        assert_eq!(progress.last_viewed(), 3);
+    }
+
+    #[test]
     fn with_last_viewed_is_verbatim_when_total_unknown() {
         let progress = ReadingProgress::default().with_last_viewed(9);
         assert_eq!(progress.last_viewed(), 9);
@@ -123,6 +138,42 @@ mod tests {
     #[test]
     fn default_is_unread_unknown_total() {
         assert_eq!(ReadingProgress::default(), ReadingProgress::new(0, None));
+    }
+
+    // --- merged ---
+
+    #[test]
+    fn merged_unknown_totals_keep_largest_recorded_index() {
+        let higher = ReadingProgress::new(50, None);
+        let lower = ReadingProgress::new(3, None);
+        for members in [[higher, lower], [lower, higher]] {
+            let merged = ReadingProgress::merged(members);
+            assert_eq!(merged.recorded(), 50);
+            assert_eq!(merged.total(), None);
+        }
+    }
+
+    #[test]
+    fn merged_tie_keeps_first_member() {
+        let clamped = ReadingProgress::new(40, nz(5));
+        let unclamped = ReadingProgress::new(4, nz(10));
+        assert_eq!(ReadingProgress::merged([clamped, unclamped]), clamped);
+        assert_eq!(ReadingProgress::merged([unclamped, clamped]), unclamped);
+    }
+
+    #[test]
+    fn merged_empty_is_default() {
+        assert_eq!(
+            ReadingProgress::merged(std::iter::empty()),
+            ReadingProgress::default()
+        );
+    }
+
+    #[test]
+    fn merged_known_total_beats_larger_unknown_index() {
+        let unknown = ReadingProgress::new(50, None);
+        let known = ReadingProgress::new(2, nz(10));
+        assert_eq!(ReadingProgress::merged([unknown, known]), known);
     }
 
     // --- fraction ---
@@ -259,6 +310,19 @@ mod props {
             }
             let max_fraction = members.iter().map(ReadingProgress::fraction).fold(0.0, f32::max);
             prop_assert!(merged.fraction() <= max_fraction);
+
+            let mut known_winner: Option<ReadingProgress> = None;
+            for member in members.iter().filter(|member| member.total().is_some()) {
+                match known_winner {
+                    Some(best) if best.last_viewed() >= member.last_viewed() => {}
+                    _ => known_winner = Some(*member),
+                }
+            }
+            let expected = known_winner.unwrap_or_else(|| {
+                let largest_recorded = members.iter().map(ReadingProgress::recorded).max().unwrap();
+                ReadingProgress::new(largest_recorded, None)
+            });
+            prop_assert_eq!(merged, expected);
         }
 
         #[test]
