@@ -116,8 +116,10 @@ impl WindowGeometry {
         self.0
     }
 
-    /// Keep a reachable title bar or center on the first (primary) monitor.
-    /// With no known monitors, leave placement to the OS.
+    /// Keep the saved size and position when the title-bar grab point is on a
+    /// monitor. Otherwise shrink to fit the primary monitor (never below
+    /// `MIN_WINDOW_*`) and centre on it. With no known monitors, keep the saved
+    /// size and leave placement to the OS.
     pub fn restore_on(&self, monitors: &[Rect]) -> Restore {
         let Rect {
             width,
