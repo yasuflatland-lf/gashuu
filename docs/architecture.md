@@ -1075,7 +1075,8 @@ the `UpdateError {Http, Io, Verify}` glue error.
   persistence runs BEFORE the replacement process is spawned, and only then `exit(0)`. The order is
   load-bearing (the new instance reads `settings.json` / `library.json` at startup), and `exit(0)`
   still happens even when the spawn failed.
-- **`handlers/update.rs`** — `wire_update_handlers` + `start_update_check`. Every dialog arm asks
+- **`handlers/update.rs`** — `wire_update_handlers` + `start_update_check`. A UI-thread single-flight guard
+  lets startup and Settings requests share one fetch, with manual requests taking precedence. Every dialog arm asks
   `gashuu_core::is_action_allowed(action, ui.get_update_in_progress())` first, so the in-progress
   BLOCK is a core decision, not UI-local logic; and every dismissal arm calls the local
   `restore_focus_after_dialog`, which builds a `ModalStack` from the live `show-*` flags and maps
