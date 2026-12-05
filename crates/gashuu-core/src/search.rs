@@ -87,48 +87,46 @@ mod tests {
             .is_some());
         assert!(book_matches(&lib.books()[0], ""));
     }
-}
 
-#[cfg(test)]
-mod props {
-    use super::*;
-    use crate::BookId;
-    use proptest::prelude::*;
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
 
-    fn search_text() -> impl Strategy<Value = String> {
-        let alphabet = vec![
-            'a', 'A', 'z', 'Z', 'σ', 'ς', 'Σ', 'ο', 'Ο', 'δ', 'Δ', 'é', 'É', '本', ' ',
-        ];
-        prop::collection::vec(prop::sample::select(alphabet), 0..=12)
-            .prop_map(|chars| chars.into_iter().collect())
-    }
+        fn search_text() -> impl Strategy<Value = String> {
+            let alphabet = vec![
+                'a', 'A', 'z', 'Z', 'σ', 'ς', 'Σ', 'ο', 'Ο', 'δ', 'Δ', 'é', 'É', '本', ' ',
+            ];
+            prop::collection::vec(prop::sample::select(alphabet), 0..=12)
+                .prop_map(|chars| chars.into_iter().collect())
+        }
 
-    proptest! {
-        #[test]
-        fn prop_title_substring_matches(title in search_text()) {
-            let book = Book::new(BookId::new("1"), title.clone());
-            let chars: Vec<_> = title.chars().collect();
-            for start in 0..=chars.len() {
-                for end in start..=chars.len() {
-                    let query: String = chars[start..end].iter().collect();
-                    prop_assert!(book_matches(&book, &query), "title {title:?}, query {query:?}");
+        proptest! {
+            #[test]
+            fn prop_title_substring_matches(title in search_text()) {
+                let book = Book::new(BookId::new("1"), title.clone());
+                let chars: Vec<_> = title.chars().collect();
+                for start in 0..=chars.len() {
+                    for end in start..=chars.len() {
+                        let query: String = chars[start..end].iter().collect();
+                        prop_assert!(book_matches(&book, &query), "title {title:?}, query {query:?}");
+                    }
                 }
             }
-        }
 
-        #[test]
-        fn prop_query_case_does_not_matter(title in search_text(), query in search_text()) {
-            let book = Book::new(BookId::new("1"), title);
-            let matches = book_matches(&book, &query);
-            prop_assert_eq!(matches, book_matches(&book, &query.to_uppercase()));
-            prop_assert_eq!(matches, book_matches(&book, &query.to_lowercase()));
-        }
+            #[test]
+            fn prop_query_case_does_not_matter(title in search_text(), query in search_text()) {
+                let book = Book::new(BookId::new("1"), title);
+                let matches = book_matches(&book, &query);
+                prop_assert_eq!(matches, book_matches(&book, &query.to_uppercase()));
+                prop_assert_eq!(matches, book_matches(&book, &query.to_lowercase()));
+            }
 
-        #[test]
-        fn prop_id_never_matters(title in search_text(), query in search_text()) {
-            let first = Book::new(BookId::new("1"), title.clone());
-            let second = Book::new(BookId::new(format!("2/{query}")), title);
-            prop_assert_eq!(book_matches(&first, &query), book_matches(&second, &query));
+            #[test]
+            fn prop_id_never_matters(title in search_text(), query in search_text()) {
+                let first = Book::new(BookId::new("1"), title.clone());
+                let second = Book::new(BookId::new(format!("2/{query}")), title);
+                prop_assert_eq!(book_matches(&first, &query), book_matches(&second, &query));
+            }
         }
     }
 }
