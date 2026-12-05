@@ -480,7 +480,14 @@ There is no Rust RAR encoder, so a store-format generator emits just a container
 
 ### Background prefetch is fire-and-forget on rayon over `Arc<Mutex<LruCache>>`
 
-Cache hits must stay instant (clone an `Arc`, never block on prefetch). Locks are released before the parallel decode section, so mutexes cannot be poisoned in practice — `lock().unwrap()` calls are intentional fail-fast, documented at the `Inner` struct.
+Cache hits clone an `Arc` without waiting for prefetch. A rayon FIFO scope queues
+the nearest missing neighbours first, with the higher index first on ties.
+Reads and decodes run outside the locks. Each decoded page enters the cache and
+counts toward the byte budget as soon as its task finishes decoding. Insertion
+keeps any page already cached by a foreground decode and promotes the window,
+leaving the current page most recently used when it remains resident. The scope
+waits for every task before the in-flight guard clears the reservations.
+The `lock().unwrap()` calls are intentional fail-fast, as documented on `Inner`.
 
 ### Lock order is `cache` → `in_flight`
 
