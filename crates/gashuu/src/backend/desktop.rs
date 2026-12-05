@@ -304,7 +304,7 @@ impl BookBackend for DesktopBackend {
             }
             let path = locate(&id);
             let fp = inner.thumbs.fingerprint(&id);
-            let key = fp.cover_key(max_side);
+            let key = ThumbSlot::Cover.file_name(fp, max_side);
             if let Some(image) = inner.cached_cover(fp, max_side, &key) {
                 inner.deliver_cover_result(generation, on_cover, Ok(image));
                 if let Some(on_count) = on_count.filter(|_| inner.cover_is_current(generation)) {

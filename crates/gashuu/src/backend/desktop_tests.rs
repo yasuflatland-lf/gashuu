@@ -445,7 +445,7 @@ fn cover_hit_with_rar_disabled_reports_format_disabled_through_count() {
     let path = h.root.path().join("disabled.cbr");
     std::fs::write(&path, []).unwrap();
     let id = request_id(&path).unwrap();
-    let key = h.backend.inner.thumbs.fingerprint(&id).cover_key(512);
+    let key = ThumbSlot::Cover.file_name(h.backend.inner.thumbs.fingerprint(&id), 512);
     let image = DecodedImage::new(vec![0; 4], 1, 1).unwrap();
     h.backend.inner.cache_cover(key, image.clone());
     let (on_cover, cover) = super::super::test_callback();
@@ -502,12 +502,12 @@ fn cover_disk_hit_resolves_count() {
 fn cover_hit_reports_empty_only_through_count() {
     let h = Harness::new();
     let path = h.book(0);
-    let key = h
+    let fp = h
         .backend
         .inner
         .thumbs
-        .fingerprint(&request_id(&path).unwrap())
-        .cover_key(512);
+        .fingerprint(&request_id(&path).unwrap());
+    let key = ThumbSlot::Cover.file_name(fp, 512);
     h.backend
         .inner
         .cache_cover(key, DecodedImage::new(vec![0; 4], 1, 1).unwrap());

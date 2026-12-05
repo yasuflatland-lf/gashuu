@@ -1107,7 +1107,8 @@ Changing the FNV-1a fold order or integer widths silently orphans existing cache
 `BookFingerprint` folds the path's platform-encoded bytes and the little-endian
 `i64` mtime. Both keys continue with the little-endian `u32` maximum side.
 Strip keys also fold the little-endian **`usize`** page index, including page zero.
-The filename uses 16 lowercase hex digits followed by `.qoi`.
+`ThumbSlot::file_name` owns the filename recipe for desktop and browser stores.
+It emits 16 lowercase hex digits followed by `.qoi`.
 The golden test pins one cover and one strip filename from v1.3.0.
 
 ### Durable cache writes are temp-file-then-rename for reader atomicity
