@@ -16,25 +16,26 @@ fn fs_clock_now() -> std::time::SystemTime {
     std::time::SystemTime::now()
 }
 
-/// Read the source file's mtime and byte length. This is
-/// the ONLY implementation of the key-ingredient recipe.
+/// Read the source file's content stamp (mtime split into whole seconds and
+/// sub-second nanos since the Unix epoch, plus byte length). A missing file, an
+/// unreadable mtime, or a pre-epoch mtime yields [`ContentStamp::UNKNOWN`].
+/// This is the ONLY implementation of the key-ingredient recipe.
 pub(crate) fn content_stamp(path: &Path) -> ContentStamp {
-    let Ok(metadata) = std::fs::metadata(path) else {
-        return ContentStamp::UNKNOWN;
+    let read = || {
+        let metadata = std::fs::metadata(path).ok()?;
+        let since_epoch = metadata
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?;
+        let secs = i64::try_from(since_epoch.as_secs()).ok()?;
+        Some(ContentStamp::new(
+            secs,
+            since_epoch.subsec_nanos(),
+            metadata.len(),
+        ))
     };
-    metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .and_then(|duration| {
-            let secs = i64::try_from(duration.as_secs()).ok()?;
-            Some(ContentStamp::new(
-                secs,
-                duration.subsec_nanos(),
-                metadata.len(),
-            ))
-        })
-        .unwrap_or(ContentStamp::UNKNOWN)
+    read().unwrap_or(ContentStamp::UNKNOWN)
 }
 
 /// Age past which a `write_atomic` temp file (`.tmpXXXXXX`) is a crash leftover,
@@ -179,7 +180,7 @@ impl ThumbStore for FsThumbStore {
     /// Sweep the cache directory down to `max_bytes` of stored `*.qoi` payload,
     /// evicting in ascending `(mtime, file name)` order — oldest first, the name
     /// as a deterministic tie-break. `get` refreshes a hit's mtime, so this order
-    /// is near-LRU: a key-orphaned cover (its source's mtime drifted) is never
+    /// is near-LRU: a key-orphaned cover (its source's content stamp changed) is never
     /// read again, ages to the front, and is reclaimed once the cap is hit.
     ///
     /// Legacy `*.png` entries from a prior build are never read (a clean miss
@@ -187,7 +188,7 @@ impl ThumbStore for FsThumbStore {
     /// as a one-time migration reclaim — counted in the removed totals but not in
     /// the `.qoi` size cap.
     ///
-    /// Best-effort like [`purge_cover`](Self::purge_cover): a missing directory is a
+    /// Best-effort like [`purge_book`](Self::purge_book): a missing directory is a
     /// zero report (first launch), unreadable entries are skipped, a failed
     /// unlink is skipped (not counted) and the sweep continues. Files the cache
     /// does not own (neither `*.qoi`/legacy `*.png` nor its tmp shape) are NEVER
@@ -260,9 +261,9 @@ fn is_owned_cache_file_name(name: &std::ffi::OsStr) -> bool {
     has_thumbnail_extension(&lossy) || lossy.ends_with(".png") || lossy.starts_with(TMP_NAME_PREFIX)
 }
 
-/// The shared scaffold of the directory sweeps: visit each TOP-LEVEL regular
-/// file in `dir`, calling
-/// `visit(&entry, &meta)` with the entry and its non-following (symlink) metadata.
+/// The shared scaffold of the directory sweeps (`purge_book`, `clear`, `prune`): visit each
+/// TOP-LEVEL regular file in `dir`, calling `visit(&entry, &meta)` with the entry and its
+/// non-following (symlink) metadata.
 /// A missing or unreadable directory yields nothing (best-effort, never an error —
 /// e.g. first launch); the walk never recurses and skips anything that is not a
 /// regular file. Each sweep supplies its own per-entry policy (owned-name filter,
