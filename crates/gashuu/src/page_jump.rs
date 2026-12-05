@@ -10,8 +10,9 @@
 /// - `input` is all-whitespace (trimmed to empty before parsing)
 /// - `total` is 0
 ///
-/// For numeric input the value is clamped to `[1, total]` (treating 0 as 1),
-/// then converted to a 0-based index by subtracting 1.
+/// For numeric input the value is clamped to `[1, total]` (treating 0 as 1,
+/// and a value too large for `usize` as past the end), then converted to a
+/// 0-based index by subtracting 1.
 pub fn parse_page_jump(input: &str, total: usize) -> Option<usize> {
     if input.is_empty() {
         return None;
@@ -20,7 +21,21 @@ pub fn parse_page_jump(input: &str, total: usize) -> Option<usize> {
         return None;
     }
     let normalized = to_ascii_digits(input);
-    let n: usize = normalized.trim().parse().ok()?;
+    let trimmed = normalized.trim();
+    let n: usize = match trimmed.parse::<usize>() {
+        Ok(n) => n,
+        Err(e)
+            if *e.kind() == std::num::IntErrorKind::PosOverflow
+                && trimmed
+                    .strip_prefix('+')
+                    .unwrap_or(trimmed)
+                    .bytes()
+                    .all(|b| b.is_ascii_digit()) =>
+        {
+            usize::MAX
+        }
+        Err(_) => return None,
+    };
     // Treat page 0 as page 1 (clamp minimum to 1).
     let clamped = n.max(1).min(total);
     Some(clamped - 1)
@@ -39,6 +54,83 @@ fn to_ascii_digits(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overflowing_number_clamps_to_the_last_page() {
+        assert_eq!(parse_page_jump("20000000000000000000", 1), Some(0));
+    }
+
+    #[test]
+    fn thirty_digit_number_clamps_to_the_last_page() {
+        assert_eq!(
+            parse_page_jump("999999999999999999999999999999", 10),
+            Some(9)
+        );
+    }
+
+    #[test]
+    fn full_width_overflow_clamps_to_the_last_page() {
+        assert_eq!(
+            parse_page_jump(&format!("２{}", "０".repeat(20)), 10),
+            Some(9)
+        );
+    }
+
+    #[test]
+    fn padded_overflow_clamps_to_the_last_page() {
+        assert_eq!(
+            parse_page_jump("\u{3000}18446744073709551616\u{3000}", 7),
+            Some(6)
+        );
+    }
+
+    #[test]
+    fn usize_max_is_not_an_overflow() {
+        assert_eq!(parse_page_jump(&usize::MAX.to_string(), 3), Some(2));
+    }
+
+    #[test]
+    fn overflowing_input_with_non_digit_suffix_is_rejected() {
+        assert_eq!(parse_page_jump("999999999999999999999999999999x", 10), None);
+        assert_eq!(
+            parse_page_jump("+999999999999999999999999999999", 10),
+            Some(9)
+        );
+    }
+
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn to_full_width(s: &str, mask: u64) -> String {
+            s.chars()
+                .enumerate()
+                .map(|(i, c)| {
+                    if mask & (1 << i) != 0 {
+                        char::from_u32('０' as u32 + (c as u32 - '0' as u32)).unwrap()
+                    } else {
+                        c
+                    }
+                })
+                .collect()
+        }
+
+        proptest! {
+            /// Decimal page numbers, including mixed-width digits, stay within the book.
+            #[test]
+            fn prop_page_jump_clamps_any_decimal(
+                digits in "[0-9]{1,30}",
+                total in 1usize..5000,
+                mask in any::<u64>(),
+                pad in "[ \u{3000}]{0,2}",
+            ) {
+                let n = digits.parse::<u128>().unwrap();
+                let expected = (n.max(1).min(total as u128) - 1) as usize;
+                let input = format!("{pad}{}{pad}", to_full_width(&digits, mask));
+                prop_assert_eq!(parse_page_jump(&input, total), Some(expected));
+            }
+        }
+    }
 
     #[test]
     fn valid_page_within_range() {
