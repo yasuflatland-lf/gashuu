@@ -38,10 +38,14 @@ remove + notify".
    `#[non_exhaustive]` variant, so the addition is non-breaking.
 
    **Amendment ([43/43]), 2026-11-24.** The error now carries `CoreError::EmptyBook { label }`.
+
+   **Amendment ([19/45]), 2026-12-06.** The probe is `ArchiveLoader::probe_page_count_with_policy(path, policy)`, built on `ArchiveLoader::open_book` and `OpenedSource::new`. The old probe and policy-less open do not exist.
 2. **"Empty" and "unreadable" are strictly distinct.** `EmptyBook` is raised ONLY on a CLEAN open
    that counts zero pages. I/O errors and `UnsupportedFormat` propagate UNCHANGED — an unreadable
    source is never reclassified as empty. At the cover worker this is the pure
    `should_signal_empty(open_result, count) = open_result.is_ok() && count == 0`.
+
+   **Amendment ([19/45]), 2026-12-06.** A clean open means the container or folder opened, even if entries were skipped or a RAR listing was truncated; see the [accepted behaviour amendment](#amendment-2026-12-06-clean-open-means-the-container-opened-fd-01-fd-02-and-cover-time-removal-keeps-the-viewer-u-47).
 3. **Three UI hooks, no re-derivation of the rule.** Add (probe off the UI thread via
    `add_loader::probe_path` (now `add_controller::probe_path`), then `apply_outcomes` → `AddReport { added, skipped }`, issue 206):
    reject empty OR unreadable before insert, and persist the probed count on a genuine
@@ -161,3 +165,14 @@ global reading direction, spread, and cover modes, and `ViewportState` receives 
 open. Closing alone left the outgoing book's view in the runtime, so that reconciliation copied
 per-book preferences into the global defaults. With the runtime restored to the global view, the
 reconciliation is a no-op.
+
+
+## Amendment 2026-12-06: "clean open" means the container opened (FD-01, FD-02) and cover-time removal keeps the viewer (U-47)
+
+A clean open in Decision 2 means the archive container or folder opened. Per-entry skips do not make an open unclean: ZIP entries can be skipped for zip-slip, oversized content, encryption, unsupported compression methods, or `by_index` errors, and a RAR listing can be truncated by a corrupt header.
+
+A password-protected CBZ, a ZIP whose images are all skipped, and a RAR whose first header is corrupt can therefore have zero pages and be classified as `EmptyBook`. Such a book is automatically removed from the Library together with its bookmark and per-book overrides; files on disk are never touched. A container that fails to open, including a `ZipArchive::new` error, an I/O error, or `UnsupportedFormat`, is never reclassified as empty.
+
+When the cover check removes a book currently open in the viewer, the viewer stays open. Open-time rejection (Amendment 2026-07-25) and bulk delete close it.
+
+Accepted as spec; do not change, and do not write tests asserting the opposite.

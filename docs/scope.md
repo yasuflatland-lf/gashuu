@@ -268,6 +268,19 @@ first, then in-place self-replace for AppImage/Windows.
 
 ---
 
+## Accepted behaviours (product decisions)
+
+Reviews must not report these as defects. Tests must not assert the opposite.
+
+| Finding IDs | Behaviour in user terms | Where recorded |
+| --- | --- | --- |
+| FD-01/FD-02 | An opened container with no admitted image entries is treated as empty and removed from the Library. | [ADR-0009](ADRs/0009-reject-empty-books.md#amendment-2026-12-06-clean-open-means-the-container-opened-fd-01-fd-02-and-cover-time-removal-keeps-the-viewer-u-47) |
+| U-47 | Cover-time removal leaves an already open viewer open. | [ADR-0009](ADRs/0009-reject-empty-books.md#amendment-2026-12-06-clean-open-means-the-container-opened-fd-01-fd-02-and-cover-time-removal-keeps-the-viewer-u-47) |
+| FC-06/U-40 | A removed book can return to the Library when its in-flight open finishes. | [Architecture: open_book](architecture.md#open_book) |
+| FD-05/FD-06 | Startup uses defaults after load failures, even when quarantine fails and a later save can overwrite the original. | [ADR-0005](ADRs/0005-settings-persistence.md#amendment-2026-12-06-startup-is-always-fail-safe-fd-05-fd-06) |
+| FC-03 | Opening and closing Library settings can move the bookmark earlier. | [ADR-0007](ADRs/0007-per-book-view-overrides.md#sub-amendment-2026-12-06-opening-and-closing-the-library-dialog-may-move-the-bookmark-fc-03) |
+| FC-05/T-01/T-02 | Large pages can cause prefetch to evict or discard pages under the byte budget. | [ADR-0003](ADRs/0003-image-loading-and-caching.md#adr-0003-load-images-lazily-with-3-prefetch-and-an-lru-cache) |
+
 ## Deferred (intentionally out of scope)
 
 - Cancelling an in-flight update download/install. While a download or self-replace is running the

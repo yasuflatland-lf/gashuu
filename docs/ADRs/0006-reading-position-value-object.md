@@ -167,6 +167,11 @@ whole Update (#65) type-system lift, are unaffected.
 | Amendment: `Book` stores `ReadingProgress`, first paragraph | The constructor and setters clamp the stored index. | Construction stores the index verbatim. A count update keeps it. Recording the displayed resume page also keeps it. |
 | Amendment: `Book` stores `ReadingProgress`, first paragraph | A merge combines the maximum stored index and the first known count. | A merge selects one member's pair using the clamp-on-read merge rule below. |
 | Amendment: `Book` stores `ReadingProgress`, second paragraph | A stale index is corrected on load and saved at the new value. | Loading and saving preserve the recorded index. |
+| Decision 1 and shipped formulas | `is_at_start()` is a shipped predicate. | Deleted in b94f19b; use `last_viewed() == 0`. |
+| Shipped formulas | `is_finished()` is a shipped predicate. | Deleted in b94f19b; use `fraction() == 1.0`. |
+| Amendment, Accepted side effects, bullet 1 | `is_finished()` reports completion. | Read completion as `fraction() == 1.0`; see the [clamp-on-read amendment](#amendment-clamp-on-read-issue-1445) for the one-page rule. |
+| Amendment, Accepted side effects, bullet 2 | `is_finished()` reports true. | Read as `fraction() == 1.0`. |
+| Amendment, Accepted side effects, bullet 4 | `is_finished()` is equivalent to the fraction check. | The deleted predicate is replaced by `fraction() == 1.0`. |
 
 See [architecture.md](../architecture.md), "reading_progress", for the as-built module entry.
 
@@ -212,3 +217,7 @@ index with an unknown total.
 A known one-page total yields `fraction() == 1.0`. The add flow and cover-count
 prefetch can measure totals before a book is opened, so an added one-page book can
 show as complete before its first open. An unknown total yields `0.0`.
+
+## Amendment 2026-12-06: predicates removed
+
+The superseded rows above correct the predicate formulas and their references in Decision 1 and the accepted side effects. Both predicates were deleted in b94f19b because no production code called them.

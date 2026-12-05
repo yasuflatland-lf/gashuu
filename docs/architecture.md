@@ -118,7 +118,7 @@ signatures and the RAR prefix `Rar!\x1A\x07`. Unrecognized files return `Unsuppo
 
 `open_read_at(name, src)` opens ZIP sources through `ReadAt` and returns
 `Arc<dyn PageSource>`. It returns `FormatDisabled { kind: ArchiveKind::Rar }` for RAR.
-`probe_page_count_read_at(name, src)` and `probe_page_count(path)` share
+`probe_page_count_read_at(name, src)` and `probe_page_count_with_policy(path, policy)` share
 the check that a successfully opened book contains at least one image page. Both return
 `NonZeroUsize` or `CoreError::EmptyBook { label }`, and propagate open errors unchanged. The label
 in `EmptyBook` or `UnsupportedFormat` is the supplied name or the path's display string. See
@@ -126,9 +126,9 @@ in `EmptyBook` or `UnsupportedFormat` is the supplied name or the path's display
 
 Without the `rar` feature, both extension and magic-byte detection still recognize RAR, and opening or probing it returns `CoreError::FormatDisabled { kind: ArchiveKind::Rar }` regardless of policy.
 
-The path entry points have policy-carrying twins `open_with_policy(path, ArchivePolicy)` and
-`probe_page_count_with_policy(path, ArchivePolicy)`. `open` and `probe_page_count` use
-`ArchivePolicy::default()`. Safe Mode sets `allow_rar: false`, so either path entry point
+The path entry points are `open_with_policy(path, policy)`, `open_book(path, policy)`, and
+`probe_page_count_with_policy(path, policy)`; there are no policy-less path entry points.
+Safe Mode sets `allow_rar: false`, so these path entry points
 returns `CoreError::FormatDisabled` for RAR/CBR. See
 [ADR-0011](ADRs/0011-decoder-subprocess-isolation.md) phase 1.
 
@@ -192,13 +192,13 @@ retention limit in `CoverCachePolicy::DEFAULT`.
 ### cache::ImageCache
 
 LRU of `Arc<DecodedImage>` up to `DEFAULT_CAPACITY`=50 + background ±`DEFAULT_PREFETCH_RADIUS`=3
-prefetch in front of any `PageSource`. `get(index)` decodes synchronously on a miss.
+prefetch in front of any `PageSource`.
 `get_cached(index)` returns immediately on a miss and starts neighbour prefetch on a hit.
 `dispatch_handle()` returns a cloneable `Send` `CacheDispatch` that shares the LRU via `Arc<Inner>`.
-Its `cached(index)` promotes a hit without starting prefetch. `read_raw(index)` returns the
+Its private step `cached(index)` promotes a hit without starting prefetch. `read_raw(index)` returns the
 source bytes or the source error. `insert_decoded(index, decoded)` applies the cache's count and
 byte limits and returns the shared `Arc`, reusing an existing entry if a concurrent reader
-already populated the slot. The synchronous `decode_and_cache` checks the cache before and after
+already populated the slot; these steps are not API. `CacheDispatch::decode_and_cache(index)` checks the cache before and after
 the read, decodes on a miss, and starts neighbour prefetch on success.
 
 `DecodedLru<K>` stores the decoded pages and enforces the count and byte limits.
@@ -324,7 +324,7 @@ Settings use `FsBlobStore::config_dir()` and the library uses `FsBlobStore::data
 `ProjectDirs`. These constructors preserve the existing file locations and return
 `NoConfigDir` or `NoDataDir` if directory resolution fails. Desktop `new(path)` constructors
 use the parent directory as the adapter root and the file name as the key.
-`MemoryBlobStore` uses a mutex-protected map and is available on all targets.
+`MemoryBlobStore` is a test-only (`#[cfg(test)]`) double using a mutex-protected map.
 The web implementation is `KvBlobStore<LocalStorageKv>` in the UI crate.
 
 The UI crate holds each store once, behind `Rc`, and threads it as an explicit named parameter to
@@ -695,10 +695,9 @@ direction-INDEPENDENT like the zoom/fit keys.
 
 `navigation.rs`. Top-level screen state machine: `Screen { Library, Viewer }` enum +
 `NavState` (private `screen` field, intent-named `to_library`/`to_viewer` transitions, boots to
-`Library`; same private-field+intent-method convention as `ViewportState`). Free fns
-`screen_to_index`/`index_to_screen` map the enum to/from the Slint `ViewerWindow.screen` int
-property — contract: Library = 0, Viewer = 1. `screen_to_index` is an exhaustive match (a new
-variant is a compile error); `index_to_screen` clamps out-of-range to `Library`.
+`Library`; same private-field+intent-method convention as `ViewportState`). The free fn
+`screen_to_index` maps the enum to the Slint `ViewerWindow.screen` int property — contract:
+Library = 0, Viewer = 1. It is an exhaustive match (a new variant is a compile error).
 
 `main.rs` holds the single `NavState` in `Rc<RefCell<…>>`; `go_to_library`/`go_to_viewer` seam
 functions are the single chokepoints that flip `NavState`, push `screen` to the UI, and restore
@@ -720,6 +719,8 @@ then closes its session and returns `EmptyBookRejected` before recording a recen
 the book (ADR-0009). For a nonempty book it records the requested location when tracking is enabled,
 registers the canonical ID and page count, applies the resolved view, jumps to the resume page,
 and saves the library. Applying the view before jumping preserves spread alignment (#534).
+
+A book removed by bulk delete, clear reading history, or empty-book removal while its open is in flight is registered again when the open completes, and the viewer enters it with a fresh position and default overrides; this is accepted, and `OpenController` has no cancellation.
 
 The use case returns listing and save notices as data. The finalize handler formats them,
 refreshes the viewer and carousel, and enters the viewer on success. A missing location keeps
@@ -934,7 +935,7 @@ applies each count through `Library::set_page_count`, and saves once if any coun
 
 ### enum_adapters
 
-`enum_adapters.rs`. The 10 `pub(crate)` enum↔index adapters (8 were previously inline in `main.rs`): `reading_direction_to_index`/`index_to_reading_direction`, `spread_mode_to_index`/`index_to_spread_mode`, `cover_mode_to_index`/`index_to_cover_mode`, `fit_mode_to_index`/`index_to_fit_mode`, and the i18n pair `language_to_index`/`index_to_language`. Each `index_to_*` clamps out-of-range to the first variant, mirroring the `index_to_screen` clamp policy in `navigation.rs`.
+`enum_adapters.rs`. The 10 `pub(crate)` enum↔index adapters (8 were previously inline in `main.rs`): `reading_direction_to_index`/`index_to_reading_direction`, `spread_mode_to_index`/`index_to_spread_mode`, `cover_mode_to_index`/`index_to_cover_mode`, `fit_mode_to_index`/`index_to_fit_mode`, and the i18n pair `language_to_index`/`index_to_language`. Each `index_to_*` clamps out-of-range to the first variant.
 
 ### i18n
 

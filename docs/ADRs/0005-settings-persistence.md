@@ -133,3 +133,12 @@ Chose JSON + a version field for simplicity, human readability, and easy migrati
   domain aggregate; folding it in would double the diff for no layering gain, so it keeps its
   `ProjectDirs` resolution. `directories` also stays a `gashuu-core` dependency — the stores live
   in core; the point is that `Library`/`Settings` stopped being the stores.
+
+
+## Amendment 2026-12-06: startup is always fail-safe (FD-05, FD-06)
+
+The app always starts. Any load failure of `settings.json` or `library.json` other than an absent file is quarantined, and the session starts from defaults with a notice. This includes corrupt JSON, a future schema, and transient read errors such as EACCES, EIO, or a disconnected network share.
+
+If quarantine fails, for example because a rename is refused, a name collides, or the directory is read-only, startup still proceeds from defaults. Startup settings repair and later saves may overwrite the original file, including a future-schema `settings.json`, and the next library save replaces `library.json`.
+
+Accepted as spec; do not change, and do not write tests asserting the opposite.
