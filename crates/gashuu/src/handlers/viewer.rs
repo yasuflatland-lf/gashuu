@@ -199,15 +199,15 @@ pub(crate) fn wire_viewer_input_handlers(
                 let Some(spread) = state.borrow().preview_spread(lead) else {
                     return;
                 };
-                ui.set_scrubber_double(spread.trailing.is_some());
+                ui.set_scrubber_double(spread.trailing().is_some());
                 // Pull thumbnail state (image + loaded/failed flags) from the existing model
                 // (no decode) so the popover renders the loading/failed placeholder, not blank.
                 let model = ui.get_thumbnails();
-                let a = thumb_state_at(&model, spread.leading);
+                let a = thumb_state_at(&model, spread.leading());
                 ui.set_scrubber_preview_a(a.image);
                 ui.set_scrubber_preview_a_loaded(a.loaded);
                 ui.set_scrubber_preview_a_failed(a.failed);
-                let b = match spread.trailing {
+                let b = match spread.trailing() {
                     Some(trail) => thumb_state_at(&model, trail),
                     None => ThumbState::loading(),
                 };

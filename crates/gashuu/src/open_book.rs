@@ -1277,7 +1277,7 @@ mod tests {
                 .preview_spread(resume)
                 .expect("stored resume must have a spread");
             assert!(
-                spread.leading == resume || spread.trailing == Some(resume),
+                spread.contains(resume),
                 "spread {spread:?} must contain stored resume {resume}"
             );
         }
