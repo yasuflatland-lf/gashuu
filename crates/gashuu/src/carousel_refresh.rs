@@ -173,10 +173,10 @@ pub(crate) enum CarouselFocus<'a> {
 }
 
 /// Project the CURRENT (already-recomputed) search state into the carousel:
-/// rebuild + bind the filtered carousel model, apply the requested focus, and (re)start cover loading for the visible rows. The SINGLE place
-/// the carousel + cover stream are refreshed from the shared search state, shared
-/// by the initial boot build, the debounced query callback, and book additions
-/// and removals.
+/// rebuild + bind the filtered carousel model, apply the requested focus, and
+/// (re)start cover loading for the visible rows. The SINGLE place the carousel +
+/// cover stream are refreshed from the shared search state, shared by the initial
+/// boot build, the debounced query callback, and book additions and removals.
 ///
 /// This function only READS `visible_indices()`; it does NOT recompute. Every
 /// caller mutates the search state through a recomputing entry point first —
@@ -371,7 +371,7 @@ pub(crate) fn finalize_remove(
                 close_viewer(ui);
             }
             // `run` already recomputed the projection and cleared the selection. Rebuild from
-            // the fresh visible set (no focus reset — the focused index is clamped below).
+            // the fresh visible set (`Keep` — the focused index is clamped below).
             refresh_library_carousel(ui, deps, CarouselFocus::Keep);
             #[cfg(target_arch = "wasm32")]
             ui.invoke_storage_inventory_changed();
