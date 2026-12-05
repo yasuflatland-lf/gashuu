@@ -1157,7 +1157,7 @@ key and calls `atomic_write::write_atomic`.
 
 ### `0 = unknown` for a `usize` count — keep it in STORAGE, surface it as `Option`/`NonZeroUsize`, and still beware the legit-zero-pages trap (#65)
 
-`Book` holds `progress: ReadingProgress`. Its private persistence record, `BookRecord`, contains `path`, `title`, `last_page`, `page_count: Option<NonZeroUsize>`, and `overrides`. A zero or missing count on disk means unknown. Readers use `Book::page_count_opt() -> Option<usize>`.
+`Book` holds `progress: ReadingProgress`. Its private persistence record, `BookRecord`, contains `path`, `title`, `last_page`, `page_count: Option<NonZeroUsize>`, and `overrides`. A zero or missing count on disk means unknown. Readers use `book.progress().total()` to obtain the optional nonzero count.
 
 The open and probe paths reject a source with zero image pages. A book loaded from an older library can still have an unknown total. Its progress fraction is zero until a page count becomes available. A stored `last_page` of zero is a valid resume position on the first page.
 

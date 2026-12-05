@@ -355,13 +355,12 @@ displayed spread contains the final page. On reopen, the stored page selects the
 the current layout. A different window aspect in Auto mode or a change to inherited view
 settings can change that spread.
 
-Construction clamps `last_viewed` to `total - 1` when the total is known and leaves it verbatim
-when the total is unknown (nothing bounds an unknown book). Its derivations are `current()`
-(1-based, `last_viewed + 1` saturating, always ≥ 1),
-and `fraction()` (position-normalized `last_viewed / (total - 1)`, clamped to `0.0..=1.0`).
-An unknown total and a one-page total both yield `fraction() == 0.0`.
+Construction stores the recorded index verbatim. `last_viewed()` reads it clamped to
+`total - 1` when the total is known. `current()` adds one to the resume index with
+saturation. For totals above one, `fraction()` divides the resume index by
+`total - 1`, so a recorded index past the final page yields `1.0`.
+An unknown total yields `0.0`, and a one-page total yields `1.0`.
 The non-zero total type makes `Some(0)` unrepresentable.
-For totals greater than one, a stale position past the final page clamps to `fraction() == 1.0`.
 
 This is the single home of the fraction guard and 1-based offset that BOTH the carousel
 (`library_model::carousel_data_for_indices` via `Book::progress()`) and the open-time resume
@@ -411,9 +410,11 @@ preserves its stored title on subsequent opens. It applies a known page count an
 book's resolved view before jumping to the returned resume position. It rejects empty sources
 before registration (see [ADR-0009](ADRs/0009-reject-empty-books.md)).
 
-`set_resume_page` and `set_page_count` report whether stored progress changed. They delegate to
-`ReadingProgress` for clamping. Identity merges construct the survivor's progress from the maximum
-resume index and the first known count in shelf order. Deserialization also clamps stale indices.
+`set_resume_page` and `set_page_count` report whether stored progress changed. Writing back the
+displayed resume page and updating the total both preserve the recorded index. Identity merges
+keep the known-total member with the largest clamped resume index, preferring the first on ties.
+If all totals are unknown, they keep the highest recorded index. Deserialization preserves the
+recorded index even when it exceeds the final page index.
 The version 1 document stores progress as `last_page` and `page_count`, with `0` as the unknown
 count. `Book::progress()` provides the in-memory value for registration and carousel projection.
 
@@ -854,10 +855,10 @@ library-index projection order and skipping out-of-range indices. The indices co
 natural-order `Library::books()` projection — no independent sort here; see `Library aggregate`
 in the core section. The carousel counterpart of `thumbnail_strip`'s row mapping —
 keeps the derivation table-testable without a display backend. Each row is built from
-`Book::progress()`: 1-based `current = ReadingProgress::current()` (`last_viewed + 1`, saturating);
-`progress = ReadingProgress::fraction()` (position-normalized over `total - 1`; an unknown or
-one-page total → `0.0`, final page and overshoot clamp to `1.0`);
-`total = ReadingProgress::total() -> Option<usize>`. The free derivation no longer lives in `library_model`
+`Book::progress()`: 1-based `current = ReadingProgress::current()` (`last_viewed() + 1`, saturating)
+and `progress = ReadingProgress::fraction()` (position-normalized over `total - 1`, with `0.0`
+for an unknown total and `1.0` for a one-page total or a resume at the final page).
+`total = ReadingProgress::total() -> Option<NonZeroUsize>`. The free derivation no longer lives in `library_model`
 — it is centralised in `ReadingProgress` (see core entry below). `available` is derived by an injected predicate, keeping the availability decision outside core. `bookmarked: bool` is a pure derivation computed in
 `carousel_data_for_indices`: `Some(book.id()) == library.last_opened()` — true for at most one row
 (the last-opened book); the `BookmarkRibbon` atom in `CoverCard` shows when this is `true`.
