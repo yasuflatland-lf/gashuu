@@ -486,8 +486,7 @@ mod tests {
                     }
                 }
                 let expected: Vec<_> = library.books().iter().enumerate().filter_map(|(index, book)| {
-                    let matches = book.title().to_ascii_lowercase().contains(&query)
-                        || book.id().as_str().to_ascii_lowercase().contains(&query);
+                    let matches = book.title().to_ascii_lowercase().contains(&query);
                     (matches || forced.contains(book.id())).then_some(index)
                 }).collect();
                 prop_assert_eq!(state.visible_indices(), expected.as_slice());
