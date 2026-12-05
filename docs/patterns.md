@@ -517,7 +517,7 @@ A `#[cfg(all(test, feature="testing"))]` test asserting `fn assert_send_sync<T: 
 
 ### Test async caches deterministically by exercising the synchronous core
 
-Cache-semantics tests use `radius = 0` so rayon tasks are inert; `prefetch_indices` (pure) and `Inner::prefetch_blocking` (sync) are tested directly; the in-flight skip branch is tested by pre-seeding `in_flight`. Never assert on wall-clock timing — the `<50 ms` page-turn target is observed via `RUST_LOG=debug` `tracing::debug!(elapsed_ms=…)` in the UI, not asserted.
+Cache-semantics tests use `radius = 0` so rayon tasks are inert; `PrefetchWindow::neighbours` (pure), `PrefetchWindow::promote_in`, and `Inner::prefetch_blocking` (sync) are tested directly; the in-flight skip branch is tested by pre-seeding `in_flight`. Never assert on wall-clock timing — the `<50 ms` page-turn target is observed via `RUST_LOG=debug` `tracing::debug!(elapsed_ms=…)` in the UI, not asserted.
 
 ### An LRU eviction test must distinguish LRU from FIFO
 

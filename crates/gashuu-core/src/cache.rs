@@ -103,26 +103,49 @@ impl<K: Hash + Eq + Clone> DecodedLru<K> {
     }
 }
 
-/// Neighbour indices within `radius` of `center`, clamped to `[0, len)` and
-/// excluding `center` itself, in ascending order.
-fn prefetch_indices(center: usize, radius: usize, len: usize) -> Vec<usize> {
-    if len == 0 {
-        return Vec::new();
-    }
-    let lo = center.saturating_sub(radius);
-    let hi = center.saturating_add(radius).min(len - 1);
-    (lo..=hi).filter(|&i| i != center).collect()
+/// The pages within `radius` of `center` in a book of `len` pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PrefetchWindow {
+    center: usize,
+    radius: usize,
+    len: usize,
 }
 
-/// Promote resident neighbours farthest first, breaking ties by ascending index.
-/// Promote the current page last so it has priority over every neighbour.
-fn promote_window(cache: &mut DecodedLru<usize>, center: usize, radius: usize, len: usize) {
-    let mut neighbours = prefetch_indices(center, radius, len);
-    neighbours.sort_unstable_by_key(|&i| (Reverse(i.abs_diff(center)), i));
-    for i in neighbours {
-        cache.promote(&i);
+impl PrefetchWindow {
+    fn new(center: usize, radius: usize, len: usize) -> Self {
+        Self {
+            center,
+            radius,
+            len,
+        }
     }
-    cache.promote(&center);
+
+    /// Neighbour indices clamped to `[0, len)`, excluding `center`, ascending.
+    /// Empty when `len == 0`.
+    fn neighbours(self) -> Vec<usize> {
+        let Self {
+            center,
+            radius,
+            len,
+        } = self;
+        if len == 0 {
+            return Vec::new();
+        }
+        let lo = center.saturating_sub(radius);
+        let hi = center.saturating_add(radius).min(len - 1);
+        (lo..=hi).filter(|&i| i != center).collect()
+    }
+
+    /// Promote resident neighbours farthest first (ties by ascending index),
+    /// then the center, so the center is the most recently used entry.
+    fn promote_in(self, cache: &mut DecodedLru<usize>) {
+        let mut neighbours = self.neighbours();
+        neighbours.sort_unstable_by_key(|&i| (Reverse(i.abs_diff(self.center)), i));
+        for i in neighbours {
+            cache.promote(&i);
+        }
+        cache.promote(&self.center);
+    }
 }
 
 /// Shared, thread-safe cache state. Held behind an `Arc` so background prefetch
@@ -193,12 +216,14 @@ impl Inner {
     /// In-flight markers are always cleared on return — even for pages that failed
     /// to decode, and even if the decode/insert section panics (see `InFlightGuard`).
     fn prefetch_blocking(&self, center: usize, radius: usize) {
+        let window = PrefetchWindow::new(center, radius, self.len);
         let to_fetch: Vec<usize> = {
             let mut cache = self.cache.lock().unwrap();
             // Protect resident window pages from subsequent insertions.
-            promote_window(&mut cache, center, radius, self.len);
+            window.promote_in(&mut cache);
             let mut in_flight = self.in_flight.lock().unwrap();
-            let candidates: Vec<usize> = prefetch_indices(center, radius, self.len)
+            let candidates: Vec<usize> = window
+                .neighbours()
                 .into_iter()
                 .filter(|i| !cache.contains(i) && !in_flight.contains(i))
                 .collect();
@@ -227,7 +252,7 @@ impl Inner {
         for (i, img) in &decoded {
             cache.put(*i, Arc::clone(img));
         }
-        promote_window(&mut cache, center, radius, self.len);
+        window.promote_in(&mut cache);
         // `_guard` drops at end of scope, clearing the in-flight markers.
     }
 }
