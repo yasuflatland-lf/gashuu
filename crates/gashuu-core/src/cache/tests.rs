@@ -1,6 +1,7 @@
 use super::*;
 use crate::page_source::PageEntry;
 use std::io::Cursor;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
@@ -66,6 +67,7 @@ fn counting(pages: usize) -> (Arc<dyn PageSource>, Arc<AtomicUsize>) {
 struct HookedSource {
     pages: usize,
     hook: OnceLock<Box<dyn Fn(usize) + Send + Sync>>,
+    fail_index: Option<usize>,
 }
 
 impl PageSource for HookedSource {
@@ -77,7 +79,11 @@ impl PageSource for HookedSource {
         if let Some(hook) = self.hook.get() {
             hook(index);
         }
-        Ok(tiny_png())
+        if Some(index) == self.fail_index {
+            Ok(vec![1, 2, 3])
+        } else {
+            Ok(tiny_png())
+        }
     }
 }
 
@@ -85,6 +91,7 @@ fn hooked(pages: usize) -> Arc<HookedSource> {
     Arc::new(HookedSource {
         pages,
         hook: OnceLock::new(),
+        fail_index: None,
     })
 }
 
@@ -541,6 +548,25 @@ fn stale_request_reserves_and_reads_nothing() {
 }
 
 #[test]
+fn stale_request_with_resident_pages_promotes_nothing() {
+    let (source, reads) = counting(10);
+    let cache = ImageCache::new(source, CacheConfig::new(50, 3));
+    for index in [0, 1, 5] {
+        cache.inner.cache_decoded(index, sized_image(4));
+    }
+    let stale = request(&cache, 0, 3);
+    let _current = request(&cache, 5, 3);
+
+    cache.inner.prefetch_blocking(stale);
+
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+    assert!(cache.inner.in_flight.lock().unwrap().is_empty());
+    let store = cache.inner.cache.lock().unwrap();
+    let order: Vec<_> = store.lru.iter().map(|(&index, _)| index).collect();
+    assert_eq!(order, [5, 1, 0]);
+}
+
+#[test]
 fn prefetch_reserves_at_most_the_radius() {
     let source = hooked(100);
     let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
@@ -616,6 +642,67 @@ fn finished_task_frees_its_reservation() {
     prefetch_on_one_thread(&cache, 5, 3);
 
     assert_eq!(*reads.lock().unwrap(), [6, 4, 7]);
+}
+
+#[test]
+fn failed_task_frees_its_reservation() {
+    let mut source = hooked(100);
+    Arc::get_mut(&mut source).unwrap().fail_index = Some(6);
+    let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
+    let inner = Arc::downgrade(&cache.inner);
+    assert!(source
+        .hook
+        .set(Box::new(move |index| {
+            if index == 4 {
+                let inner = inner.upgrade().unwrap();
+                let reserved = inner.in_flight.lock().unwrap().contains(&6);
+                assert!(!reserved, "page 6's reservation should be released");
+            }
+        }))
+        .is_ok());
+
+    prefetch_on_one_thread(&cache, 5, 3);
+
+    assert!(cache.get_cached(6).is_none());
+}
+
+#[test]
+fn finished_task_reservation_reused_by_a_newer_request_survives_the_old_guard() {
+    let mut source = hooked(100);
+    Arc::get_mut(&mut source).unwrap().fail_index = Some(6);
+    let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
+    let inner = Arc::downgrade(&cache.inner);
+    assert!(source
+        .hook
+        .set(Box::new(move |index| {
+            if index == 4 {
+                // Simulate a newer request reserving page 6 after its task failed.
+                let inserted = inner.upgrade().unwrap().in_flight.lock().unwrap().insert(6);
+                assert!(inserted);
+            }
+        }))
+        .is_ok());
+
+    prefetch_on_one_thread(&cache, 5, 3);
+
+    assert_eq!(*cache.inner.in_flight.lock().unwrap(), HashSet::from([6]));
+}
+
+#[test]
+fn panicking_prefetch_task_leaves_no_reservation() {
+    let source = hooked(100);
+    let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
+    assert!(source
+        .hook
+        .set(Box::new(|index| {
+            assert_ne!(index, 4, "page 4 read panicked");
+        }))
+        .is_ok());
+
+    let result = catch_unwind(AssertUnwindSafe(|| prefetch_on_one_thread(&cache, 5, 3)));
+
+    assert!(result.is_err());
+    assert!(cache.inner.in_flight.lock().unwrap().is_empty());
 }
 
 #[test]
