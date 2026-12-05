@@ -91,6 +91,11 @@ guidance about eviction, quota and adding the app to the Home Screen.
 
 ### Library carousel covers
 
+- The carousel holds cover pixels and requests covers only while the Library is shown.
+  Entering the Viewer cancels cover work and releases loaded images in place, preserving
+  row order, row count and focus. Rebuilds while reading leave rows in the loading state.
+  Returning to the Library resumes requests and reloads resolved covers from the 64 MiB
+  memory LRU or disk cache without decoding the source pages again.
 - The Library carousel requests each book’s page-zero cover through `BookBackend::cover` and displays results row by row. On desktop a rayon worker checks `ThumbStore` and decodes a cache miss under the active `ArchivePolicy`. On web the Worker handles the request.
 - `rayon` became a direct dep of the `gashuu` UI crate (no new lockfile entry — see docs/toolchain.md).
 - No new lockfile dependencies. Core `generate_cover` is unit-tested (page-0 selection, empty-source error, decode-error propagation); the UI streaming path in `cover_loader.rs` is coverage-exempt like the thumbnail strip (see docs/quality-gates.md).

@@ -583,6 +583,18 @@ that epoch and upgrades the weak window before converting the image and updating
 Its `ui_done` callbacks also check the epoch for cover and count results. The controller
 fetches the model and builds the `slint::Image` on the UI thread.
 
+Leaving the Library suspends the stream, cancels pending requests and advances the
+epoch before clearing loaded images in place. The row count and focused index stay
+valid. A rebuild while reading (for example, after a settings change or a completed
+add or removal) creates loading rows and persists resolved counts without dispatching
+covers. Returning to the Library resumes the stream before the usual rebuild.
+
+`finalize_open` runs before `go_to_viewer`. Back-filling a page count can therefore
+rebuild the carousel and dispatch requests just before suspension. Cancelled jobs
+return at their generation check. Covers resolved before cancellation are cached on
+disk and in the bounded memory LRU, so cache hits on return avoid decoding the book
+page again.
+
 Keep cover startup dispatch-only. The desktop backend resolves the book fingerprint
 and checks decoded memory and `ThumbStore` on a worker. Reading source metadata,
 loading cached covers, and decoding them inline can stall the event loop when a
