@@ -81,6 +81,26 @@ impl PageSource for HookedSource {
     }
 }
 
+fn hooked(pages: usize) -> Arc<HookedSource> {
+    Arc::new(HookedSource {
+        pages,
+        hook: OnceLock::new(),
+    })
+}
+
+/// Run one prefetch on a one-thread pool so its tasks run in FIFO queue order.
+fn prefetch_on_one_thread(cache: &ImageCache, center: usize, radius: usize) {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap()
+        .install(|| {
+            cache
+                .inner
+                .prefetch_blocking(request(cache, center, radius))
+        });
+}
+
 mod props {
     use super::*;
     use proptest::prelude::*;
@@ -522,10 +542,7 @@ fn stale_request_reserves_and_reads_nothing() {
 
 #[test]
 fn prefetch_reserves_at_most_the_radius() {
-    let source = Arc::new(HookedSource {
-        pages: 100,
-        hook: OnceLock::new(),
-    });
+    let source = hooked(100);
     let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
     let reads = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&reads);
@@ -534,21 +551,14 @@ fn prefetch_reserves_at_most_the_radius() {
         .set(Box::new(move |index| recorded.lock().unwrap().push(index)))
         .is_ok());
 
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap()
-        .install(|| cache.inner.prefetch_blocking(request(&cache, 50, 3)));
+    prefetch_on_one_thread(&cache, 50, 3);
 
     assert_eq!(*reads.lock().unwrap(), [51, 49, 52]);
 }
 
 #[test]
 fn overlapping_prefetch_shares_the_radius() {
-    let source = Arc::new(HookedSource {
-        pages: 100,
-        hook: OnceLock::new(),
-    });
+    let source = hooked(100);
     let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
     let inner = Arc::downgrade(&cache.inner);
     let observations = Arc::new(Mutex::new(Vec::new()));
@@ -569,11 +579,7 @@ fn overlapping_prefetch_shares_the_radius() {
         }))
         .is_ok());
 
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap()
-        .install(|| cache.inner.prefetch_blocking(request(&cache, 5, 3)));
+    prefetch_on_one_thread(&cache, 5, 3);
 
     let observations = observations.lock().unwrap();
     let reads: Vec<_> = observations.iter().map(|&(index, _)| index).collect();
@@ -586,10 +592,7 @@ fn overlapping_prefetch_shares_the_radius() {
 
 #[test]
 fn finished_task_frees_its_reservation() {
-    let source = Arc::new(HookedSource {
-        pages: 100,
-        hook: OnceLock::new(),
-    });
+    let source = hooked(100);
     let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
     let inner = Arc::downgrade(&cache.inner);
     let reads = Arc::new(Mutex::new(Vec::new()));
@@ -610,21 +613,14 @@ fn finished_task_frees_its_reservation() {
         }))
         .is_ok());
 
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap()
-        .install(|| cache.inner.prefetch_blocking(request(&cache, 5, 3)));
+    prefetch_on_one_thread(&cache, 5, 3);
 
     assert_eq!(*reads.lock().unwrap(), [6, 4, 7]);
 }
 
 #[test]
 fn prefetch_reads_pages_nearest_first() {
-    let source = Arc::new(HookedSource {
-        pages: 100,
-        hook: OnceLock::new(),
-    });
+    let source = hooked(100);
     let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
     let reads = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&reads);
@@ -633,21 +629,14 @@ fn prefetch_reads_pages_nearest_first() {
         .set(Box::new(move |index| recorded.lock().unwrap().push(index)))
         .is_ok());
 
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap()
-        .install(|| cache.inner.prefetch_blocking(request(&cache, 5, 3)));
+    prefetch_on_one_thread(&cache, 5, 3);
 
     assert_eq!(*reads.lock().unwrap(), [6, 4, 7]);
 }
 
 #[test]
 fn prefetched_page_is_cached_before_the_next_page_is_read() {
-    let source = Arc::new(HookedSource {
-        pages: 100,
-        hook: OnceLock::new(),
-    });
+    let source = hooked(100);
     let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
     let inner = Arc::downgrade(&cache.inner);
     let reads = Arc::new(Mutex::new(Vec::new()));
@@ -669,11 +658,7 @@ fn prefetched_page_is_cached_before_the_next_page_is_read() {
         }))
         .is_ok());
 
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap()
-        .install(|| cache.inner.prefetch_blocking(request(&cache, 5, 3)));
+    prefetch_on_one_thread(&cache, 5, 3);
 
     let observations: Vec<_> = reads
         .lock()
@@ -704,10 +689,7 @@ fn prefetch_keeps_the_center_most_recently_used() {
 
 #[test]
 fn prefetch_does_not_replace_a_page_cached_during_the_decode() {
-    let source = Arc::new(HookedSource {
-        pages: 100,
-        hook: OnceLock::new(),
-    });
+    let source = hooked(100);
     let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 0));
     let dispatch = Arc::new(cache.dispatch_handle());
     let dispatch_for_hook = Arc::downgrade(&dispatch);
