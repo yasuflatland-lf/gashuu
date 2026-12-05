@@ -92,10 +92,24 @@ mod tests {
     #[test]
     fn overflowing_input_with_non_digit_suffix_is_rejected() {
         assert_eq!(parse_page_jump("999999999999999999999999999999x", 10), None);
+    }
+
+    #[test]
+    fn plus_prefixed_overflow_clamps_to_the_last_page() {
         assert_eq!(
             parse_page_jump("+999999999999999999999999999999", 10),
             Some(9)
         );
+    }
+
+    #[test]
+    fn negative_overflow_is_rejected() {
+        assert_eq!(parse_page_jump("-999999999999999999999999999999", 10), None);
+    }
+
+    #[test]
+    fn plus_prefixed_in_range_number_parses_normally() {
+        assert_eq!(parse_page_jump("+5", 10), Some(4));
     }
 
     mod props {
