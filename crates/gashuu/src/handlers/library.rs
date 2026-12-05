@@ -457,7 +457,7 @@ pub(crate) fn wire_carousel_handlers(
                 finalize_open(&ui, &state, &viewport, &pages, &thumbs, &carousel, outcome);
                 ui.set_current_book_name(current_book_name(&state).into());
                 if enter_viewer {
-                    go_to_viewer(&ui, &nav);
+                    go_to_viewer(&ui, &nav, &carousel.covers);
                 }
             })
         });
@@ -569,6 +569,7 @@ pub(crate) fn wire_carousel_handlers(
         let nav = Rc::clone(&nav);
         let state = Rc::clone(&state);
         let localizer = Rc::clone(&localizer);
+        let covers = Rc::clone(&carousel.covers);
         ui.on_carousel_back(move || {
             with_ui(&ui_weak, |ui| {
                 if state.borrow().open_book().is_none() {
@@ -577,7 +578,7 @@ pub(crate) fn wire_carousel_handlers(
                     );
                     return;
                 }
-                go_to_viewer(&ui, &nav);
+                go_to_viewer(&ui, &nav, &covers);
             })
         });
     }
