@@ -16,6 +16,8 @@ pub(crate) mod cover_mem;
 pub(crate) mod desktop;
 #[cfg(test)]
 pub(crate) mod fake;
+#[cfg(not(target_arch = "wasm32"))]
+mod lanes;
 #[cfg(target_arch = "wasm32")]
 mod unavailable;
 #[cfg(target_arch = "wasm32")]
