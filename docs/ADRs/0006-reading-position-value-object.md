@@ -168,7 +168,11 @@ whole Update (#65) type-system lift, are unaffected.
 | Amendment: `Book` stores `ReadingProgress`, first paragraph | A merge combines the maximum stored index and the first known count. | A merge selects one member's pair using the clamp-on-read merge rule below. |
 | Amendment: `Book` stores `ReadingProgress`, second paragraph | A stale index is corrected on load and saved at the new value. | Loading and saving preserve the recorded index. |
 
-See [architecture.md](../architecture.md), "reading_progress", for the as-built module entry.
+`Book::page_count_opt() -> Option<usize>` (Update #65, bullet 2) is UNCHANGED and still correct
+(`crates/gashuu-core/src/library.rs:120`).
+
+See [architecture.md](../architecture.md), "reading_progress", for the as-built module entry
+(already consistent with the formulas above).
 
 ## Amendment: `Book` stores `ReadingProgress`
 

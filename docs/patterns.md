@@ -1195,9 +1195,9 @@ The fan-out approach proven on move-only refactors (checklist above) also works 
 
 `ReadingProgress` has no serde derive. `Book` stores it in memory and converts to and from the primitive fields in `BookRecord`. The `reading_progress_is_not_persisted` test in `library_store.rs` checks that neither `progress` nor `fraction` appears as a JSON key.
 
-### Keep the positive count in the domain and expose a plain number to readers
+### Preserve the nonzero page count in the accessor
 
-`ReadingProgress::total` stores an `Option<NonZeroUsize>`, so every known total is positive. The `total()` accessor returns `Option<usize>` for callers that display or calculate with the count.
+`ReadingProgress::total()` returns `Option<NonZeroUsize>`. Callers use `.get()` on a known count when they need a plain `usize` for display or arithmetic.
 
 ### std-widgets render light unless the build sets a dark style (#70)
 
