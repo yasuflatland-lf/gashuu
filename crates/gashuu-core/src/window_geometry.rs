@@ -125,17 +125,26 @@ impl WindowGeometry {
             x,
             y,
         } = self.frame();
-        let position = monitors.first().map(|primary| {
-            if self.is_position_visible(monitors) {
-                (x, y)
-            } else {
-                center_in(*primary, (width, height))
+        match monitors.first() {
+            None => Restore {
+                width,
+                height,
+                position: None,
+            },
+            Some(_) if self.is_position_visible(monitors) => Restore {
+                width,
+                height,
+                position: Some((x, y)),
+            },
+            Some(primary) => {
+                let width = width.min(primary.width).max(MIN_WINDOW_WIDTH);
+                let height = height.min(primary.height).max(MIN_WINDOW_HEIGHT);
+                Restore {
+                    width,
+                    height,
+                    position: Some(center_in(*primary, (width, height))),
+                }
             }
-        });
-        Restore {
-            width,
-            height,
-            position,
         }
     }
 
@@ -302,24 +311,114 @@ mod tests {
         assert_eq!(
             restore,
             Restore {
-                width: 1024,
-                height: 768,
+                width: 640,
+                height: 600,
                 position: Some((10, 20))
             }
         );
     }
 
     #[test]
-    fn restore_on_keeps_an_oversized_window_larger_than_the_monitor_today() {
+    fn restore_on_shrinks_an_off_screen_window_to_the_primary_monitor() {
         let restore = geom(3000, 1600, 5000, 0).restore_on(&[frame(1280, 800, 0, 0)]);
         assert_eq!(
             restore,
             Restore {
-                width: 3000,
-                height: 1600,
+                width: 1280,
+                height: 800,
                 position: Some((0, 0))
             }
         );
+    }
+
+    #[test]
+    fn recentred_window_grab_point_is_on_screen() {
+        let monitors = [frame(1280, 800, 0, 0)];
+        let restore = geom(3000, 1600, 5000, 0).restore_on(&monitors);
+        assert_eq!(
+            restore,
+            Restore {
+                width: 1280,
+                height: 800,
+                position: Some((0, 0))
+            }
+        );
+        assert!(geom(1280, 800, 0, 0).is_position_visible(&monitors));
+    }
+
+    #[test]
+    fn restore_on_shrinks_only_the_oversized_axis() {
+        assert_eq!(
+            geom(3000, 700, 9000, 0).restore_on(&[frame(1440, 900, 0, 0)]),
+            Restore {
+                width: 1440,
+                height: 700,
+                position: Some((0, 100))
+            }
+        );
+    }
+
+    #[test]
+    fn restore_on_shrinks_onto_a_negative_origin_primary() {
+        assert_eq!(
+            geom(2000, 1200, 9000, 9000).restore_on(&[frame(1280, 1024, -1280, 0)]),
+            Restore {
+                width: 1280,
+                height: 1024,
+                position: Some((-1280, 0))
+            }
+        );
+    }
+
+    #[test]
+    fn restore_on_keeps_a_visible_oversized_window() {
+        assert_eq!(
+            geom(3000, 1600, -1000, 0).restore_on(&[frame(1280, 800, 0, 0)]),
+            Restore {
+                width: 3000,
+                height: 1600,
+                position: Some((-1000, 0))
+            }
+        );
+    }
+
+    #[test]
+    fn restore_on_a_monitor_smaller_than_the_minimum_keeps_the_minimum_size() {
+        assert_eq!(
+            geom(800, 900, 5000, 0).restore_on(&[frame(400, 300, 0, 0)]),
+            Restore {
+                width: 480,
+                height: 600,
+                position: Some((0, 0))
+            }
+        );
+    }
+
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn prop_recentred_window_is_visible_on_the_next_launch(
+                mx in -4000i32..4000, my in -4000i32..4000,
+                mw in MIN_WINDOW_WIDTH..=7680u32, mh in MIN_WINDOW_HEIGHT..=4320u32,
+                x in -20_000i32..20_000, y in -20_000i32..20_000,
+                width in 1u32..=MAX_WINDOW_WIDTH, height in 1u32..=MAX_WINDOW_HEIGHT,
+            ) {
+                let primary = frame(mw, mh, mx, my);
+                let g = geom(width, height, x, y);
+                let restore = g.restore_on(&[primary]);
+                if let Some((rx, ry)) = restore.position {
+                    prop_assert!(geom(restore.width, restore.height, rx, ry).is_position_visible(&[primary]));
+                    if !g.is_position_visible(&[primary]) {
+                        prop_assert!(rx >= mx && ry >= my);
+                        prop_assert!(i64::from(rx) + i64::from(restore.width) <= i64::from(mx) + i64::from(mw));
+                        prop_assert!(i64::from(ry) + i64::from(restore.height) <= i64::from(my) + i64::from(mh));
+                    }
+                }
+            }
+        }
     }
 
     #[test]

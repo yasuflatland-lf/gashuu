@@ -1114,9 +1114,10 @@ settings)` is a no-op when nothing was saved; otherwise it arms a zero-delay sin
 (`arm_apply`) that defers the apply until the lazily-created winit window exists (winit 0.30 creates
 it only after `run()` spins), re-arming up to ~30 ticks. Capture and deserialization both use
 `WindowGeometry::new` to discard oversized frames and floor undersized dimensions.
-`WindowGeometry::restore_on` returns the validated size and keeps the saved position when its
-title-bar grab point falls on any monitor. Otherwise it centers the window on the primary monitor,
-or leaves placement to the OS if no monitors are known. `apply_geometry` applies that decision.
+`WindowGeometry::restore_on` keeps the saved size and position when the title-bar grab point falls
+on any monitor. Otherwise it centers the window on the primary monitor and shrinks it to fit,
+never below the minimum window size. If no monitors are known, it keeps the saved size and leaves
+placement to the OS. `apply_geometry` applies that decision.
 `capture_geometry(ui, &mut settings)` snapshots the live `size()`/`position()` into
 `settings.window` after `run()` returns, or from the relaunch bridge just before the self-update
 `exit(0)`. `monitor_rects` enumerates monitor bounds (primary first) via `with_winit_window`,
