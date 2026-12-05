@@ -1,4 +1,5 @@
 use super::cover_mem::CoverMemCache;
+use super::lanes::{spawn_background, spawn_foreground};
 use super::{
     BackendError, BookBackend, CountResult, Done, ImageResult, OpenedBook, SessionId, SpreadPages,
 };
@@ -70,7 +71,7 @@ impl DesktopBackend {
 
 /// Sweep the persistent cache on a worker after dispatching the startup covers.
 pub(crate) fn spawn_thumb_prune(thumbs: Arc<dyn ThumbStore>, max_bytes: u64) {
-    rayon::spawn(move || {
+    spawn_background(move || {
         let started = crate::clock::now();
         let report = thumbs.prune(max_bytes);
         tracing::debug!(
@@ -215,7 +216,7 @@ impl BookBackend for DesktopBackend {
     ) {
         let inner = Arc::clone(&self.inner);
         let id = id.clone();
-        rayon::spawn(move || {
+        spawn_foreground(move || {
             let result = inner.open_session(&id, policy, cache);
             let session = result.as_ref().ok().map(|opened| opened.session);
             inner.deliver(session, move || done(result));
@@ -244,7 +245,7 @@ impl BookBackend for DesktopBackend {
         done: Done<SpreadPages>,
     ) {
         let inner = Arc::clone(&self.inner);
-        rayon::spawn(move || {
+        spawn_foreground(move || {
             let Some(opened) = inner.session(session) else {
                 return;
             };
@@ -271,7 +272,7 @@ impl BookBackend for DesktopBackend {
 
     fn thumbnail(&self, session: SessionId, index: usize, max_side: u32, done: Done<ImageResult>) {
         let inner = Arc::clone(&self.inner);
-        rayon::spawn(move || {
+        spawn_background(move || {
             let Some(opened) = inner.session(session) else {
                 return;
             };
@@ -297,7 +298,7 @@ impl BookBackend for DesktopBackend {
         let inner = Arc::clone(&self.inner);
         let id = id.clone();
         let generation = inner.cover_generation.load(Relaxed);
-        rayon::spawn(move || {
+        spawn_background(move || {
             if !inner.cover_is_current(generation) {
                 return;
             }
@@ -331,7 +332,7 @@ impl BookBackend for DesktopBackend {
     fn probe_page_count(&self, id: &BookId, policy: ArchivePolicy, done: Done<CountResult>) {
         let inner = Arc::clone(&self.inner);
         let path = locate(id);
-        rayon::spawn(move || {
+        spawn_background(move || {
             let result = ArchiveLoader::probe_page_count_with_policy(&path, policy)
                 .map_err(|error| BackendError::from_core(&error));
             inner.deliver(None, move || done(result));

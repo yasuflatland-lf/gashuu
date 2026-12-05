@@ -549,10 +549,20 @@ persist state after the event loop returns.
 `BookBackend` gives the UI an asynchronous book interface over the synchronous
 core. At startup, desktop passes one `Arc<dyn ThumbStore>` to the backend,
 removal use cases and settings handlers. It uses `FsThumbStore` when the cache
-directory is available and falls back to `NullThumbStore`. Desktop uses rayon
-for archive, page and thumbnail work. Its jobs resolve the current fingerprint
-before looking up a strip thumbnail or cover. Cover lookup checks decoded
-memory first, then disk.
+directory is available and falls back to `NullThumbStore`. `backend::lanes`
+dispatches book opens and spread decodes to the global Rayon pool. Covers,
+strip thumbnails, page-count probes, and the startup cache prune share a
+process-wide background pool. It uses half the logical cores, rounded down and
+clamped to one through four threads. If pool creation fails, the backend logs
+one warning and dispatches those jobs to the global pool. The background pool
+limits concurrent full-resolution cover and thumbnail decodes to four on
+many-core machines. The worst-case number of concurrent decodes across both
+pools is the number of cores plus the number of background threads, which is
+six on a four-core machine (previously four). A cold cover cache can fill more
+slowly on many-core machines. The disk cache lets later requests reuse the
+generated covers, and cover dispatch still starts with the focused book. Jobs
+resolve the current fingerprint before looking up a strip thumbnail or cover.
+Cover lookup checks decoded memory first, then disk.
 `backend::desktop::spawn_thumb_prune` schedules one sweep after initial cover
 dispatch.
 

@@ -74,6 +74,28 @@ pub(crate) fn bind_carousel_model(
     model
 }
 
+/// Drop the cover pixels of every loaded row. Row count, order and every
+/// other field stay as they are.
+pub(crate) fn release_covers(model: &VecModel<CarouselItem>) {
+    use slint::Model;
+    for (index, mut row) in model.iter().enumerate() {
+        if row.cover_loaded {
+            row.cover = slint::Image::default();
+            row.cover_loaded = false;
+            model.set_row_data(index, row);
+        }
+    }
+}
+
+/// UI-thread wrapper: fetch `carousel-items`, downcast, call `release_covers`.
+pub(crate) fn release_carousel_covers(ui: &ViewerWindow) {
+    use slint::Model;
+    let model = ui.get_carousel_items();
+    if let Some(rows) = model.as_any().downcast_ref::<VecModel<CarouselItem>>() {
+        release_covers(rows);
+    }
+}
+
 /// Apply availability changes to the corresponding rows of the current model.
 #[cfg(any(test, not(target_arch = "wasm32")))]
 pub(crate) fn patch_availability(
@@ -257,6 +279,80 @@ mod tests {
     use super::*;
     use slint::{ModelRc, VecModel};
     use std::num::NonZeroUsize;
+
+    fn cover_rows() -> VecModel<CarouselItem> {
+        // A real image also gives the unloaded rows a comparable image identity.
+        let cover = slint::Image::from_rgba8(slint::SharedPixelBuffer::new(2, 1));
+        let loaded = CarouselItem {
+            cover,
+            cover_loaded: true,
+            cover_failed: false,
+            title: "loaded".into(),
+            current: 3,
+            total: 10,
+            progress: 0.3,
+            available: true,
+            selected: true,
+            bookmarked: true,
+        };
+        let loading = CarouselItem {
+            title: "loading".into(),
+            cover_loaded: false,
+            ..loaded.clone()
+        };
+        let failed = CarouselItem {
+            title: "failed".into(),
+            cover_failed: true,
+            ..loading.clone()
+        };
+        VecModel::from(vec![loaded, loading, failed])
+    }
+
+    #[test]
+    fn release_covers_clears_loaded_cover_pixels() {
+        use slint::Model;
+        let model = cover_rows();
+        release_covers(&model);
+        let row = model.row_data(0).unwrap();
+        assert_eq!((row.cover.size().width, row.cover.size().height), (0, 0));
+        assert!(!row.cover_loaded);
+    }
+
+    #[test]
+    fn release_covers_preserves_every_other_field() {
+        use slint::Model;
+        let model = cover_rows();
+        let before: Vec<_> = model.iter().collect();
+        release_covers(&model);
+        for (index, original) in before.into_iter().enumerate() {
+            let row = model.row_data(index).unwrap();
+            assert_eq!(
+                CarouselItem {
+                    cover: original.cover.clone(),
+                    cover_loaded: original.cover_loaded,
+                    ..row
+                },
+                original
+            );
+        }
+    }
+
+    #[test]
+    fn release_covers_keeps_the_row_count() {
+        use slint::Model;
+        let model = cover_rows();
+        release_covers(&model);
+        assert_eq!(model.row_count(), 3);
+    }
+
+    #[test]
+    fn release_covers_leaves_loading_and_failed_rows_equal() {
+        use slint::Model;
+        let model = cover_rows();
+        let before: Vec<_> = model.iter().skip(1).collect();
+        release_covers(&model);
+        assert_eq!(model.iter().skip(1).collect::<Vec<_>>(), before);
+    }
 
     fn item(page: i32, loaded: bool, failed: bool) -> ThumbnailItem {
         ThumbnailItem {

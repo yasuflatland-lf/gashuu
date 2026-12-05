@@ -1,6 +1,10 @@
 use super::*;
+use crate::backend::lanes::BACKGROUND_THREAD_PREFIX;
 use crate::book_path::request_id;
-use gashuu_core::{FsThumbStore, MockPageSource, NullThumbStore, PageEntry};
+use gashuu_core::{
+    ClearCacheReport, CoreError, FsThumbStore, MockPageSource, NullThumbStore, PageEntry,
+    PruneReport,
+};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::{self, Receiver};
@@ -219,6 +223,38 @@ fn decode_spread_single_returns_decoded_dims() {
     assert!(spread.trailing.is_none());
 }
 
+fn recording_session(h: &Harness) -> (SessionId, Receiver<Option<String>>) {
+    let path = h.book(1);
+    let bytes = std::fs::read(path.join("000.png")).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let mut source = MockPageSource::new();
+    source.expect_list_pages().returning(|| {
+        vec![PageEntry {
+            name: "000.png".into(),
+        }]
+    });
+    source.expect_read_bytes().once().returning(move |_| {
+        tx.send(std::thread::current().name().map(str::to_owned))
+            .unwrap();
+        Ok(bytes.clone())
+    });
+    (h.mock_session(path, source), rx)
+}
+
+#[test]
+fn decode_spread_stays_off_the_background_lane() {
+    let h = Harness::new();
+    let (session, rx) = recording_session(&h);
+    assert!(h.spread(session, None).leading.1.is_ok());
+    let name = rx.try_recv().unwrap();
+    assert!(
+        !name
+            .as_deref()
+            .is_some_and(|name| name.starts_with(BACKGROUND_THREAD_PREFIX)),
+        "worker thread: {name:?}"
+    );
+}
+
 #[test]
 fn decode_spread_propagates_leading_error() {
     let h = Harness::new();
@@ -293,6 +329,19 @@ fn thumbnail_respects_max_side_and_persists() {
 }
 
 #[test]
+fn thumbnail_runs_on_the_background_lane() {
+    let h = Harness::new();
+    let (session, rx) = recording_session(&h);
+    h.thumbnail(session);
+    let name = rx.try_recv().unwrap();
+    assert!(
+        name.as_deref()
+            .is_some_and(|name| name.starts_with(BACKGROUND_THREAD_PREFIX)),
+        "worker thread: {name:?}"
+    );
+}
+
+#[test]
 fn null_store_backend_still_generates_covers_and_thumbnails() {
     let h = Harness::with_store(tempfile::tempdir().unwrap(), Arc::new(NullThumbStore));
     let path = h.book(1);
@@ -307,6 +356,60 @@ fn null_store_backend_still_generates_covers_and_thumbnails() {
 fn cover_miss_delivers_cover_and_count() {
     let h = Harness::new();
     assert!(h.check_cover(&h.book(2), Some(2)).is_ok());
+}
+
+#[test]
+fn cover_runs_on_the_background_lane() {
+    struct RecordingStore(mpsc::Sender<Option<String>>);
+
+    impl ThumbStore for RecordingStore {
+        fn fingerprint(&self, id: &BookId) -> BookFingerprint {
+            self.0
+                .send(std::thread::current().name().map(str::to_owned))
+                .unwrap();
+            NullThumbStore.fingerprint(id)
+        }
+
+        fn get(&self, fp: BookFingerprint, slot: ThumbSlot, max_side: u32) -> Option<DecodedImage> {
+            NullThumbStore.get(fp, slot, max_side)
+        }
+
+        fn put(
+            &self,
+            fp: BookFingerprint,
+            slot: ThumbSlot,
+            max_side: u32,
+            img: &DecodedImage,
+        ) -> Result<(), CoreError> {
+            NullThumbStore.put(fp, slot, max_side, img)
+        }
+
+        fn purge_cover(&self, fp: BookFingerprint, max_sides: &[u32]) -> usize {
+            NullThumbStore.purge_cover(fp, max_sides)
+        }
+
+        fn purge_pages(&self, fp: BookFingerprint, max_sides: &[u32], page_count: usize) -> usize {
+            NullThumbStore.purge_pages(fp, max_sides, page_count)
+        }
+
+        fn clear(&self) -> ClearCacheReport {
+            NullThumbStore.clear()
+        }
+
+        fn prune(&self, max_bytes: u64) -> PruneReport {
+            NullThumbStore.prune(max_bytes)
+        }
+    }
+
+    let (tx, rx) = mpsc::channel();
+    let h = Harness::with_store(tempfile::tempdir().unwrap(), Arc::new(RecordingStore(tx)));
+    assert!(h.check_cover(&h.book(1), Some(1)).is_ok());
+    let name = rx.try_recv().unwrap();
+    assert!(
+        name.as_deref()
+            .is_some_and(|name| name.starts_with(BACKGROUND_THREAD_PREFIX)),
+        "worker thread: {name:?}"
+    );
 }
 
 #[test]
