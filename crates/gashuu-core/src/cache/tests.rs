@@ -94,7 +94,7 @@ mod props {
             let expected: Vec<_> = (0..len)
                 .filter(|&index| index != center && index.abs_diff(center) <= radius)
                 .collect();
-            prop_assert_eq!(prefetch_indices(center, radius, len), expected);
+            prop_assert_eq!(PrefetchWindow::new(center, radius, len).neighbours(), expected);
         }
 
         /// C2-3: Decoded pages follow LRU order and respect the count and byte budgets.
@@ -162,7 +162,22 @@ mod props {
 
 #[test]
 fn prefetch_range_in_the_middle() {
-    assert_eq!(prefetch_indices(5, 3, 10), vec![2, 3, 4, 6, 7, 8]);
+    assert_eq!(
+        PrefetchWindow::new(5, 3, 10).neighbours(),
+        vec![2, 3, 4, 6, 7, 8]
+    );
+}
+
+#[test]
+fn window_neighbours_is_empty_for_an_empty_book() {
+    assert!(PrefetchWindow::new(0, 3, 0).neighbours().is_empty());
+}
+
+#[test]
+fn window_neighbours_clamps_at_both_ends() {
+    assert_eq!(PrefetchWindow::new(0, 3, 10).neighbours(), vec![1, 2, 3]);
+    assert_eq!(PrefetchWindow::new(9, 3, 10).neighbours(), vec![6, 7, 8]);
+    assert_eq!(PrefetchWindow::new(1, 3, 3).neighbours(), vec![0, 2]);
 }
 
 // ---- cache semantics (radius 0 ⇒ background tasks are inert) ----
@@ -438,7 +453,7 @@ fn promote_window_orders_center_then_nearest_neighbours() {
         lru.put(key, sized_image(4));
     }
 
-    promote_window(&mut lru, 3, 2, 7);
+    PrefetchWindow::new(3, 2, 7).promote_in(&mut lru);
     let order: Vec<_> = lru.lru.iter().map(|(&key, _)| key).collect();
     assert_eq!(order, [3, 4, 2, 5, 1, 6, 0]);
 
