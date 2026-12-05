@@ -11,14 +11,13 @@
 //! [`finalize_remove`](crate::carousel_refresh::finalize_remove).
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gashuu_core::{Book, BookId, CoreError, Library, RemovalReport, Settings, ThumbStore};
 use i18n_embed::fluent::FluentLanguageLoader;
 
-use crate::cover_loader::purge_cover;
+use crate::cover_loader::purge_thumbnails;
 use crate::dialog_session::DialogSession;
 use crate::library_model::{LibrarySearchState, LibrarySelectionState};
 use crate::viewer_state::ViewerState;
@@ -60,7 +59,7 @@ pub(crate) enum RemoveOutcome {
 ///    into natural order) and return the error. Caches are NOT touched on
 ///    failure — only the persisted shelf is the transaction boundary.
 ///
-/// On success the caller purges covers and clears the selection; on failure it
+/// On success the caller purges thumbnails and clears the selection; on failure it
 /// must do neither. `save` is injected (a `LibraryStore` save in production) so this is
 /// unit-testable against an in-memory failing/succeeding save.
 pub(crate) fn remove_books_with_rollback(
@@ -154,7 +153,7 @@ impl RemoveBooksUseCase {
     }
 
     /// Execute the destructive transaction in the issue's non-negotiable order:
-    /// snapshot the selection → mutate+save with rollback → purge covers (best
+    /// snapshot the selection → mutate+save with rollback → purge thumbnails (best
     /// effort) → close the viewer's open book if it was deleted → recompute the
     /// search projection → clear the selection (success only).
     ///
@@ -174,22 +173,8 @@ impl RemoveBooksUseCase {
             return RemoveOutcome::NoSelection;
         }
 
-        // 1b. Snapshot page counts BEFORE removal drops entries so the strip purge can
-        //     iterate per-page cache keys; borrow scoped so step 2's mut borrow can't clash.
-        let page_counts: HashMap<BookId, usize> = {
-            let library = self.library.borrow();
-            ids.iter()
-                .filter_map(|id| {
-                    library
-                        .book(id)
-                        .and_then(Book::page_count_opt)
-                        .map(|count| (id.clone(), count))
-                })
-                .collect()
-        };
-
         // 2. Mutate + save with rollback. The `library.borrow_mut()` is confined
-        //    to this statement so the cover-purge borrow below cannot conflict.
+        //    to this statement so the thumbnail cleanup below cannot conflict.
         let report = match remove_books_with_rollback(
             &mut self.library.borrow_mut(),
             &ids,
@@ -206,13 +191,9 @@ impl RemoveBooksUseCase {
             }
         };
 
-        // 3. Purge the cover and known strip pages under the same current fingerprint.
+        // 3. Purge every cached thumbnail for each removed book.
         for id in &report.removed {
-            let fp = purge_cover(self.thumbs.as_ref(), id);
-            if let Some(&count) = page_counts.get(id) {
-                self.thumbs
-                    .purge_pages(fp, &[gashuu_core::DEFAULT_THUMB_MAX_SIDE], count);
-            }
+            purge_thumbnails(self.thumbs.as_ref(), id);
         }
 
         // 4. If the open book was deleted, close it and restore the global view.
@@ -737,9 +718,8 @@ mod tests {
     }
 
     #[test]
-    fn remove_books_purges_covers_and_known_pages_for_removed_books_only() {
+    fn remove_books_purges_every_thumbnail_of_removed_books_only() {
         use crate::recording_thumb_store::{Call, RecordingThumbStore};
-        use gashuu_core::BookFingerprint;
 
         let dir = tempfile::tempdir().unwrap();
         let mut library = lib_with_three();
@@ -783,13 +763,10 @@ mod tests {
                 crate::backend::fake::Call::Discard(b.clone())
             ]
         );
-        let calls = thumbs.take_calls();
-        assert_eq!(calls.len(), 4);
-        for (id, count) in [(a, 3), (b, 80)] {
-            let fp = BookFingerprint::of_id(&id);
-            assert!(calls.contains(&Call::PurgeCover(fp, vec![512])));
-            assert!(calls.contains(&Call::PurgePages(fp, vec![160], count)));
-        }
+        assert_eq!(
+            thumbs.take_calls(),
+            [Call::PurgeBook(a), Call::PurgeBook(b)]
+        );
     }
 
     struct RemovedOpenBook {

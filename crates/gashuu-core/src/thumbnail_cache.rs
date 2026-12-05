@@ -3,8 +3,8 @@
 use crate::blob_store::project_dirs;
 use crate::image_ops::{encode_qoi, DecodedImage};
 use crate::thumb_store::{
-    BookFingerprint, ClearCacheReport, PruneCandidate, PrunePlan, PruneReport, ThumbSlot,
-    ThumbStore, THUMB_FILE_EXTENSION,
+    BookFingerprint, ClearCacheReport, ContentStamp, PruneCandidate, PrunePlan, PruneReport,
+    ThumbSlot, ThumbStore, THUMB_FILE_EXTENSION,
 };
 use crate::{BookId, CoreError};
 use std::path::{Path, PathBuf};
@@ -16,16 +16,25 @@ fn fs_clock_now() -> std::time::SystemTime {
     std::time::SystemTime::now()
 }
 
-/// Filesystem mtime of `path` as whole seconds since the Unix epoch, or `0`
-/// when the file is missing / has no readable mtime. The ONLY implementation
-/// of the key-ingredient recipe — generation and purge must both use it.
-pub(crate) fn source_mtime_secs(path: &Path) -> i64 {
-    std::fs::metadata(path)
-        .and_then(|m| m.modified())
+/// Read the source file's mtime and byte length. This is
+/// the ONLY implementation of the key-ingredient recipe.
+pub(crate) fn content_stamp(path: &Path) -> ContentStamp {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return ContentStamp::UNKNOWN;
+    };
+    metadata
+        .modified()
         .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|duration| {
+            let secs = i64::try_from(duration.as_secs()).ok()?;
+            Some(ContentStamp::new(
+                secs,
+                duration.subsec_nanos(),
+                metadata.len(),
+            ))
+        })
+        .unwrap_or(ContentStamp::UNKNOWN)
 }
 
 /// Age past which a `write_atomic` temp file (`.tmpXXXXXX`) is a crash leftover,
@@ -112,7 +121,7 @@ impl FsThumbStore {
 impl ThumbStore for FsThumbStore {
     fn fingerprint(&self, id: &BookId) -> BookFingerprint {
         let path = Path::new(id.as_str());
-        BookFingerprint::of_path_and_mtime(path, source_mtime_secs(path))
+        BookFingerprint::of_path(path, content_stamp(path))
     }
 
     fn get(&self, fp: BookFingerprint, slot: ThumbSlot, max_side: u32) -> Option<DecodedImage> {
@@ -129,28 +138,19 @@ impl ThumbStore for FsThumbStore {
         self.put_by_file_name(&slot.file_name(fp, max_side), img)
     }
 
-    fn purge_cover(&self, fp: BookFingerprint, max_sides: &[u32]) -> usize {
-        max_sides
-            .iter()
-            .filter(|&&max_side| {
-                let file_name = ThumbSlot::Cover.file_name(fp, max_side);
-                let target = self.entry_path(&file_name);
-                std::fs::remove_file(&target).is_ok()
-            })
-            .count()
-    }
-
-    fn purge_pages(&self, fp: BookFingerprint, max_sides: &[u32], page_count: usize) -> usize {
+    fn purge_book(&self, id: &BookId) -> usize {
+        let prefix = BookFingerprint::path_prefix(Path::new(id.as_str()));
         let mut removed = 0;
-        for &max_side in max_sides {
-            for i in 0..page_count {
-                let file_name = ThumbSlot::Page(i).file_name(fp, max_side);
-                let target = self.entry_path(&file_name);
-                if std::fs::remove_file(&target).is_ok() {
-                    removed += 1;
-                }
+        for_each_cache_file(&self.dir, |entry, _| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with(&prefix)
+                && has_thumbnail_extension(&name)
+                && std::fs::remove_file(entry.path()).is_ok()
+            {
+                removed += 1;
             }
-        }
+        });
         removed
     }
 
@@ -260,8 +260,8 @@ fn is_owned_cache_file_name(name: &std::ffi::OsStr) -> bool {
     has_thumbnail_extension(&lossy) || lossy.ends_with(".png") || lossy.starts_with(TMP_NAME_PREFIX)
 }
 
-/// The shared scaffold of the directory sweeps ([`FsThumbStore::clear`] /
-/// [`FsThumbStore::prune`]): visit each TOP-LEVEL regular file in `dir`, calling
+/// The shared scaffold of the directory sweeps: visit each TOP-LEVEL regular
+/// file in `dir`, calling
 /// `visit(&entry, &meta)` with the entry and its non-following (symlink) metadata.
 /// A missing or unreadable directory yields nothing (best-effort, never an error —
 /// e.g. first launch); the walk never recurses and skips anything that is not a

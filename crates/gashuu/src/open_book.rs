@@ -12,7 +12,7 @@ use gashuu_core::{BookId, CoreError, Library, Settings, ThumbStore};
 use crate::backend::{BackendError, BookBackend, OpenedBook};
 #[cfg(test)]
 use crate::book_path;
-use crate::cover_loader::purge_cover;
+use crate::cover_loader::purge_thumbnails;
 use crate::dialog_session::DialogSession;
 
 use crate::view_sync::LeavePointService;
@@ -264,7 +264,7 @@ impl OpenBookUseCase {
 
     /// Step 3 — library write 2 + cache write, then an early return (ADR-0009).
     /// Delegates to the shared transaction so the title capture → remove → save
-    /// → cover purge sequence stays single-homed (#150 added the purge; the old
+    /// → thumbnail purge sequence stays single-homed (#150 added the purge; the old
     /// cover-load-only asymmetry orphaned cached covers).
     ///
     /// Closing the zero-page source clears the title and prevents the Library
@@ -430,7 +430,7 @@ fn book_display_title(lib: &Library, id: &BookId) -> String {
 /// The single home of the empty-book removal transaction: capture the display
 /// title (stored `Book::title` preferred, `gashuu_core::display_title` fallback
 /// when the book was never added) → `Library::remove` (idempotent) → save (only
-/// when something was removed) → best-effort cover purge. Both the open-time
+/// when something was removed) → best-effort thumbnail purge. Both the open-time
 /// bail-out and the cover-load signal handler call this; callers compose
 /// notices / rebuild the carousel from the returned data.
 pub(crate) fn remove_empty_book(
@@ -444,7 +444,7 @@ pub(crate) fn remove_empty_book(
     // The `borrow_mut` is confined to this statement and drops at the `;`.
     let removal = remove_empty_book_with(&mut library.borrow_mut(), id, fallback, save);
     if removal.removed {
-        purge_cover(thumbs, id);
+        purge_thumbnails(thumbs, id);
         if let Some(importer) = importer {
             importer.discard(id);
         }
@@ -645,13 +645,7 @@ mod tests {
             importer.calls(),
             [crate::backend::fake::Call::Discard(id.clone())]
         );
-        assert_eq!(
-            store.take_calls(),
-            [Call::PurgeCover(
-                gashuu_core::BookFingerprint::of_id(&id),
-                vec![512]
-            )]
-        );
+        assert_eq!(store.take_calls(), [Call::PurgeBook(id)]);
     }
 
     #[test]

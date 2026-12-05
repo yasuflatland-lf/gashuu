@@ -1,7 +1,7 @@
 //! Synchronous staging for the worker's asynchronous OPFS cover storage.
 use gashuu_core::{
     BookFingerprint, BookId, ClearCacheReport, CoreError, DecodedImage, PruneCandidate, PrunePlan,
-    PruneReport, ThumbSlot, ThumbStore,
+    PruneReport, ThumbSlot, ThumbStore, COVER_MAX_SIDE,
 };
 use std::{cmp::Ordering, collections::HashMap, sync::Mutex};
 
@@ -118,19 +118,13 @@ impl ThumbStore for StagedCoverStore {
         Ok(())
     }
 
-    fn purge_cover(&self, fp: BookFingerprint, sides: &[u32]) -> usize {
+    fn purge_book(&self, id: &BookId) -> usize {
+        let name = ThumbSlot::Cover.file_name(BookFingerprint::of_id(id), COVER_MAX_SIDE);
         let mut state = self.0.lock().unwrap();
-        for side in sides {
-            let name = ThumbSlot::Cover.file_name(fp, *side);
-            state.reads.remove(&name);
-            state.writes.retain(|(n, _)| n != &name);
-            state.removals.push(name);
-        }
-        sides.len()
-    }
-
-    fn purge_pages(&self, _: BookFingerprint, _: &[u32], _: usize) -> usize {
-        0
+        state.reads.remove(&name);
+        state.writes.retain(|(n, _)| n != &name);
+        state.removals.push(name);
+        1
     }
 
     fn clear(&self) -> ClearCacheReport {

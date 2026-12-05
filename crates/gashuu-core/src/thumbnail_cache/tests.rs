@@ -1,11 +1,11 @@
-#[cfg(target_pointer_width = "64")]
-use super::encode_qoi;
-use super::{source_mtime_secs, ClearCacheReport, PruneReport};
+use super::{ClearCacheReport, PruneReport};
 use crate::{
-    BookFingerprint, BookId, DecodedImage, FsThumbStore, NullThumbStore, ThumbSlot, ThumbStore,
+    BookFingerprint, BookId, ContentStamp, DecodedImage, FsThumbStore, NullThumbStore, ThumbSlot,
+    ThumbStore,
 };
-use proptest::prelude::*;
+use std::io::Write;
 use std::path::Path;
+use std::time::{Duration, UNIX_EPOCH};
 use tempfile::tempdir;
 
 // These fixtures use bare keys to seed and inspect legacy cache filenames.
@@ -19,92 +19,90 @@ impl FsThumbStore {
     }
 }
 
-// FNV-1a over the v1.3.0 key bytes, independent of the fingerprint implementation.
-fn legacy_key(path: &str, mtime: i64, side: u32, page: Option<usize>) -> String {
-    let bytes = path
-        .bytes()
-        .chain(mtime.to_le_bytes())
-        .chain(side.to_le_bytes())
-        .chain(page.into_iter().flat_map(usize::to_le_bytes));
-    let hash = bytes.fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-    });
-    format!("{hash:016x}")
-}
+mod props {
+    use super::*;
+    use proptest::prelude::*;
 
-fn thumbnail_path() -> impl Strategy<Value = String> {
-    prop_oneof![
-        4 => prop::collection::vec(any::<char>(), 0..40)
-            .prop_map(|chars| chars.into_iter().collect::<String>()),
-        1 => Just("book.cbz".to_owned()),
-        1 => Just("/本/本.cbz".to_owned()),
-        1 => Just("/books/with spaces.cbz".to_owned()),
-    ]
-}
+    fn thumbnail_path() -> impl Strategy<Value = String> {
+        prop_oneof![
+            4 => prop::collection::vec(any::<char>(), 0..40)
+                .prop_map(|chars| chars.into_iter().collect::<String>()),
+            1 => Just("book.cbz".to_owned()),
+            1 => Just("/本/本.cbz".to_owned()),
+            1 => Just("/books/with spaces.cbz".to_owned()),
+        ]
+    }
 
-proptest! {
-    #[test]
-    fn thumbnail_keys_follow_the_legacy_recipe(
-        path in thumbnail_path(),
-        mtime in prop_oneof![4 => any::<i64>(), 1 => Just(i64::MIN), 1 => Just(-19), 1 => Just(0), 1 => Just(i64::MAX)],
-        side in prop_oneof![4 => any::<u32>(), 1 => Just(160), 1 => Just(512)],
-        page in prop_oneof![4 => any::<usize>(), 1 => Just(0), 1 => Just(1), 1 => Just(usize::MAX)],
-    ) {
-        let fingerprint = BookFingerprint::of_path_and_mtime(Path::new(&path), mtime);
-        let cover_key = fingerprint.cover_key(side);
-        let page_key = fingerprint.page_key(side, page);
-
-        prop_assert_eq!(&cover_key, &legacy_key(&path, mtime, side, None));
-        prop_assert_eq!(&page_key, &legacy_key(&path, mtime, side, Some(page)));
-        for key in [&cover_key, &page_key] {
-            prop_assert_eq!(key.len(), 16);
-            prop_assert!(key.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+    proptest! {
+        #[test]
+        fn prop_thumbnail_names_follow_the_recipe(
+            path in thumbnail_path(),
+            secs in prop_oneof![4 => any::<i64>(), 1 => Just(i64::MIN), 1 => Just(i64::MAX)],
+            nanos in 0u32..1_000_000_000,
+            len in any::<u64>(),
+            side in prop_oneof![4 => any::<u32>(), 1 => Just(160), 1 => Just(512)],
+            page in prop_oneof![4 => any::<usize>(), 1 => Just(0), 1 => Just(usize::MAX)],
+        ) {
+            let path = Path::new(&path);
+            let path_bytes = path.as_os_str().as_encoded_bytes().iter().copied();
+            let fold = |hash: u64, byte: u8| (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+            let basis = 0xcbf2_9ce4_8422_2325_u64;
+            let book = path_bytes.clone().fold(basis, fold);
+            let fp = BookFingerprint::of_path(path, ContentStamp::new(secs, nanos, len));
+            for (slot, page) in [(ThumbSlot::Cover, None), (ThumbSlot::Page(page), Some(page as u64))] {
+                let entry = path_bytes.clone()
+                    .chain(secs.to_le_bytes())
+                    .chain(nanos.to_le_bytes())
+                    .chain(len.to_le_bytes())
+                    .chain(side.to_le_bytes())
+                    .chain(page.into_iter().flat_map(u64::to_le_bytes))
+                    .fold(basis, fold);
+                let name = slot.file_name(fp, side);
+                prop_assert_eq!(&name, &format!("{book:016x}-{entry:016x}.qoi"));
+                prop_assert_eq!(name.len(), 37);
+            }
         }
-        prop_assert_ne!(cover_key, page_key);
     }
 }
 
-#[cfg(target_pointer_width = "64")]
 #[test]
-fn fs_store_writes_the_legacy_file_name() {
-    let dir = tempdir().unwrap();
-    let store = FsThumbStore::with_dir(dir.path().to_owned());
-    let path = Path::new("/books/a.cbz");
-    let mtime = 1_700_000_000;
-    let fp = BookFingerprint::of_path_and_mtime(path, mtime);
-    let image = tiny_decoded_image();
-    store.put(fp, ThumbSlot::Cover, 512, &image).unwrap();
-    store.put(fp, ThumbSlot::Page(3), 160, &image).unwrap();
-    for key in ["8888a774ce848046", "6c298ddf8718b0b3"] {
-        assert!(dir.path().join(format!("{key}.qoi")).is_file());
-    }
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
-
-    std::fs::write(
-        dir.path().join("8b2454e89207fad4.qoi"),
-        encode_qoi(&image).unwrap(),
-    )
-    .unwrap();
-    let hit = store.get(fp, ThumbSlot::Page(4), 160).unwrap();
-    assert_eq!(hit.rgba(), image.rgba());
-}
-
-#[test]
-fn fs_store_fingerprint_uses_current_mtime() {
+fn fc14_same_mtime_new_content_misses() {
     let dir = tempdir().unwrap();
     let store = FsThumbStore::with_dir(dir.path().join("cache"));
     let path = dir.path().join("book.cbz");
-    std::fs::write(&path, b"book").unwrap();
+    let mtime = UNIX_EPOCH + Duration::from_secs(1_000);
+    std::fs::write(&path, b"AAAA").unwrap();
+    set_mtime(&path, mtime);
     let id = BookId::from_canonical_path(&path).unwrap();
-    for seconds in [1_000, 2_000] {
-        set_mtime(
-            &path,
-            std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds),
-        );
-        assert_eq!(
-            store.fingerprint(&id),
-            BookFingerprint::of_path_and_mtime(&path, seconds as i64)
-        );
+    let fp1 = store.fingerprint(&id);
+    store
+        .put(fp1, ThumbSlot::Cover, 512, &tiny_decoded_image())
+        .unwrap();
+
+    std::fs::write(&path, b"BBBBB").unwrap();
+    set_mtime(&path, mtime);
+    let fp2 = store.fingerprint(&id);
+    assert_ne!(fp1, fp2);
+    assert!(store.get(fp2, ThumbSlot::Cover, 512).is_none());
+}
+
+#[test]
+fn fc14_same_second_rewrite_misses_when_the_fs_keeps_nanos() {
+    let dir = tempdir().unwrap();
+    let store = FsThumbStore::with_dir(dir.path().join("cache"));
+    let path = dir.path().join("book.cbz");
+    let mtime = UNIX_EPOCH + Duration::from_secs(1_000);
+    std::fs::write(&path, b"AAAA").unwrap();
+    set_mtime(&path, mtime);
+    let id = BookId::from_canonical_path(&path).unwrap();
+    let before = path.metadata().unwrap().modified().unwrap();
+    let fp1 = store.fingerprint(&id);
+
+    std::fs::write(&path, b"BBBB").unwrap();
+    set_mtime(&path, mtime + Duration::from_millis(500));
+    let after = path.metadata().unwrap().modified().unwrap();
+    if before != after {
+        assert_ne!(fp1, store.fingerprint(&id));
     }
 }
 
@@ -114,14 +112,11 @@ fn null_store_is_inert() {
     let id = BookId::new("immutable:本");
     let fp = store.fingerprint(&id);
     assert_eq!(fp, BookFingerprint::of_id(&id));
-    // FNV-1a over the UTF-8 ID and side, without an mtime.
-    assert_eq!(fp.cover_key(160), "5d4bbd182bdd1b5b");
     for slot in [ThumbSlot::Cover, ThumbSlot::Page(3)] {
         store.put(fp, slot, 160, &tiny_decoded_image()).unwrap();
         assert!(store.get(fp, slot, 160).is_none());
     }
-    assert_eq!(store.purge_cover(fp, &[160]), 0);
-    assert_eq!(store.purge_pages(fp, &[160], 4), 0);
+    assert_eq!(store.purge_book(&id), 0);
     assert_eq!(store.clear(), ClearCacheReport::default());
     assert_eq!(store.prune(0), PruneReport::default());
 }
@@ -148,27 +143,6 @@ fn qoi_size(dir: &Path, key: &str) -> u64 {
     std::fs::metadata(dir.join(format!("{key}.qoi")))
         .expect("seeded qoi exists")
         .len()
-}
-
-#[test]
-fn source_mtime_secs_reads_real_file_mtime() {
-    let file = tempfile::NamedTempFile::new().expect("create source file");
-
-    let seconds = 1_700_000_123;
-    set_mtime(
-        file.path(),
-        std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds),
-    );
-
-    assert_eq!(source_mtime_secs(file.path()), seconds as i64);
-}
-
-#[test]
-fn source_mtime_secs_returns_zero_for_missing_path() {
-    let dir = tempdir().unwrap();
-    let missing = dir.path().join("missing.cbz");
-
-    assert_eq!(source_mtime_secs(&missing), 0);
 }
 
 /// Synthesize a tiny 2x3 solid-red RGBA DecodedImage in memory (no files).
@@ -307,189 +281,97 @@ fn put_twice_same_key_returns_latest_image() {
 }
 
 #[test]
-fn purge_cover_removes_the_cover_cached_under_the_current_mtime() {
-    // Seed a cover under the exact key purge_cover derives, then purge: the file
-    // is unlinked and counted, and a follow-up get misses.
+fn fc09_purge_book_after_the_file_is_deleted() {
     let dir = tempdir().unwrap();
-    let cache = FsThumbStore::with_dir(dir.path().join("cache"));
+    let cache = dir.path().join("cache");
+    let store = FsThumbStore::with_dir(cache.clone());
     let path = dir.path().join("book.cbz");
-    std::fs::write(&path, b"source book").expect("create source book");
-    let generated = BookFingerprint::of_path_and_mtime(&path, source_mtime_secs(&path));
-    let max_side = 320;
-    let key = generated.cover_key(max_side);
-    cache
-        .put_by_key(&key, &tiny_decoded_image())
-        .expect("seed cover");
+    std::fs::write(&path, b"book").unwrap();
+    let id = BookId::from_canonical_path(&path).unwrap();
+    let fp = store.fingerprint(&id);
+    let image = tiny_decoded_image();
+    for (slot, side) in [
+        (ThumbSlot::Cover, 512),
+        (ThumbSlot::Page(0), 160),
+        (ThumbSlot::Page(1), 160),
+    ] {
+        store.put(fp, slot, side, &image).unwrap();
+    }
 
-    let fp = cache.fingerprint(&BookId::from_canonical_path(&path).unwrap());
-    let removed = cache.purge_cover(fp, &[max_side]);
-    assert_eq!(removed, 1, "the matching cover is removed and counted");
-    assert!(
-        cache.get_by_key(&key).is_none(),
-        "the cover is gone after purge"
-    );
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(store.purge_book(&id), 3);
+    assert!(std::fs::read_dir(cache).unwrap().all(|entry| {
+        entry
+            .unwrap()
+            .path()
+            .extension()
+            .is_none_or(|ext| ext != "qoi")
+    }));
 }
 
 #[test]
-fn purge_cover_drifted_mtime_removes_nothing_and_does_not_error() {
-    // The cover was generated under one mtime; purging with a DRIFTED mtime derives a
-    // different key, so nothing matches: 0 removed, no error, orphan stays (prune later).
+fn purge_book_after_the_content_changed() {
     let dir = tempdir().unwrap();
-    let cache = FsThumbStore::with_dir(dir.path().join("cache"));
+    let store = FsThumbStore::with_dir(dir.path().join("cache"));
     let path = dir.path().join("book.cbz");
-    std::fs::write(&path, b"source book").expect("create source book");
-    let max_side = 320;
-    let generated_mtime = source_mtime_secs(&path);
-    let stored_key = BookFingerprint::of_path_and_mtime(&path, generated_mtime).cover_key(max_side);
-    cache
-        .put_by_key(&stored_key, &tiny_decoded_image())
-        .expect("seed cover");
-    set_mtime(
-        &path,
-        std::time::UNIX_EPOCH + std::time::Duration::from_secs(generated_mtime as u64 + 10),
-    );
+    std::fs::write(&path, b"book").unwrap();
+    let id = BookId::from_canonical_path(&path).unwrap();
+    let fp = store.fingerprint(&id);
+    store
+        .put(fp, ThumbSlot::Cover, 512, &tiny_decoded_image())
+        .unwrap();
 
-    let fp = cache.fingerprint(&BookId::from_canonical_path(&path).unwrap());
-    let removed = cache.purge_cover(fp, &[max_side]);
-    assert_eq!(removed, 0, "a drifted mtime matches no cover");
-    assert!(
-        cache.get_by_key(&stored_key).is_some(),
-        "the orphan stays (best-effort, never an error)"
-    );
+    std::fs::File::options()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(b"!")
+        .unwrap();
+    assert_eq!(store.purge_book(&id), 1);
+    assert!(store.get(fp, ThumbSlot::Cover, 512).is_none());
 }
 
 #[test]
-fn purge_cover_removes_across_multiple_sides() {
-    // A book can have covers at several max_side variants; purge_cover removes
-    // every present variant and counts only the ones that existed.
+fn purge_book_keeps_other_books_legacy_and_foreign_files() {
     let dir = tempdir().unwrap();
-    let cache = FsThumbStore::with_dir(dir.path().join("cache"));
-    let path = dir.path().join("book.cbz");
-    std::fs::write(&path, b"source book").expect("create source book");
-    let generated = BookFingerprint::of_path_and_mtime(&path, source_mtime_secs(&path));
-    // Seed two of the three requested sides; the third (480) is absent.
-    for side in [160, 320] {
-        let key = generated.cover_key(side);
-        cache
-            .put_by_key(&key, &tiny_decoded_image())
-            .expect("seed cover");
-    }
+    let store = FsThumbStore::with_dir(dir.path().to_owned());
+    let a = BookId::new("/books/a.cbz");
+    let b = BookId::new("/books/b.cbz");
+    let a_fp = store.fingerprint(&a);
+    let b_fp = store.fingerprint(&b);
+    let image = tiny_decoded_image();
+    store.put(a_fp, ThumbSlot::Cover, 512, &image).unwrap();
+    store.put(a_fp, ThumbSlot::Page(9), 200, &image).unwrap();
+    store.put(b_fp, ThumbSlot::Cover, 512, &image).unwrap();
+    let legacy = dir.path().join("8888a774ce848046.qoi");
+    let foreign = dir.path().join("notes.txt");
+    std::fs::write(&legacy, b"legacy").unwrap();
+    std::fs::write(&foreign, b"notes").unwrap();
 
-    let fp = cache.fingerprint(&BookId::from_canonical_path(&path).unwrap());
-    let removed = cache.purge_cover(fp, &[160, 320, 480]);
-    assert_eq!(removed, 2, "only the two present sides are removed/counted");
-    assert!(cache.get_by_key(&generated.cover_key(160)).is_none());
-    assert!(cache.get_by_key(&generated.cover_key(320)).is_none());
+    assert_eq!(store.purge_book(&a), 2);
+    assert!(store.get(a_fp, ThumbSlot::Cover, 512).is_none());
+    assert!(store.get(a_fp, ThumbSlot::Page(9), 200).is_none());
+    assert!(store.get(b_fp, ThumbSlot::Cover, 512).is_some());
+    assert!(legacy.is_file());
+    assert!(foreign.is_file());
 }
 
 #[test]
-fn purge_cover_empty_sides_removes_nothing() {
-    // An empty `max_sides` derives no keys, so there is nothing to purge: 0
-    // removed, and the seeded cover stays on disk untouched.
+fn prune_evicts_legacy_names_before_live_entries() {
     let dir = tempdir().unwrap();
-    let cache = FsThumbStore::with_dir(dir.path().join("cache"));
-    let path = dir.path().join("book.cbz");
-    std::fs::write(&path, b"source book").expect("create source book");
-    let generated = BookFingerprint::of_path_and_mtime(&path, source_mtime_secs(&path));
-    let max_side = 320;
-    let key = generated.cover_key(max_side);
-    cache
-        .put_by_key(&key, &tiny_decoded_image())
-        .expect("seed cover");
+    let store = FsThumbStore::with_dir(dir.path().to_owned());
+    let fp = store.fingerprint(&BookId::new("/books/a.cbz"));
+    let legacy = dir.path().join("8888a774ce848046.qoi");
+    let live = dir.path().join(ThumbSlot::Cover.file_name(fp, 512));
+    let image = tiny_decoded_image();
+    store.put_by_key("8888a774ce848046", &image).unwrap();
+    back_date(&legacy, 24 * 60 * 60);
+    store.put(fp, ThumbSlot::Cover, 512, &image).unwrap();
+    let size = live.metadata().unwrap().len();
 
-    let fp = cache.fingerprint(&BookId::from_canonical_path(&path).unwrap());
-    let removed = cache.purge_cover(fp, &[]);
-    assert_eq!(removed, 0, "no sides requested removes no cover");
-    assert!(
-        cache.get_by_key(&key).is_some(),
-        "the seeded cover is left intact when no sides are requested"
-    );
-}
-
-#[test]
-fn purge_pages_removes_all_strip_thumbnails_for_a_book() {
-    // Purge every strip thumbnail for the book while preserving its cover.
-    let dir = tempdir().unwrap();
-    let cache = FsThumbStore::with_dir(dir.path().join("cache"));
-    let path = dir.path().join("book.cbz");
-    std::fs::write(&path, b"source book").expect("create source book");
-    let generated = BookFingerprint::of_path_and_mtime(&path, source_mtime_secs(&path));
-    let max_side = 160;
-    let page_count = 5;
-
-    // Seed one strip thumbnail per page under the exact key purge_pages derives.
-    for i in 0..page_count {
-        let key = generated.page_key(max_side, i);
-        cache
-            .put_by_key(&key, &tiny_decoded_image())
-            .expect("seed strip");
-    }
-    // Seed the cover too (disjoint key — it must NOT be swept by the strip purge).
-    let cover_key = generated.cover_key(max_side);
-    cache
-        .put_by_key(&cover_key, &tiny_decoded_image())
-        .expect("seed cover");
-
-    let fp = cache.fingerprint(&BookId::from_canonical_path(&path).unwrap());
-    let removed = cache.purge_pages(fp, &[max_side], page_count);
-    assert_eq!(
-        removed, page_count,
-        "every strip page is removed and counted"
-    );
-    for i in 0..page_count {
-        let key = generated.page_key(max_side, i);
-        assert!(
-            cache.get_by_key(&key).is_none(),
-            "strip page {i} is gone after the strip purge"
-        );
-    }
-    assert!(
-        cache.get_by_key(&cover_key).is_some(),
-        "the cover survives the strip purge (it is purge_cover's job)"
-    );
-
-    // The sibling purge_cover then reclaims the cover.
-    let removed_cover = cache.purge_cover(fp, &[max_side]);
-    assert_eq!(removed_cover, 1, "the cover is reclaimed by purge_cover");
-    assert!(
-        cache.get_by_key(&cover_key).is_none(),
-        "the cover is gone after purge_cover"
-    );
-}
-
-#[test]
-fn purge_pages_overshooting_page_count_skips_missing_keys() {
-    // A page_count larger than the strips on disk is best-effort: extra indices derive
-    // keys with no file, so only the present pages are removed/counted — no error.
-    let dir = tempdir().unwrap();
-    let cache = FsThumbStore::with_dir(dir.path().join("cache"));
-    let path = dir.path().join("book.cbz");
-    std::fs::write(&path, b"source book").expect("create source book");
-    let generated = BookFingerprint::of_path_and_mtime(&path, source_mtime_secs(&path));
-    let max_side = 160;
-    let present = 3;
-
-    for i in 0..present {
-        let key = generated.page_key(max_side, i);
-        cache
-            .put_by_key(&key, &tiny_decoded_image())
-            .expect("seed strip");
-    }
-
-    // Overshoot: ask for 10 pages though only 3 strips exist on disk.
-    let fp = cache.fingerprint(&BookId::from_canonical_path(&path).unwrap());
-    let removed = cache.purge_pages(fp, &[max_side], 10);
-    assert_eq!(
-        removed, present,
-        "only the present strips are removed/counted; the missing keys are skipped"
-    );
-    for i in 0..present {
-        let key = generated.page_key(max_side, i);
-        assert!(
-            cache.get_by_key(&key).is_none(),
-            "present strip {i} was removed by the overshooting purge"
-        );
-    }
+    assert_eq!(store.prune(size).removed_files, 1);
+    assert!(!legacy.exists());
+    assert!(live.is_file());
 }
 
 #[test]

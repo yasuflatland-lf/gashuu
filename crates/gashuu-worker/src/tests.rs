@@ -1016,7 +1016,7 @@ fn cover_prune_and_staged_store_contract() {
         store.get(fp, ThumbSlot::Cover, 512).unwrap().rgba(),
         image.rgba()
     );
-    assert_eq!(store.purge_cover(fp, &[512]), 1);
+    assert_eq!(store.purge_book(&BookId::new(ID)), 1);
     assert_eq!(store.take_removals(), vec![name]);
     store.clear();
     assert!(store.take_clear());
@@ -1044,12 +1044,13 @@ fn staged_purge_only_removes_selected_book_and_bad_data_misses() {
     use crate::cover_store::StagedCoverStore;
     use gashuu_core::{BookId, ThumbSlot, ThumbStore};
     let store = StagedCoverStore::default();
-    let first = store.fingerprint(&BookId::new("first"));
+    let first_id = BookId::new("first");
+    let first = store.fingerprint(&first_id);
     let second = store.fingerprint(&BookId::new("second"));
     let image = fake_image();
     store.put(first, ThumbSlot::Cover, 512, &image).unwrap();
     store.put(second, ThumbSlot::Cover, 512, &image).unwrap();
-    assert_eq!(store.purge_cover(first, &[512]), 1);
+    assert_eq!(store.purge_book(&first_id), 1);
     assert_eq!(
         store.take_removals(),
         [ThumbSlot::Cover.file_name(first, 512)]
@@ -1083,10 +1084,7 @@ fn failed_cover_write_does_not_prevent_reply() {
         ) -> Result<(), CoreError> {
             Err(CoreError::Io(io::Error::other("storage failure")))
         }
-        fn purge_cover(&self, _: BookFingerprint, _: &[u32]) -> usize {
-            0
-        }
-        fn purge_pages(&self, _: BookFingerprint, _: &[u32], _: usize) -> usize {
+        fn purge_book(&self, _: &BookId) -> usize {
             0
         }
         fn clear(&self) -> ClearCacheReport {

@@ -384,12 +384,8 @@ fn cover_runs_on_the_background_lane() {
             NullThumbStore.put(fp, slot, max_side, img)
         }
 
-        fn purge_cover(&self, fp: BookFingerprint, max_sides: &[u32]) -> usize {
-            NullThumbStore.purge_cover(fp, max_sides)
-        }
-
-        fn purge_pages(&self, fp: BookFingerprint, max_sides: &[u32], page_count: usize) -> usize {
-            NullThumbStore.purge_pages(fp, max_sides, page_count)
+        fn purge_book(&self, id: &BookId) -> usize {
+            NullThumbStore.purge_book(id)
         }
 
         fn clear(&self) -> ClearCacheReport {
