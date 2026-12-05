@@ -3,16 +3,16 @@
 //!
 //! `ImageCache::get_cached` returns a shared image and schedules neighbour prefetch on
 //! a hit. On a miss, callers can use `CacheDispatch::decode_and_cache` to read and
-//! decode on a worker and warm neighbouring pages. Prefetch prioritizes resident
-//! pages by distance from the current page and silently drops decode failures.
-//! Requesting a failed page directly surfaces the decode error.
+//! decode on a worker and warm neighbouring pages. Prefetch queues the nearest
+//! pages first, favouring the higher index on ties, and inserts each successful
+//! decode immediately. Each insertion promotes the window, with the current page
+//! most recently used. Requesting a failed page directly surfaces the decode error.
 
 use crate::cache_config::CacheConfig;
 use crate::error::CoreError;
 use crate::image_ops::{decode, DecodedImage};
 use crate::page_source::PageSource;
 use lru::LruCache;
-use rayon::prelude::*;
 use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::hash::Hash;
@@ -136,6 +136,14 @@ impl PrefetchWindow {
         (lo..=hi).filter(|&i| i != center).collect()
     }
 
+    /// Neighbours ordered by distance from `center` ascending; on a tie the
+    /// higher index first. `PrefetchWindow::new(5, 3, 100)` gives `[6, 4, 7, 3, 8, 2]`.
+    fn neighbours_nearest_first(self) -> Vec<usize> {
+        let mut neighbours = self.neighbours();
+        neighbours.sort_unstable_by_key(|&i| (i.abs_diff(self.center), Reverse(i)));
+        neighbours
+    }
+
     /// Promote resident neighbours farthest first (ties by ascending index),
     /// then the center, so the center is the most recently used entry.
     fn promote_in(self, cache: &mut DecodedLru<usize>) {
@@ -209,12 +217,22 @@ impl Inner {
         }
     }
 
+    /// Insert a prefetched page unless the cache already holds that index,
+    /// then re-promote the window. One `cache` lock, no other lock.
+    fn insert_prefetched(&self, window: PrefetchWindow, index: usize, img: Arc<DecodedImage>) {
+        let mut cache = self.cache.lock().unwrap();
+        if !cache.contains(&index) {
+            cache.put(index, img);
+        }
+        window.promote_in(&mut cache);
+    }
+
     /// Warm every not-yet-cached, not-in-flight neighbour of `center`. The
-    /// reservation phase (selecting candidates and marking them in-flight) runs
-    /// synchronously under the locks; the reads and decodes then run in parallel
-    /// via rayon. Decode failures are dropped (the page simply stays uncached).
-    /// In-flight markers are always cleared on return — even for pages that failed
-    /// to decode, and even if the decode/insert section panics (see `InFlightGuard`).
+    /// reservation phase runs under the locks. Reads and decodes run in parallel
+    /// via rayon, queued nearest first with the higher index first on ties.
+    /// Each successful decode is inserted immediately, and failures are dropped.
+    /// This method waits for all its tasks. `InFlightGuard` clears the reserved
+    /// markers when the method returns or unwinds.
     fn prefetch_blocking(&self, center: usize, radius: usize) {
         let window = PrefetchWindow::new(center, radius, self.len);
         let to_fetch: Vec<usize> = {
@@ -223,7 +241,7 @@ impl Inner {
             window.promote_in(&mut cache);
             let mut in_flight = self.in_flight.lock().unwrap();
             let candidates: Vec<usize> = window
-                .neighbours()
+                .neighbours_nearest_first()
                 .into_iter()
                 .filter(|i| !cache.contains(i) && !in_flight.contains(i))
                 .collect();
@@ -239,20 +257,20 @@ impl Inner {
             keys: to_fetch.clone(),
         };
 
-        // Read + decode in parallel. Errors are dropped via `ok()`.
-        let decoded: Vec<(usize, Arc<DecodedImage>)> = to_fetch
-            .par_iter()
-            .filter_map(|&i| {
-                let img = self.source.read_bytes(i).and_then(|b| decode(&b)).ok()?;
-                Some((i, Arc::new(img)))
-            })
-            .collect();
-
-        let mut cache = self.cache.lock().unwrap();
-        for (i, img) in &decoded {
-            cache.put(*i, Arc::clone(img));
-        }
-        window.promote_in(&mut cache);
+        rayon::scope_fifo(|scope| {
+            for &index in &to_fetch {
+                scope.spawn_fifo(move |_| {
+                    let Ok(img) = self
+                        .source
+                        .read_bytes(index)
+                        .and_then(|bytes| decode(&bytes))
+                    else {
+                        return;
+                    };
+                    self.insert_prefetched(window, index, Arc::new(img));
+                });
+            }
+        });
         // `_guard` drops at end of scope, clearing the in-flight markers.
     }
 }
