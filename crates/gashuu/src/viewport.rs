@@ -264,10 +264,12 @@ mod tests {
         }
 
         fn wheel_factor(delta: f32) -> f32 {
-            match delta.partial_cmp(&0.0) {
-                Some(std::cmp::Ordering::Greater) => ZOOM_STEP,
-                Some(std::cmp::Ordering::Less) => 1.0 / ZOOM_STEP,
-                _ => 1.0,
+            if delta > 0.0 {
+                ZOOM_STEP
+            } else if delta < 0.0 {
+                1.0 / ZOOM_STEP
+            } else {
+                1.0
             }
         }
 
@@ -276,33 +278,48 @@ mod tests {
             fn apply(&self, state: &mut ViewportState) -> f32 {
                 let zoom = state.zoom;
                 match *self {
-                    Self::Content(w, h) => state.set_content(w, h),
-                    Self::Resize(w, h) => state.resize(w, h),
+                    Self::Content(w, h) => {
+                        state.set_content(w, h);
+                        zoom
+                    }
+                    Self::Resize(w, h) => {
+                        state.resize(w, h);
+                        zoom
+                    }
                     Self::Wheel(x, y, delta) => {
                         state.zoom_at(x, y, delta);
-                        return zoom * wheel_factor(delta);
+                        zoom * wheel_factor(delta)
                     }
-                    Self::Step(inward) => {
-                        state.zoom_step(inward);
-                        return zoom * wheel_factor(if inward { 1.0 } else { -1.0 });
+                    Self::Step(zoom_in) => {
+                        state.zoom_step(zoom_in);
+                        zoom * if zoom_in { ZOOM_STEP } else { 1.0 / ZOOM_STEP }
                     }
-                    Self::Reset => state.reset(),
-                    Self::Fit(mode) => state.set_fit(mode),
-                    Self::CycleFit => state.cycle_fit(),
+                    Self::Reset => {
+                        state.reset();
+                        vp::ZOOM_MIN
+                    }
+                    Self::Fit(mode) => {
+                        state.set_fit(mode);
+                        vp::ZOOM_MIN
+                    }
+                    Self::CycleFit => {
+                        state.cycle_fit();
+                        vp::ZOOM_MIN
+                    }
                     Self::Drag(dx, dy) => {
                         state.begin_pan();
                         state.pan_to(dx, dy);
+                        zoom
                     }
-                    Self::Scroll(dx, dy) => state.pan_by(dx, dy),
+                    Self::Scroll(dx, dy) => {
+                        state.pan_by(dx, dy);
+                        zoom
+                    }
                     Self::Pinch(factor, x, y) => {
                         state.begin_pinch();
                         state.pinch_to(factor, x, y);
-                        return zoom * factor;
+                        zoom * factor
                     }
-                }
-                match self {
-                    Self::Reset | Self::Fit(_) | Self::CycleFit => vp::ZOOM_MIN,
-                    _ => zoom,
                 }
             }
         }
@@ -430,7 +447,7 @@ mod tests {
                 let mut summed_scroll = fitted();
                 let start = scroll.offset;
                 let displayed = scroll.displayed();
-                let mut expected = start;
+                let mut expected_scroll = start;
                 for &(dx, dy) in &deltas {
                     let (dx, dy) = (f32::from(dx), f32::from(dy));
                     drag.pan_to(dx, dy);
@@ -439,8 +456,8 @@ mod tests {
                     prop_assert_eq!(drag.offset, expected_drag);
 
                     scroll.pan_by(dx, dy);
-                    expected = vp::clamp_offset(displayed, scroll.vp_size, expected.offset_by(dx, dy));
-                    prop_assert_eq!(scroll.offset, expected);
+                    expected_scroll = vp::clamp_offset(displayed, scroll.vp_size, expected_scroll.offset_by(dx, dy));
+                    prop_assert_eq!(scroll.offset, expected_scroll);
                 }
 
                 let &(last_dx, last_dy) = deltas.last().expect("at least two drag deltas");
@@ -450,7 +467,7 @@ mod tests {
                 // This is the raw sum if no clamp intervened. Otherwise it is
                 // the sum of the movement accepted at each step. A later reversal
                 // cannot recover motion discarded by an earlier clamp.
-                summed_scroll.pan_by(expected.x - start.x, expected.y - start.y);
+                summed_scroll.pan_by(expected_scroll.x - start.x, expected_scroll.y - start.y);
                 prop_assert_eq!(scroll.geometry(), summed_scroll.geometry());
             }
         }
