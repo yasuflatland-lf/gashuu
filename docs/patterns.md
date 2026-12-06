@@ -594,6 +594,12 @@ Closing a backend session suppresses pending thumbnail deliveries, including res
 queued for the UI. Each strip start also advances the epoch. The `ui_done` callback checks
 that epoch and upgrades the weak window before converting the image and updating its row.
 
+When deletion or an empty-book rejection closes the open session without a replacement,
+`clear_closed_book_view` releases both page images, resets the page dispatch target and
+reservations, and clears the thumbnail rows while advancing the strip epoch. It clears the
+title and synchronizes the page controls from the closed state. The caller owns the Library
+status line so the deletion or empty-book notice remains visible.
+
 ### Cover generations and cache hits
 
 `CoverController` calls `backend.cancel_covers()` before dispatching each generation.
