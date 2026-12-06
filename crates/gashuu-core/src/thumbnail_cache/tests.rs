@@ -8,6 +8,17 @@ use proptest::prelude::*;
 use std::path::Path;
 use tempfile::tempdir;
 
+// These fixtures use bare keys to seed and inspect legacy cache filenames.
+impl FsThumbStore {
+    fn put_by_key(&self, key: &str, img: &DecodedImage) -> Result<(), crate::CoreError> {
+        self.put_by_file_name(&format!("{key}.qoi"), img)
+    }
+
+    fn get_by_key(&self, key: &str) -> Option<DecodedImage> {
+        self.get_by_file_name(&format!("{key}.qoi"))
+    }
+}
+
 // FNV-1a over the v1.3.0 key bytes, independent of the fingerprint implementation.
 fn legacy_key(path: &str, mtime: i64, side: u32, page: Option<usize>) -> String {
     let bytes = path

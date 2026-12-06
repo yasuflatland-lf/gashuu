@@ -65,7 +65,7 @@ fn shelf_books() -> impl Strategy<Value = Vec<ShelfBook>> {
 }
 
 // A bookmark is present in most cases, and can point to any generated book.
-fn bookmark_index() -> impl Strategy<Value = Option<usize>> {
+fn last_opened_index() -> impl Strategy<Value = Option<usize>> {
     prop_oneof![1 => Just(None), 4 => (0usize..8).prop_map(Some)]
 }
 
@@ -110,7 +110,7 @@ fn progress_ops() -> impl Strategy<Value = Vec<ProgressOp>> {
 
 proptest! {
     #[test]
-    fn remove_then_restore_reproduces_library_json(books in shelf_books(), bookmark in bookmark_index()) {
+    fn remove_then_restore_reproduces_library_json(books in shelf_books(), bookmark in last_opened_index()) {
         let (mut lib, ids) = populated_library("/m", &books, bookmark);
         let before = lib.to_json().unwrap();
         let last_opened = lib.last_opened().cloned();
@@ -131,7 +131,7 @@ proptest! {
 
     #[test]
     fn restore_does_not_overwrite_newer_progress(
-        books in shelf_books(), bookmark in bookmark_index(), index in 0usize..8,
+        books in shelf_books(), bookmark in last_opened_index(), index in 0usize..8,
     ) {
         let (mut lib, ids) = populated_library("/m", &books, bookmark);
         let id = &ids[index % ids.len()];
@@ -182,7 +182,7 @@ proptest! {
 
             for (id, expected) in ids.iter().zip(model) {
                 let progress = lib.book(id).unwrap().progress();
-                prop_assert_eq!((progress.last_viewed(), progress.total()), expected, "{:?} after {:?}", id, op);
+                prop_assert_eq!((progress.last_viewed(), progress.total().map(NonZeroUsize::get)), expected, "{:?} after {:?}", id, op);
             }
         }
     }
@@ -193,7 +193,7 @@ proptest! {
 impl Library {
     pub(crate) fn shelves_for_persistence_tests() -> impl Strategy<Value = Self> {
         // Loading recanonicalizes existing paths, so use a nonexistent shelf root.
-        (shelf_books(), bookmark_index()).prop_map(|(books, bookmark)| {
+        (shelf_books(), last_opened_index()).prop_map(|(books, bookmark)| {
             populated_library("/gashuu-pbt-absent", &books, bookmark).0
         })
     }
@@ -726,9 +726,9 @@ fn restore_drops_a_stale_bookmark_not_on_the_shelf() {
 }
 
 #[test]
-fn page_count_opt_is_none_for_fresh_book() {
+fn progress_total_is_none_for_fresh_book() {
     let book = book_from_path(Path::new("/manga/a.cbz"), false);
-    assert_eq!(book.page_count_opt(), None);
+    assert_eq!(book.progress().total(), None);
 }
 
 #[test]
@@ -796,7 +796,7 @@ fn book_without_page_count_field_deserializes_to_unknown() {
     let book: Book = serde_json::from_value(value).unwrap();
     assert_eq!(book.id(), &BookId::new("/manga/a.cbz"));
     assert_eq!(book.progress().last_viewed(), 5);
-    assert_eq!(book.page_count_opt(), None);
+    assert_eq!(book.progress().total(), None);
 }
 
 #[test]
@@ -822,7 +822,7 @@ fn progress_reflects_last_page_and_page_count() {
     assert!(lib.set_page_count(&path, NonZeroUsize::new(10).unwrap()));
     let p = lib.books()[0].progress();
     assert_eq!(p.last_viewed(), 3);
-    assert_eq!(p.total(), Some(10));
+    assert_eq!(p.total(), NonZeroUsize::new(10));
     assert_eq!(p.current(), 4);
     let expected: f32 = 3.0 / 9.0;
     assert!(
@@ -844,7 +844,7 @@ fn register_opened_adds_fresh_book_and_back_fills_count() {
         0,
         "fresh book resumes at the start"
     );
-    assert_eq!(reg.resume.total(), Some(10));
+    assert_eq!(reg.resume.total(), NonZeroUsize::new(10));
 }
 
 #[test]
@@ -923,7 +923,7 @@ fn register_opened_reports_count_change_on_new_nonzero_count() {
     );
     let reg = lib.register_opened(&p, &title(&p), NonZeroUsize::new(12));
     assert!(reg.count_changed, "10 -> 12 is a real change");
-    assert_eq!(reg.resume.total(), Some(12));
+    assert_eq!(reg.resume.total(), NonZeroUsize::new(12));
 }
 
 #[test]
@@ -1098,49 +1098,24 @@ fn remove_many_not_containing_last_opened_preserves_it() {
     );
 }
 
-// --- bookmark tests (resume target = last_opened only when shelved) ---
-
 #[test]
-fn bookmark_is_some_when_last_opened_is_shelved() {
+fn last_opened_is_shelved_after_every_public_mutation() {
+    let assert_shelved = |lib: &Library| {
+        assert!(lib.last_opened().is_none_or(|id| lib.book(id).is_some()));
+    };
     let mut lib = Library::new();
-    let path = BookId::new("/manga/a.cbz");
-    lib.register_opened(&path, &title(&path), None);
-    assert_eq!(
-        lib.bookmark(),
-        Some(&BookId::new("/manga/a.cbz")),
-        "bookmark resolves to a shelved last_opened"
-    );
-}
-
-#[test]
-fn bookmark_is_none_when_last_opened_is_none() {
-    let mut lib = Library::new();
-    // A shelved book but nothing opened yet: no resume target.
-    add(&mut lib, "/manga/a.cbz");
-    assert_eq!(lib.last_opened(), None);
-    assert_eq!(lib.bookmark(), None, "no last_opened means no bookmark");
-}
-
-#[test]
-fn bookmark_is_none_for_orphan_last_opened() {
-    // last_opened points at a path NOT in books, built via RAW serde deserialization
-    // (not from_json, which normalize() would clear), so bookmark() guards membership.
-    let json = serde_json::json!({
-        "books": [{"path": "/manga/a.cbz", "title": "a", "last_page": 0, "page_count": 0}],
-        "last_opened": "/manga/gone.cbz"
-    })
-    .to_string();
-    let lib: Library = serde_json::from_str(&json).unwrap();
-    assert_eq!(
-        lib.last_opened(),
-        Some(&BookId::new("/manga/gone.cbz")),
-        "raw deserialization preserves the orphan (no normalize)"
-    );
-    assert_eq!(
-        lib.bookmark(),
-        None,
-        "bookmark must reject a last_opened that is not a shelved book"
-    );
+    let a = BookId::new("/m/a.cbz");
+    lib.register_opened(&a, "a", None);
+    assert_shelved(&lib);
+    let book_a = lib.book(&a).unwrap().clone();
+    lib.remove(&a);
+    assert_shelved(&lib);
+    lib.restore(vec![book_a], Some(a.clone()));
+    assert_shelved(&lib);
+    lib.remove_many(&[a]);
+    assert_shelved(&lib);
+    lib.clear();
+    assert_shelved(&lib);
 }
 
 fn library_with_exact_duplicate_ids() -> Library {
@@ -1164,7 +1139,7 @@ fn normalize_merges_exact_duplicate_ids() {
     let book = lib.book(&BookId::new("books/u1/a.cbz")).unwrap();
     assert_eq!(book.title(), "Original");
     assert_eq!(book.progress().last_viewed(), 7);
-    assert_eq!(book.page_count_opt(), Some(20));
+    assert_eq!(book.progress().total(), NonZeroUsize::new(20));
     assert_eq!(
         book.overrides(),
         ViewOverride {
@@ -1280,8 +1255,8 @@ fn recanonicalize_merges_two_spellings_of_same_file() {
         "resume_page is the max across members"
     );
     assert_eq!(
-        book.page_count_opt(),
-        Some(20),
+        book.progress().total(),
+        NonZeroUsize::new(20),
         "page_count is the first Some in vec order"
     );
     assert_eq!(
@@ -1322,7 +1297,11 @@ fn merge_group_clamps_the_survivor_position() {
 
     assert_eq!(lib.books().len(), 1, "the two spellings merge");
     let book = &lib.books()[0];
-    assert_eq!(book.page_count_opt(), Some(5), "count is the first Some");
+    assert_eq!(
+        book.progress().total(),
+        NonZeroUsize::new(5),
+        "count is the first Some"
+    );
     assert_eq!(
         book.progress().last_viewed(),
         4,
