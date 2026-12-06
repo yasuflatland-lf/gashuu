@@ -10,14 +10,12 @@
 /// and a value too large for `usize` as past the end), then converted to a
 /// 0-based index by subtracting 1.
 pub fn parse_page_jump(input: &str, total: gashuu_core::PageCount) -> Option<usize> {
-    if input.is_empty() {
-        return None;
-    }
     let normalized = to_ascii_digits(input);
     let trimmed = normalized.trim();
     if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
+    // Only digits remain, so parsing can fail only by overflowing `usize`: treat that as past the end.
     let n = trimmed.parse::<usize>().unwrap_or(usize::MAX);
     // Treat page 0 as page 1 (clamp minimum to 1).
     let clamped = n.max(1).min(total.get());
