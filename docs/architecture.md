@@ -1249,6 +1249,11 @@ vertical-only — over `struct ThumbnailItem { image, page, loaded, failed }`. #
 per-cell markup with the shared `ThumbnailCell` component (border ring / background / radius /
 loaded-loading-failed-highlighted states now live there).
 
+**`ui_marshal.rs`** provides the `EpochCounter` and `EpochGuard` used to drop superseded
+UI completions. `Epoch` fits in a positive Slint `int`, so open and add can pass it
+through their finalize callbacks. Finalize handlers reject nonpositive values and
+drain only a started, current generation.
+
 **`thumbnail_strip.rs`** owns the strip model on desktop and web. On open it creates one
 placeholder per page and requests the first 16 pages (or the whole book if shorter) via
 `BookBackend::thumbnail`.
