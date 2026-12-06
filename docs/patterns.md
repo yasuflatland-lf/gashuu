@@ -318,9 +318,9 @@ Its invariants are semantic (`cache_capacity >= 2 × prefetch_radius + 2`), not 
 
 a `settings.json` written by this build (`spread_mode:"auto"`) cannot be read by a build that predates the `Auto` variant — that build will reject the unknown variant and fall back to defaults via the existing `unwrap_or_else` + `tracing::warn!` recovery. This is intentional/accepted; no `SETTINGS_VERSION` bump was made (bumping would change the frozen snapshot and would not grant true downgrade safety).
 
-### `spread_mode`/`reading_direction`, `SpreadMode::Auto`, and `fit_mode` are ACTIVE; only `key_bindings` stays persisted-but-inactive
+### Reading direction, spread mode, and fit mode
 
-The spread settings are active: `keymap::map_key` takes a `dir: ReadingDirection` and emits a `KeyCommand` (arrows resolve against the active direction). `SpreadMode::Auto` is resolved via the crate-private `SpreadMode::resolve(window aspect)` inside `SpreadNavigation` (`gashuu-core`'s `spread.rs`), which turns its stored viewport aspect into a `SpreadLayout` on every `context()` call, i.e. before every pairing call; pairing functions take `SpreadLayout` so `Auto` is unreachable in pairing by type. `fit_mode` is wired to real behavior (persisted, forward-compat like `cover_mode`). `key_bindings` is still saved for forward-compat only: `KeyBindings`'s default tokens match what `map_key` hard-codes, but `map_key` does NOT read the struct — user-remappable keys remain deferred.
+The spread settings are active: `keymap::map_key` takes a `dir: ReadingDirection` and emits a `KeyCommand` (arrows resolve against the active direction). `SpreadMode::Auto` is resolved via the crate-private `SpreadMode::resolve(window aspect)` inside `SpreadNavigation` (`gashuu-core`'s `spread.rs`), which turns its stored viewport aspect into a `SpreadLayout` on every `context()` call, i.e. before every pairing call; pairing functions take `SpreadLayout` so `Auto` is unreachable in pairing by type. `fit_mode` is wired to real behavior (persisted, forward-compat like `cover_mode`). Keyboard shortcuts are defined in `keymap::map_key`.
 
 ### A new/changed key binding must be updated in BOTH places that describe keys
 

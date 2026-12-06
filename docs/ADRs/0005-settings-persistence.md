@@ -62,12 +62,10 @@ defaults serialize from a flattened `ResolvedView`. The JSON keys, order and def
 - The schema has grown well beyond the design doc's example while staying forward/backward-compatible
   via `#[serde(default)]`: it now includes `reading_direction`, `spread_mode` (incl. `Auto`),
   `cover_mode`, `fit_mode`, `cache_size`, `preload_pages`, `track_recent_files`, `recent_files`,
-  `key_bindings`, and `seen_guide` (first-run guide flag).
+  and `seen_guide` (first-run guide flag).
 - **`SETTINGS_VERSION` stays 1.** New fields are absorbed by `#[serde(default)]`, so no migration was
   needed; the frozen snapshot simply gained each new default. `Settings::migrate()` is the mechanism
   reserved for the first genuinely incompatible change.
-- `key_bindings` is persisted but **inactive** (forward-compat only); user-remappable keys are
-  deferred, and the settings dialog shows the bindings read-only.
 
 ## Amendment 2026-07-25: a future schema version is a hard load error; the version is stamped, never echoed
 
@@ -155,3 +153,10 @@ remaining migrations and reports future-schema errors. Both documents retain the
 
 The desktop `platform_dirs` module resolves the config, data and cache directories. Both document
 schemas remain at version 1, with the same JSON shape, file locations and startup recovery policy.
+
+## Amendment 2026-12-06 — remove unused keyboard bindings
+
+Settings ignore unknown keys on load. A version 1 file containing the former `key_bindings`
+field still loads, and startup repair rewrites it once in canonical form without that field.
+Older builds supply their default bindings when reading the new file. The schema version
+remains 1. The settings dialog continues to show the read-only keyboard shortcut reference.

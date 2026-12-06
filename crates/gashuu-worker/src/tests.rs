@@ -64,7 +64,6 @@ fn open_request(session: u64) -> Request {
         req: REQ,
         session,
         id: BookId::new(ID),
-        allow_rar: false,
     }
 }
 
@@ -100,7 +99,6 @@ fn probe() -> Request {
     Request::ProbePageCount {
         req: REQ,
         id: BookId::new(ID),
-        allow_rar: false,
     }
 }
 
@@ -604,7 +602,6 @@ fn assert_archive_failure(id: &str, reader: Option<WireResult<Arc<dyn ReadAt>>>,
                 req: REQ,
                 session: SESSION,
                 id: BookId::new(id),
-                allow_rar: false,
             },
             reader.clone(),
         )),
@@ -635,7 +632,6 @@ fn assert_archive_failure(id: &str, reader: Option<WireResult<Arc<dyn ReadAt>>>,
             Request::ProbePageCount {
                 req: REQ,
                 id: BookId::new(id),
-                allow_rar: false,
             },
             reader,
         )),
@@ -946,7 +942,6 @@ fn import_protocol_round_trips_metadata_without_file_bytes() {
             req: ReqId(4),
             name: "本.cbz".into(),
             size: 348_000_000,
-            allow_rar: false,
         },
         Request::DeleteBook { id: id.clone() },
     ] {
@@ -1334,4 +1329,17 @@ fn classifies_dom_exceptions_by_name() {
     ] {
         assert_eq!(classify(name, ID), expected);
     }
+}
+
+#[test]
+fn web_requests_carry_no_archive_policy() {
+    let request = Request::Open {
+        req: REQ,
+        session: 1,
+        id: BookId::new("x"),
+    };
+    assert_eq!(
+        serde_json::to_value(request).unwrap(),
+        serde_json::json!({"t": "Open", "req": REQ, "session": 1, "id": "x"})
+    );
 }

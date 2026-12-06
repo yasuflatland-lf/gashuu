@@ -6,7 +6,6 @@ use crate::cache_config::CacheConfig;
 use crate::error::CoreError;
 use crate::locale::Language;
 use crate::persist;
-use crate::view_modes::KeyBindings;
 use crate::view_override::ResolvedView;
 use crate::window_geometry::WindowGeometry;
 use serde::{Deserialize, Serialize};
@@ -30,8 +29,6 @@ pub struct Settings {
     cache_capacity: usize,
     #[serde(default = "default_prefetch_radius", rename = "preload_pages")]
     prefetch_radius: usize,
-    #[serde(default)]
-    key_bindings: KeyBindings,
     /// Record recently opened sources (files or folders). Off by default
     /// (privacy); `recent_sources` is only updated when this is true. The on-disk
     /// key stays `track_recent_files` for byte-compatibility (`serde(rename)`).
@@ -100,7 +97,6 @@ impl Default for Settings {
             view: ResolvedView::default(),
             cache_capacity: DEFAULT_CAPACITY,
             prefetch_radius: DEFAULT_PREFETCH_RADIUS,
-            key_bindings: KeyBindings::default(),
             track_recent_sources: false,
             recent_sources: Vec::new(),
             language: Language::default(),

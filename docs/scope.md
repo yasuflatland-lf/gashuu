@@ -54,7 +54,6 @@ guidance about eviction, quota and adding the app to the Home Screen.
 - Loaded on startup / saved on exit and on folder-open.
 - **`cache_size`, `preload_pages`, `spread_mode` (Single/Double/Auto), `cover_mode`, `reading_direction`, and `fit_mode` are wired to real behavior.**
 - `recent_sources` records opens only when `track_recent_sources` is enabled (off by default). The on-disk keys remain `recent_files` and `track_recent_files`. No UI reads the list yet.
-- `key_bindings` is persisted but inactive (forward-compat only).
 
 ### Parallel thumbnail strip
 
@@ -298,7 +297,7 @@ Reviews must not report these as defects. Tests must not assert the opposite.
 - Per-entry offset/cursor-cache optimization (avoid reopening the central directory / re-walking from the front on every `read_bytes`).
 - Multi-volume/split RAR.
 - Solid-RAR skip-speedup.
-- User-remappable keys (`key_bindings` stays persisted-but-inactive; the settings dialog shows a read-only reference).
+- User-remappable keys. The settings dialog shows a read-only shortcut reference.
 - Immediate runtime rebuild of the CURRENT book's cache (`ViewerState::rebuild_cache` — `set_cache_config` only affects newly opened books).
 - `recent_files`-management / theme settings UI.
 - The three multi-file-loading follow-ups SHIPPED (see "Per-book page totals, fallible save, and load-failure notice" above): on-screen library-load-failure notice, fallible `to_json` (no silent serialize-error discard on save), and real carousel `total`/`progress` via persisted page counts. Covers now stream in (see "Library carousel covers" above).

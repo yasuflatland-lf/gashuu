@@ -41,8 +41,7 @@ impl Display for ArchiveKind {
 
 /// Policy controlling which archive formats `ArchiveLoader` is permitted to open.
 ///
-/// The default allows RAR, matching the default settings. Production callers
-/// that use application settings always pass `Settings::archive_policy()`.
+/// Production callers use [`crate::Settings::archive_policy`].
 /// Set `allow_rar: false` to reject RAR/CBR archives and return
 /// [`CoreError::FormatDisabled`]. Without the `rar` feature, both policy settings return that error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +50,7 @@ pub struct ArchivePolicy {
     pub allow_rar: bool,
 }
 
+#[cfg(any(test, feature = "testing"))]
 impl Default for ArchivePolicy {
     fn default() -> Self {
         Self { allow_rar: true }

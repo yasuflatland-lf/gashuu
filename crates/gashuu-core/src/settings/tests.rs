@@ -28,13 +28,7 @@ fn settings() -> impl Strategy<Value = Settings> {
         ),
     )
     .prop_map(|frame| frame.and_then(WindowGeometry::new));
-    let key_bindings = (
-        prop::collection::vec("[a-z]{1,8}", 0..4),
-        prop::collection::vec("[a-z]{1,8}", 0..4),
-    )
-        .prop_map(|(next, prev)| KeyBindings { next, prev });
     let reading = (
-        key_bindings,
         any::<bool>(),
         // Unique recents keep the generated value at the normalization fixpoint.
         prop::collection::vec("[a-z]{1,8}", 0..=MAX_RECENT_SOURCES + 2),
@@ -63,7 +57,7 @@ fn settings() -> impl Strategy<Value = Settings> {
                 version,
                 (reading_direction, spread_mode, cover_mode, fit_mode),
                 (cache_capacity, prefetch_radius),
-                (key_bindings, track_recent_sources, recent_sources, language, allow_rar_archives),
+                (track_recent_sources, recent_sources, language, allow_rar_archives),
                 window,
                 (auto_update_check, skipped_version, last_update_check),
                 web_guidance_dismissed,
@@ -77,7 +71,6 @@ fn settings() -> impl Strategy<Value = Settings> {
                 },
                 cache_capacity,
                 prefetch_radius,
-                key_bindings,
                 track_recent_sources,
                 recent_sources: recent_sources
                     .into_iter()
@@ -154,8 +147,6 @@ fn default_settings_have_expected_values() {
     assert_eq!(s.view_defaults().fit_mode, FitMode::Whole);
     assert_eq!(s.cache_capacity, 50);
     assert_eq!(s.prefetch_radius, 3);
-    assert_eq!(s.key_bindings.next, vec!["right", "space"]);
-    assert_eq!(s.key_bindings.prev, vec!["left", "backspace"]);
     assert!(!s.track_recent_sources());
     assert!(s.recent_sources().is_empty());
     assert!(
@@ -172,9 +163,7 @@ fn default_settings_have_expected_values() {
 }
 
 fn non_default_settings() -> Settings {
-    let mut settings =
-        Settings::from_json(r#"{"version":1,"key_bindings":{"next":["down"],"prev":["up"]}}"#)
-            .unwrap();
+    let mut settings = Settings::default();
     settings.set_view_defaults(ResolvedView {
         reading_direction: ReadingDirection::Ltr,
         spread_mode: SpreadMode::Double,
@@ -778,4 +767,14 @@ fn clear_recent_sources_empties_the_list() {
     assert_eq!(settings.recent_sources().len(), 2);
     settings.clear_recent_sources();
     assert!(settings.recent_sources().is_empty());
+}
+
+#[test]
+fn old_settings_with_key_bindings_still_load() {
+    let settings = Settings::from_json(
+        r#"{"version":1,"key_bindings":{"next":["down"],"prev":["up"]},"cache_size":99}"#,
+    )
+    .unwrap();
+    assert_eq!(settings.cache_config().capacity(), 99);
+    assert!(!settings.to_json().unwrap().contains("key_bindings"));
 }

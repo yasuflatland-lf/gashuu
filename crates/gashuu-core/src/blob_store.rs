@@ -75,6 +75,13 @@ pub struct FsBlobStore {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl FsBlobStore {
+    #[cfg(not(feature = "testing"))]
+    pub(crate) fn new(dir: PathBuf) -> Self {
+        Self { dir }
+    }
+
+    /// Construct a directory-backed store for UI persistence tests.
+    #[cfg(feature = "testing")]
     pub fn new(dir: PathBuf) -> Self {
         Self { dir }
     }
@@ -90,7 +97,7 @@ impl FsBlobStore {
         (Self::new(dir), key)
     }
 
-    pub fn path_of(&self, key: &str) -> PathBuf {
+    fn path_of(&self, key: &str) -> PathBuf {
         self.dir.join(key)
     }
 }

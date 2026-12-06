@@ -99,8 +99,8 @@ pub use update::dialog::{
 pub use update::packaging::{detect_packaging, Packaging, UpdateStrategy};
 pub use update::release::{parse_latest_release, Asset, ReleaseInfo};
 pub use update::verify::{is_verified, parse_sha256sums, sha256_hex};
-pub use update::version::{is_update_available, should_notify};
-pub use view_modes::{CoverMode, FitMode, KeyBindings, ReadingDirection, SpreadMode};
+pub use update::version::should_notify;
+pub use view_modes::{CoverMode, FitMode, ReadingDirection, SpreadMode};
 pub use view_override::{ResolvedView, ViewOverride};
 pub use viewport::{
     anchored_zoom, centered_offset, clamp_offset, clamp_zoom, fit_scale, ViewPoint, ViewSize,

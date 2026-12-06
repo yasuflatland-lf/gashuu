@@ -17,6 +17,7 @@ pub struct ImageMeta {
 
 pub type WireResult<T> = Result<T, WireError>;
 
+/// The web worker never opens RAR or CBR archives, regardless of desktop policy.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t")]
 pub enum WorkerRequest {
@@ -24,10 +25,11 @@ pub enum WorkerRequest {
         req: ReqId,
         session: u64,
         id: BookId,
-        allow_rar: bool,
     },
     /// Applied out-of-band, with no response.
-    Close { session: u64 },
+    Close {
+        session: u64,
+    },
     DecodeSpread {
         req: ReqId,
         session: u64,
@@ -48,20 +50,25 @@ pub enum WorkerRequest {
         want_count: bool,
     },
     /// Discard covers with generations below this value, with no response.
-    CancelCovers { below: u64 },
+    CancelCovers {
+        below: u64,
+    },
     /// The structured clone envelope carries the selected File in field f.
     Import {
         req: ReqId,
         name: String,
         size: u64,
-        allow_rar: bool,
     },
     /// Clear persisted covers, with no response.
     ClearCovers,
     /// Prune persisted covers to a byte budget, with no response.
-    PruneCovers { max_bytes: u64 },
+    PruneCovers {
+        max_bytes: u64,
+    },
     /// Remove the book directory, with no response.
-    DeleteBook { id: BookId },
+    DeleteBook {
+        id: BookId,
+    },
     Sweep {
         req: ReqId,
         keep: Vec<BookId>,
@@ -70,7 +77,6 @@ pub enum WorkerRequest {
     ProbePageCount {
         req: ReqId,
         id: BookId,
-        allow_rar: bool,
     },
 }
 

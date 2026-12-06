@@ -182,15 +182,9 @@ pub fn decode_thumbnail(bytes: &[u8], max_side: u32) -> Result<DecodedImage, Cor
 }
 
 /// Encode `img` as lossless QOI at its exact dimensions.
-/// Returns [`CoreError::MalformedImage`] if the RGBA buffer is too short.
 pub fn encode_qoi(img: &DecodedImage) -> Result<Vec<u8>, CoreError> {
     let raw = image::RgbaImage::from_raw(img.width(), img.height(), img.rgba().to_vec())
-        .ok_or_else(|| CoreError::MalformedImage {
-            expected: (img.width() as usize)
-                .saturating_mul(img.height() as usize)
-                .saturating_mul(4),
-            actual: img.rgba().len(),
-        })?;
+        .expect("DecodedImage validates the RGBA buffer length");
 
     let mut qoi_bytes: Vec<u8> = Vec::new();
     image::DynamicImage::ImageRgba8(raw).write_to(
@@ -215,19 +209,14 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "DecodedImage validates the RGBA buffer length")]
     fn encode_qoi_rejects_a_short_rgba_buffer() {
         let img = DecodedImage {
             rgba: vec![0; 3],
             width: 2,
             height: 2,
         };
-        assert!(matches!(
-            encode_qoi(&img),
-            Err(CoreError::MalformedImage {
-                expected: 16,
-                actual: 3
-            })
-        ));
+        let _ = encode_qoi(&img);
     }
 
     fn png_bytes(w: u32, h: u32) -> Vec<u8> {
