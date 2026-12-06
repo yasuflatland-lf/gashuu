@@ -9,8 +9,8 @@ use crate::add_controller;
 use crate::carousel::{
     apply_selection_flags, bind_carousel_model, build_carousel_model, cover_requests,
 };
+use crate::empty_book::EmptyBookOutcome;
 use crate::library_model::{LibrarySearchState, LibrarySelectionState};
-use crate::open_book::EmptyBookOutcome;
 use crate::remove_books::RemoveOutcome;
 use crate::stores::{save_library, LibraryStoreHandle};
 use crate::{cover_loader, i18n, ViewerWindow};

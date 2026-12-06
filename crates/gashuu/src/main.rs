@@ -12,9 +12,11 @@ mod book_path;
 mod bootstrap;
 mod carousel;
 mod carousel_refresh;
+mod clear_history;
 mod clock;
 mod cover_loader;
 mod dialog_session;
+mod empty_book;
 mod enum_adapters;
 mod handlers;
 mod i18n;
@@ -32,6 +34,7 @@ mod platform;
 #[cfg(test)]
 mod recording_thumb_store;
 mod remove_books;
+mod reset_overrides;
 mod runtime_view;
 mod screen_nav;
 mod selection_projection;
@@ -333,8 +336,9 @@ fn run_app(boot: Bootstrap) -> Result<(), slint::PlatformError> {
     }
 
     // Wire all event handlers onto the window.
-    handlers::wire_open_handlers(&ui, &picker, &adder, &carousel, &persistence, &services);
-    handlers::wire_carousel_handlers(&ui, &viewer, &carousel, &screens, &persistence, &open);
+    handlers::wire_add_handlers(&ui, &picker, &adder, &carousel, &persistence, &services);
+    handlers::wire_open_book_handlers(&ui, &viewer, &carousel, &screens, &persistence, &open);
+    handlers::wire_carousel_handlers(&ui, &viewer, &carousel, &screens);
     handlers::wire_selection_handlers(
         &ui,
         &viewer,

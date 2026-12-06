@@ -1,3 +1,4 @@
+use crate::empty_book::EmptyBookOutcome;
 use crate::{
     finalize_empty_book_rejected, i18n, open_book, refresh_library_carousel, CarouselFocus,
     CarouselRefresh, ViewerWindow,
@@ -247,7 +248,7 @@ impl ViewerPresenter {
                 finalize_empty_book_rejected(
                     ui,
                     deps,
-                    &open_book::EmptyBookOutcome {
+                    &EmptyBookOutcome {
                         title,
                         removed,
                         save_error,

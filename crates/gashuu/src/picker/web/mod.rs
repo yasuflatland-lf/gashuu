@@ -18,14 +18,13 @@ pub(super) fn supported_name(name: &str) -> bool {
 #[cfg(target_arch = "wasm32")]
 pub(super) use browser::WebPicker;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use browser::{forget_files, has_notice, take_file, take_notice};
+pub(crate) use browser::{forget_files, has_notice, take_file, take_notice, PickerNotice};
 
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use super::{input::Input, supported_name};
     use crate::{
         backend::Done,
-        i18n,
         picker::{BookPicker, PickedBook, UploadHandle},
     };
     use std::{
@@ -39,12 +38,12 @@ mod browser {
     thread_local! {
         static FILES: RefCell<HashMap<u32, File>> = RefCell::default();
         static NEXT_KEY: Cell<u32> = const { Cell::new(0) };
-        static NOTICE: Cell<Option<Notice>> = const { Cell::new(None) };
+        static NOTICE: Cell<Option<PickerNotice>> = const { Cell::new(None) };
         static PERSIST_REQUESTED: Cell<bool> = const { Cell::new(false) };
     }
 
     #[derive(Clone, Copy)]
-    enum Notice {
+    pub(crate) enum PickerNotice {
         Unavailable,
         Skipped {
             unsupported: usize,
@@ -56,29 +55,8 @@ mod browser {
         NOTICE.with(|notice| notice.get().is_some())
     }
 
-    pub(crate) fn take_notice(localizer: &i18n::Localizer) -> Option<String> {
-        match NOTICE.with(Cell::take)? {
-            Notice::Unavailable => Some(i18n::dynamic::web_picker_unavailable(localizer.loader())),
-            Notice::Skipped {
-                unsupported,
-                unreadable,
-            } => {
-                let mut notices = Vec::new();
-                if unsupported > 0 {
-                    notices.push(i18n::dynamic::web_unsupported_files(
-                        localizer.loader(),
-                        unsupported,
-                    ));
-                }
-                if unreadable > 0 {
-                    notices.push(i18n::dynamic::web_unreadable_files(
-                        localizer.loader(),
-                        unreadable,
-                    ));
-                }
-                Some(notices.join("\n"))
-            }
-        }
+    pub(crate) fn take_notice() -> Option<PickerNotice> {
+        NOTICE.with(Cell::take)
     }
 
     pub(crate) fn take_file(key: u32) -> Option<File> {
@@ -110,7 +88,7 @@ mod browser {
                 Err(error) => {
                     tracing::warn!(?error, "could not create the browser file picker");
                     spawn_local(async {
-                        NOTICE.with(|notice| notice.set(Some(Notice::Unavailable)));
+                        NOTICE.with(|notice| notice.set(Some(PickerNotice::Unavailable)));
                         done(Vec::new());
                     });
                 }
@@ -155,7 +133,7 @@ mod browser {
         }
         if unsupported > 0 || unreadable > 0 {
             NOTICE.with(|notice| {
-                notice.set(Some(Notice::Skipped {
+                notice.set(Some(PickerNotice::Skipped {
                     unsupported,
                     unreadable,
                 }))

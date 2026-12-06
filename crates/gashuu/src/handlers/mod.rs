@@ -2,14 +2,17 @@
 
 use crate::{
     dialog_session::DialogSession, open_book, open_controller::OpenController,
-    thumbnail_strip::ThumbnailController, ViewerWindow,
+    thumbnail_strip::ThumbnailController, CarouselRefresh, ViewerWindow,
 };
-use gashuu_core::CoreError;
+use gashuu_core::{BookId, CoreError};
 use std::{cell::RefCell, rc::Rc};
 
+mod add;
+mod carousel;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod drag_drop;
-pub(crate) mod library;
+mod open;
+mod selection;
 pub(crate) mod settings;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod storage;
@@ -19,9 +22,12 @@ pub(crate) mod viewer;
 
 // Re-export the wire_* fns and start_update_check at the handlers:: level.
 // The drag_drop and update re-exports are desktop-only.
+pub(crate) use add::wire_add_handlers;
+pub(crate) use carousel::wire_carousel_handlers;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use drag_drop::wire_drag_drop_handlers;
-pub(crate) use library::{wire_carousel_handlers, wire_open_handlers, wire_selection_handlers};
+pub(crate) use open::wire_open_book_handlers;
+pub(crate) use selection::wire_selection_handlers;
 pub(crate) use settings::{wire_settings_handlers, wire_view_mode_handlers};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use update::{start_update_check, wire_update_handlers, CheckRequest};
@@ -34,6 +40,25 @@ pub(crate) struct OpenFlow {
     pub(crate) open_ctrl: Rc<OpenController>,
     pub(crate) thumbs: Rc<ThumbnailController>,
     pub(crate) dialog_session: Rc<RefCell<DialogSession>>,
+}
+
+/// Resolve a visible carousel row, logging the projection sizes on a desync.
+pub(super) fn resolve_visible_or_warn(
+    carousel: &CarouselRefresh,
+    index: i32,
+    context: &'static str,
+) -> Option<BookId> {
+    let id = crate::visible_index_to_id(&carousel.library, &carousel.search, index);
+    if id.is_none() {
+        tracing::warn!(
+            index,
+            visible_len = carousel.search.borrow().visible_indices().len(),
+            library_len = carousel.library.borrow().books().len(),
+            context,
+            "no book at visible carousel row"
+        );
+    }
+    id
 }
 
 /// Which persisted store a failed save belongs to.
@@ -74,6 +99,35 @@ mod tests {
     use super::*;
     use crate::i18n::{dynamic, Localizer};
     use gashuu_core::Language;
+
+    #[test]
+    fn resolve_visible_or_warn_returns_none_out_of_range() {
+        use crate::backend::fake::FakeBackend;
+        use crate::cover_loader::CoverController;
+        use crate::library_model::LibrarySearchState;
+        use gashuu_core::Library;
+
+        let mut library = Library::new();
+        for (id, title) in [("a", "Another"), ("b", "Match B"), ("c", "Match C")] {
+            library.add(BookId::new(id), title.into()).unwrap();
+        }
+        let mut search = LibrarySearchState::default();
+        search.set_query("Match".into(), &library);
+        let carousel = CarouselRefresh {
+            library: Rc::new(RefCell::new(library)),
+            library_store: Rc::new(None),
+            covers: Rc::new(CoverController::new(FakeBackend::new(), Default::default())),
+            search: Rc::new(RefCell::new(search)),
+            selection: Default::default(),
+            localizer: Rc::new(Localizer::new(Language::En)),
+        };
+
+        assert_eq!(resolve_visible_or_warn(&carousel, 5, "test"), None);
+        assert_eq!(
+            resolve_visible_or_warn(&carousel, 1, "test"),
+            Some(BookId::new("c"))
+        );
+    }
 
     #[test]
     fn library_save_error_names_the_library() {
