@@ -25,6 +25,7 @@ impl<'a> StoredBook<'a> {
     pub fn uuid(self) -> &'a str {
         self.uuid
     }
+
     pub fn name(self) -> &'a str {
         self.name
     }
@@ -200,7 +201,7 @@ mod tests {
             /// Formatting and parsing preserve both stored-book segments.
             #[test]
             fn prop_stored_book_parse_inverts_format(uuid in "[0-9a-f-]{1,36}", name in "[a-z0-9 本][a-z0-9 本.]{0,20}") {
-                let id = BookId::for_stored_book(&uuid,&name).unwrap();
+                let id = BookId::for_stored_book(&uuid, &name).unwrap();
                 let stored = id.stored_book().unwrap();
                 prop_assert_eq!(stored.uuid(), uuid);
                 prop_assert_eq!(stored.name(), name);

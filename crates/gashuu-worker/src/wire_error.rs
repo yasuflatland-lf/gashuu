@@ -1,4 +1,4 @@
-use gashuu_core::{ArchiveKind, CoreError};
+use gashuu_core::{ArchiveKind, BookId, CoreError, StoredBook};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -9,6 +9,12 @@ pub enum WireError {
     StorageUnavailable,
     Missing { id: String },
     Other { detail: String },
+}
+
+/// Borrow the browser-storage parts of `id`, reporting an unparseable ID as missing.
+pub fn stored_book(id: &BookId) -> Result<StoredBook<'_>, WireError> {
+    id.stored_book()
+        .ok_or_else(|| WireError::Missing { id: id.to_string() })
 }
 
 impl From<&CoreError> for WireError {

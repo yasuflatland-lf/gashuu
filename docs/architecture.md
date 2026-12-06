@@ -501,11 +501,10 @@ readback can round partially transparent RGB values.
 ## crates/gashuu-worker (wasm32 worker)
 
 The portable library carries `BookId` in requests, responses and sweep inventories. Each ID
-serializes as a bare JSON string. The worker dispatches requests using injected decoders.
-The wasm binary installs the
-dedicated worker message handler and posts `Ready` after setup.
-Each message carries JSON text in `m` to preserve exact 64-bit ids. Responses
-with images carry transferable RGBA8 buffers in `b`, in metadata order.
+serializes as a bare JSON string. The worker dispatches requests using injected decoders. The wasm
+binary installs the dedicated worker message handler and posts `Ready` after setup. Each message
+carries JSON text in `m` to preserve exact 64-bit ids. Responses with images carry transferable
+RGBA8 buffers in `b`, in metadata order.
 
 One request runs at a time. The interactive lane handles opens and spreads
 ahead of background thumbnails, covers, page counts, and storage operations.

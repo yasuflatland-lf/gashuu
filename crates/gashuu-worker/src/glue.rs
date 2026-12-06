@@ -256,12 +256,10 @@ async fn import(
         let duplicate = open_reader(&worker.dispatcher, id)
             .await
             .and_then(|reader| {
-                let path = id
-                    .stored_book()
-                    .ok_or_else(|| WireError::Missing { id: id.to_string() })?;
-                gashuu_worker::import::probe_upload(path.name(), reader).map(|pages| ImportedMeta {
+                let stored_name = gashuu_worker::wire_error::stored_book(id)?.name();
+                gashuu_worker::import::probe_upload(stored_name, reader).map(|pages| ImportedMeta {
                     id: id.clone(),
-                    title: gashuu_worker::import::upload_title(path.name()),
+                    title: gashuu_worker::import::upload_title(stored_name),
                     page_count: pages.get() as u32,
                     duplicate: true,
                 })
