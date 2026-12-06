@@ -134,9 +134,8 @@ content during upload probing.
 `PageSource::page_count()` to check that a successfully opened book contains at least one image
 page. Both return `PageCount` or `CoreError::EmptyBook { label }`, and propagate open errors.
 Zero pages yields `EmptyBook` even when all image entries were skipped or a damaged RAR header
-truncated the listing. The label
-in `EmptyBook` or `UnsupportedFormat` is the supplied name or the path's display string. See
-[ADR-0009](ADRs/0009-reject-empty-books.md) and [patterns.md](patterns.md).
+truncated the listing. The label in `EmptyBook` or `UnsupportedFormat` is the supplied name or the
+path's display string. See [ADR-0009](ADRs/0009-reject-empty-books.md) and [patterns.md](patterns.md).
 
 Without the `rar` feature, both extension and magic-byte detection still recognize RAR, and opening or probing it returns `CoreError::FormatDisabled { kind: ArchiveKind::Rar }` regardless of policy.
 

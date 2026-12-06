@@ -84,22 +84,21 @@ pub(crate) enum EntryClass {
     Ignore,
 }
 
-/// Whether an entry qualifies for the page size check.
+/// Whether an entry is a page candidate: not a directory, an image
+/// extension, and not macOS metadata. Only candidates are size-checked.
 pub(crate) fn is_page_candidate(name: &Path, is_dir: bool) -> bool {
     !is_dir && has_image_ext(name) && !is_macos_metadata(name)
 }
 
-/// Classify one entry from its validated `name`,
-/// whether it `is_dir`, and its `declared_size` against `max`. Centralizes the
-/// page-membership rule all page sources share: directories, non-image
-/// extensions, and macOS metadata (`__MACOSX/...`, dotfiles, AppleDouble
-/// `._x.jpg` resource forks) are [`EntryClass::Ignore`]d as expected noise; an
-/// image whose declared size exceeds `max` is an [`EntryClass::Skip`] (counted);
-/// everything else is an [`EntryClass::Page`]. The membership check precedes the
-/// size check, so an oversized NON-image is `Ignore`, never a `Skip`. The
-/// format-specific zip-slip guard and header iteration stay in each source.
+/// Classify one entry from its validated `name`, whether it `is_dir`, and its
+/// `declared_size` against `max`. A non-candidate (see [`is_page_candidate`])
+/// is [`EntryClass::Ignore`]d as expected noise; an image whose declared size
+/// exceeds `max` is an [`EntryClass::Skip`] (counted); everything else is an
+/// [`EntryClass::Page`]. The membership check precedes the size check, so an
+/// oversized NON-image is `Ignore`, never a `Skip`. The format-specific
+/// zip-slip guard and entry enumeration stay in each source.
 pub(crate) fn classify_entry(
-    name: &std::path::Path,
+    name: &Path,
     is_dir: bool,
     declared_size: u64,
     max: u64,
