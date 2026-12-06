@@ -3,7 +3,7 @@
 use crate::library::{Book, Library};
 use crate::persist;
 use crate::{BookId, CoreError, DocumentStore, PersistedDocument, LIBRARY_KEY};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
@@ -21,6 +21,14 @@ struct LibraryDocument<'a> {
     books: &'a [Book],
     #[serde(skip_serializing_if = "Option::is_none")]
     last_opened: Option<&'a BookId>,
+}
+
+#[derive(Deserialize)]
+struct LibraryRecord {
+    #[serde(default)]
+    books: Vec<Book>,
+    #[serde(default)]
+    last_opened: Option<BookId>,
 }
 
 /// Repository for a library document stored as a JSON blob.
@@ -41,7 +49,8 @@ impl PersistedDocument for Library {
     }
 
     fn from_current(value: Value) -> Result<Self, serde_json::Error> {
-        let mut library: Self = serde_json::from_value(value)?;
+        let record: LibraryRecord = serde_json::from_value(value)?;
+        let mut library = Self::from_parts(record.books, record.last_opened);
         // Repair legacy desktop paths before target-independent shelf normalization.
         #[cfg(not(target_arch = "wasm32"))]
         library.recanonicalize_and_merge();

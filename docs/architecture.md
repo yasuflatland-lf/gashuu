@@ -363,7 +363,7 @@ See the amendments in [ADR-0005](ADRs/0005-settings-persistence.md).
 ### view-mode vocabulary (`view_modes.rs`)
 
 `view_modes.rs` (extracted from `settings.rs`) defines `ReadingDirection`, `SpreadMode`,
-`CoverMode`, `FitMode`, and the `KeyBindings` value object.
+`CoverMode` and `FitMode`.
 `locale.rs` defines the UI display language, re-exported as `gashuu_core::Language`.
 `SpreadNavigation` calls the crate-private `SpreadMode::resolve(aspect: f32) -> SpreadLayout`.
 The crate-private `SpreadLayout` has only `Single` and `Double` variants and is never persisted.
@@ -482,7 +482,7 @@ field values. Consumed exclusively by `remove_books_with_rollback` in `remove_bo
 `update/{version,release,packaging,asset,check,verify,dialog}.rs`. The auto-updater's headless half:
 no network, no filesystem, no `slint` — the `gashuu` crate owns HTTP, download and self-replacement,
 this tree owns "what should we decide" so every branch is unit-testable on any host. `version.rs`
-(`is_update_available`, `should_notify` — the latter also suppresses `Settings.skipped_version`),
+(`should_notify` compares release versions and suppresses the skipped version),
 `release.rs` (`parse_latest_release` → `ReleaseInfo`/`Asset`), `packaging.rs` (`detect_packaging`
 from `current_exe()` + `$APPIMAGE`, `Packaging`, and the `UpdateStrategy {SelfReplace, ManualInstall,
 ExternalInstall}` mapping), `asset.rs` (`select_asset`), `check.rs` (`should_check`,

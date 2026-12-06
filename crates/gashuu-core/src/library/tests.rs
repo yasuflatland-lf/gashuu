@@ -927,7 +927,7 @@ fn transient_smaller_page_count_does_not_lower_resume() {
 #[test]
 fn register_opened_twice_preserves_recorded_resume_page() {
     // Re-opening a book must NOT reset its resume position: the idempotent
-    // add inside register_opened keeps the existing entry (and its resume_page).
+    // register_opened keeps the existing entry (and its resume_page).
     // The resume is within the measured 10-page count.
     let mut lib = Library::new();
     let p = BookId::new("/manga/a.cbz");
@@ -1151,14 +1151,15 @@ fn last_opened_is_shelved_after_every_public_mutation() {
 }
 
 fn library_with_exact_duplicate_ids() -> Library {
-    serde_json::from_value(serde_json::json!({
-        "books": [
+    Library::from_parts(
+        serde_json::from_value::<Vec<Book>>(serde_json::json!([
             {"path": "books/u1/a.cbz", "title": "Original", "last_page": 3},
             {"path": "books/u1/a.cbz", "title": "Duplicate", "last_page": 7,
              "page_count": 20, "overrides": {"reading_direction": "rtl"}}
-        ]
-    }))
-    .unwrap()
+        ]))
+        .unwrap(),
+        None,
+    )
 }
 
 #[test]
@@ -1487,4 +1488,25 @@ fn title_for_prefers_the_stored_title() {
         library.title_for(&BookId::new("/m/Other Vol.cbz"), false),
         "Other Vol"
     );
+}
+
+#[test]
+fn register_opened_adds_a_fresh_book_in_shelf_order() {
+    let mut library = Library::new();
+    for (id, title) in [
+        ("/m/c.cbz", "Vol 10"),
+        ("/m/b.cbz", "Vol 2"),
+        ("/m/a.cbz", "Vol 1"),
+    ] {
+        library.register_opened(&BookId::new(id), title, None);
+    }
+    let titles: Vec<_> = library.books().iter().map(Book::title).collect();
+    assert_eq!(titles, ["Vol 1", "Vol 2", "Vol 10"]);
+    assert_eq!(library.last_opened(), Some(&BookId::new("/m/a.cbz")));
+}
+
+#[test]
+fn from_json_ignores_an_orphan_last_opened() {
+    let library = Library::from_json(r#"{"version":1,"books":[{"path":"/m/a.cbz","title":"a","last_page":0,"page_count":0}],"last_opened":"/m/gone.cbz"}"#).unwrap();
+    assert_eq!(library.last_opened(), None);
 }

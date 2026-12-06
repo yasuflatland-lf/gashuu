@@ -202,15 +202,16 @@ pub(crate) fn shared() -> Result<Rc<WorkerBackend>, BackendError> {
     BACKEND.with(|backend| backend.get_or_init(WorkerBackend::new).clone())
 }
 
+// WorkerRequest excludes the desktop archive policy because the worker always rejects RAR/CBR.
 impl BookBackend for WorkerBackend {
     fn open(
         &self,
         id: &BookId,
-        policy: ArchivePolicy,
+        _policy: ArchivePolicy,
         cache: CacheConfig,
         done: Done<Result<OpenedBook, BackendError>>,
     ) {
-        self.dispatch(|client| client.open(id, policy, cache, done));
+        self.dispatch(|client| client.open(id, cache, done));
     }
 
     fn close(&self, session: SessionId) {
@@ -238,20 +239,20 @@ impl BookBackend for WorkerBackend {
     fn cover(
         &self,
         id: &BookId,
-        policy: ArchivePolicy,
+        _policy: ArchivePolicy,
         max_side: u32,
         on_cover: Done<ImageResult>,
         on_count: Option<Done<CountResult>>,
     ) {
-        self.dispatch(|client| client.cover(id, policy, max_side, on_cover, on_count));
+        self.dispatch(|client| client.cover(id, max_side, on_cover, on_count));
     }
 
     fn cancel_covers(&self) {
         self.dispatch(|client| (client.cancel_covers(), Vec::new()));
     }
 
-    fn probe_page_count(&self, id: &BookId, policy: ArchivePolicy, done: Done<CountResult>) {
-        self.dispatch(|client| client.probe_page_count(id, policy, done));
+    fn probe_page_count(&self, id: &BookId, _policy: ArchivePolicy, done: Done<CountResult>) {
+        self.dispatch(|client| client.probe_page_count(id, done));
     }
 }
 
@@ -259,11 +260,11 @@ impl BookImporter for WorkerBackend {
     fn import(
         &self,
         file: UploadHandle,
-        policy: ArchivePolicy,
+        _policy: ArchivePolicy,
         done: Done<Result<ImportedBook, BackendError>>,
     ) {
         let browser_file = take_file(file.key);
-        self.dispatch(|client| client.import(&file, browser_file, policy, done));
+        self.dispatch(|client| client.import(&file, browser_file, done));
     }
 
     fn sweep(&self, keep: Vec<BookId>, explicit_clear: bool, done: Done<super::SweepReport>) {

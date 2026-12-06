@@ -52,20 +52,12 @@ fn open_meta(count: u32) -> OpenedMeta {
 
 fn opened(client: &mut WebClient, cache: CacheConfig) -> OpenedBook {
     let (done, result) = test_callback();
-    let (out, deliveries) =
-        client.open(&book_id(), ArchivePolicy { allow_rar: false }, cache, done);
+    let (out, deliveries) = client.open(&book_id(), cache, done);
     assert!(deliveries.is_empty());
-    let WorkerRequest::Open {
-        req,
-        session,
-        id,
-        allow_rar,
-    } = request(out)
-    else {
+    let WorkerRequest::Open { req, session, id } = request(out) else {
         panic!("expected Open");
     };
     assert_eq!(id, book_id());
-    assert!(!allow_rar);
     let (_, deliveries) = receive(
         client,
         WorkerResponse::Opened {
@@ -145,9 +137,8 @@ fn fill(client: &mut WebClient, session: SessionId, index: u32, image: ImageMeta
 fn requests_before_ready_are_buffered_and_flushed_in_order() {
     let mut client = WebClient::<()>::new();
     assert!(!client.is_ready());
-    let policy = ArchivePolicy::default();
-    let (open, _) = client.open(&book_id(), policy, CacheConfig::new(6, 0), Box::new(|_| {}));
-    let (probe, _) = client.probe_page_count(&book_id(), policy, Box::new(|_| {}));
+    let (open, _) = client.open(&book_id(), CacheConfig::new(6, 0), Box::new(|_| {}));
+    let (probe, _) = client.probe_page_count(&book_id(), Box::new(|_| {}));
     let cancel = client.cancel_covers();
     assert!(open.is_empty() && probe.is_empty() && cancel.is_empty());
     let (out, deliveries) = receive(&mut client, WorkerResponse::Ready, vec![]);
@@ -171,12 +162,11 @@ fn requests_before_ready_are_buffered_and_flushed_in_order() {
 #[test]
 fn startup_failure_fails_buffered_requests() {
     let mut client = WebClient::<()>::new();
-    let policy = ArchivePolicy::default();
     let (open_done, open) = test_callback();
     let (probe_done, probe) = test_callback();
-    let (out, deliveries) = client.open(&book_id(), policy, CacheConfig::new(6, 0), open_done);
+    let (out, deliveries) = client.open(&book_id(), CacheConfig::new(6, 0), open_done);
     assert!(out.is_empty() && deliveries.is_empty());
-    let (out, deliveries) = client.probe_page_count(&book_id(), policy, probe_done);
+    let (out, deliveries) = client.probe_page_count(&book_id(), probe_done);
     assert!(out.is_empty() && deliveries.is_empty());
 
     let deliveries = client
@@ -203,7 +193,7 @@ fn open_allocates_session_and_maps_opened() {
     let first = opened(&mut client, cache).session;
     assert_ne!(first, opened(&mut client, cache).session);
     let (done, result) = test_callback();
-    let (out, _) = client.open(&book_id(), ArchivePolicy::default(), cache, done);
+    let (out, _) = client.open(&book_id(), cache, done);
     let WorkerRequest::Open { req, .. } = request(out) else {
         panic!("expected Open")
     };
@@ -379,13 +369,7 @@ fn cover_miss_then_count() {
     let mut client = ready_client();
     let (on_cover, cover) = test_callback();
     let (on_count, count) = test_callback();
-    let (out, deliveries) = client.cover(
-        &book_id(),
-        ArchivePolicy::default(),
-        128,
-        on_cover,
-        Some(on_count),
-    );
+    let (out, deliveries) = client.cover(&book_id(), 128, on_cover, Some(on_count));
     assert!(deliveries.is_empty());
     let req = cover_request(out, 0);
     let (_, deliveries) = receive(
@@ -418,13 +402,7 @@ fn cover_empty_book_has_no_count() {
     let mut client = ready_client();
     let (on_cover, cover) = test_callback();
     let (on_count, count) = test_callback();
-    let (out, _) = client.cover(
-        &book_id(),
-        ArchivePolicy::default(),
-        128,
-        on_cover,
-        Some(on_count),
-    );
+    let (out, _) = client.cover(&book_id(), 128, on_cover, Some(on_count));
     let req = cover_request(out, 0);
     let (_, deliveries) = receive(
         &mut client,
@@ -446,36 +424,24 @@ fn cover_empty_book_has_no_count() {
 }
 
 #[test]
-fn cover_hit_count_probe_carries_the_callers_policy() {
+fn cover_hit_count_probe_requests_the_cached_book() {
     let mut client = ready_client();
     let id = book_id();
     client.covers.insert(
         format!("{id}#128"),
         Arc::new(DecodedImage::new(vec![7; 4], 1, 1).unwrap()),
     );
-    let (out, _) = client.cover(
-        &id,
-        ArchivePolicy { allow_rar: false },
-        128,
-        Box::new(|_| {}),
-        Some(Box::new(|_| {})),
-    );
-    let WorkerRequest::ProbePageCount { allow_rar, .. } = request(out) else {
+    let (out, _) = client.cover(&id, 128, Box::new(|_| {}), Some(Box::new(|_| {})));
+    let WorkerRequest::ProbePageCount { id: probed, .. } = request(out) else {
         panic!("expected ProbePageCount");
     };
-    assert!(!allow_rar);
+    assert_eq!(probed, id);
 }
 
 #[test]
 fn cover_mem_hit_is_deferred_and_probes_count_when_asked() {
     let mut client = ready_client();
-    let (out, _) = client.cover(
-        &book_id(),
-        ArchivePolicy::default(),
-        128,
-        Box::new(|_| {}),
-        None,
-    );
+    let (out, _) = client.cover(&book_id(), 128, Box::new(|_| {}), None);
     let WorkerRequest::Cover {
         req,
         want_count: false,
@@ -495,13 +461,7 @@ fn cover_mem_hit_is_deferred_and_probes_count_when_asked() {
     deliver(&client, deliveries, false);
     let (on_cover, cover) = test_callback();
     let (on_count, count) = test_callback();
-    let (out, deliveries) = client.cover(
-        &book_id(),
-        ArchivePolicy::default(),
-        128,
-        on_cover,
-        Some(on_count),
-    );
+    let (out, deliveries) = client.cover(&book_id(), 128, on_cover, Some(on_count));
     let WorkerRequest::ProbePageCount { req, id, .. } = request(out) else {
         panic!("expected ProbePageCount")
     };
@@ -517,7 +477,7 @@ fn cover_mem_hit_is_deferred_and_probes_count_when_asked() {
     deliver(&client, deliveries, false);
     assert_eq!(count.try_recv().unwrap().unwrap().get(), 5);
     let (on_cover, cover) = test_callback();
-    let (out, deliveries) = client.cover(&book_id(), ArchivePolicy::default(), 128, on_cover, None);
+    let (out, deliveries) = client.cover(&book_id(), 128, on_cover, None);
     assert!(out.is_empty());
     client.cancel_covers();
     deliver(&client, deliveries, true);
@@ -529,25 +489,13 @@ fn cancel_covers_drops_older_pending_and_posts_cancel() {
     let mut client = ready_client();
     let (on_cover, cover) = test_callback();
     let (on_count, count) = test_callback();
-    let (out, _) = client.cover(
-        &book_id(),
-        ArchivePolicy::default(),
-        128,
-        on_cover,
-        Some(on_count),
-    );
+    let (out, _) = client.cover(&book_id(), 128, on_cover, Some(on_count));
     let req = cover_request(out, 0);
     assert_eq!(
         request(client.cancel_covers()),
         WorkerRequest::CancelCovers { below: 1 }
     );
-    let (out, _) = client.cover(
-        &book_id(),
-        ArchivePolicy::default(),
-        128,
-        Box::new(|_| {}),
-        Some(Box::new(|_| {})),
-    );
+    let (out, _) = client.cover(&book_id(), 128, Box::new(|_| {}), Some(Box::new(|_| {})));
     assert_ne!(cover_request(out, 1), req);
     let (_, deliveries) = receive(
         &mut client,
@@ -782,12 +730,7 @@ fn worker_failure_fails_pending_and_future_requests() {
     assert_eq!(pending.try_recv().unwrap().unwrap_err(), unavailable);
     assert!(client.on_worker_failed("another error").is_empty());
     let (done, future) = test_callback();
-    let (out, deliveries) = client.open(
-        &book_id(),
-        ArchivePolicy::default(),
-        CacheConfig::new(2, 0),
-        done,
-    );
+    let (out, deliveries) = client.open(&book_id(), CacheConfig::new(2, 0), done);
     assert!(out.is_empty() && future.try_recv().is_err());
     deliver(&client, deliveries, true);
     assert_eq!(future.try_recv().unwrap().err(), Some(unavailable));
@@ -866,20 +809,13 @@ fn imports_route_success_failure_and_discard() {
         Err(WireError::EmptyBook),
     ] {
         let (done, received) = test_callback();
-        let (out, deliveries) =
-            client.import(&handle, Some(()), ArchivePolicy { allow_rar: false }, done);
+        let (out, deliveries) = client.import(&handle, Some(()), done);
         assert!(deliveries.is_empty());
         assert_eq!(out[0].1, Some(()));
-        let WorkerRequest::Import {
-            req,
-            name,
-            size,
-            allow_rar,
-        } = request(out)
-        else {
+        let WorkerRequest::Import { req, name, size } = request(out) else {
             panic!("expected Import");
         };
-        assert_eq!((name, size, allow_rar), (handle.name.clone(), 20, false));
+        assert_eq!((name, size), (handle.name.clone(), 20));
         let succeeded = result.is_ok();
         let (_, deliveries) = receive(
             &mut client,
@@ -1116,7 +1052,7 @@ fn import_file<F>(
         name: name.into(),
         size: 20,
     };
-    let (out, deliveries) = client.import(&handle, Some(file), ArchivePolicy::default(), done);
+    let (out, deliveries) = client.import(&handle, Some(file), done);
     assert!(deliveries.is_empty());
     out
 }
@@ -1162,7 +1098,7 @@ fn missing_upload_is_reported_as_a_deferred_error() {
         size: 20,
     };
     let (done, result) = test_callback();
-    let (out, deliveries) = client.import(&handle, None, ArchivePolicy::default(), done);
+    let (out, deliveries) = client.import(&handle, None, done);
     assert!(out.is_empty());
     assert!(result.try_recv().is_err());
     deliver(&client, deliveries, true);
@@ -1181,7 +1117,7 @@ fn import_payload_survives_startup_and_transport_failure_resolves_the_callback()
     };
     let mut client = WebClient::new();
     let (done, result) = test_callback();
-    let (out, deliveries) = client.import(&handle, Some(()), ArchivePolicy::default(), done);
+    let (out, deliveries) = client.import(&handle, Some(()), done);
     assert!(out.is_empty() && deliveries.is_empty());
     let (out, deliveries) = receive(&mut client, WorkerResponse::Ready, vec![]);
     assert!(deliveries.is_empty());
@@ -1245,16 +1181,7 @@ fn superseded_import_cleanup_runs_before_a_queued_duplicate_can_reuse_its_id() {
         name: "book.cbz".into(),
         size: 20,
     };
-    let start = |client: &mut WebClient| {
-        client
-            .import(
-                &upload,
-                Some(()),
-                ArchivePolicy::default(),
-                Box::new(|_| {}),
-            )
-            .0
-    };
+    let start = |client: &mut WebClient| client.import(&upload, Some(()), Box::new(|_| {})).0;
     let WorkerRequest::Import { req, .. } = request(start(&mut client)) else {
         panic!("expected first import")
     };

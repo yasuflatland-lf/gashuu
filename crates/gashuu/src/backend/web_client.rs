@@ -5,7 +5,7 @@ use super::{
     BackendError, CountResult, Done, ImageResult, ImportedBook, OpenedBook, SessionId, SpreadPages,
 };
 use crate::picker::UploadHandle;
-use gashuu_core::{ArchivePolicy, BookId, CacheConfig, DecodedImage, DecodedLru, PageCount};
+use gashuu_core::{BookId, CacheConfig, DecodedImage, DecodedLru, PageCount};
 use gashuu_worker::protocol::{
     self, ImageMeta, ReqId, WireResult, WorkerRequest as Request, WorkerResponse as Response,
 };
@@ -202,7 +202,6 @@ impl<F> WebClient<F> {
     pub(super) fn open(
         &mut self,
         id: &BookId,
-        policy: ArchivePolicy,
         cache: CacheConfig,
         done: Done<Result<OpenedBook, BackendError>>,
     ) -> Effects<F> {
@@ -211,7 +210,6 @@ impl<F> WebClient<F> {
             req,
             session: session.0,
             id: id.clone(),
-            allow_rar: policy.allow_rar,
         })
     }
 
@@ -293,7 +291,6 @@ impl<F> WebClient<F> {
     pub(super) fn cover(
         &mut self,
         id: &BookId,
-        policy: ArchivePolicy,
         max_side: u32,
         on_cover: Done<ImageResult>,
         on_count: Option<Done<CountResult>>,
@@ -303,9 +300,8 @@ impl<F> WebClient<F> {
         if self.connection != Connection::Failed {
             if let Some(image) = self.covers.get(&key) {
                 let target = LiveCheck::CoverGen(gen);
-                let (out, mut deliveries) = on_count.map_or_else(Effects::default, |done| {
-                    self.probe(id, policy, target, done)
-                });
+                let (out, mut deliveries) =
+                    on_count.map_or_else(Effects::default, |done| self.probe(id, target, done));
                 deliveries.push(Delivery::Deferred(Ready::new(target, on_cover, Ok(image))));
                 return (out, deliveries);
             }
@@ -332,27 +328,15 @@ impl<F> WebClient<F> {
         })
     }
 
-    pub(super) fn probe_page_count(
-        &mut self,
-        id: &BookId,
-        policy: ArchivePolicy,
-        done: Done<CountResult>,
-    ) -> Effects<F> {
-        self.probe(id, policy, LiveCheck::Always, done)
+    pub(super) fn probe_page_count(&mut self, id: &BookId, done: Done<CountResult>) -> Effects<F> {
+        self.probe(id, LiveCheck::Always, done)
     }
 
-    fn probe(
-        &mut self,
-        id: &BookId,
-        policy: ArchivePolicy,
-        target: LiveCheck,
-        done: Done<CountResult>,
-    ) -> Effects<F> {
+    fn probe(&mut self, id: &BookId, target: LiveCheck, done: Done<CountResult>) -> Effects<F> {
         self.queue(Pending::Count(target, done), |req| {
             Request::ProbePageCount {
                 req,
                 id: id.clone(),
-                allow_rar: policy.allow_rar,
             }
         })
     }
@@ -361,7 +345,6 @@ impl<F> WebClient<F> {
         &mut self,
         handle: &UploadHandle,
         file: Option<F>,
-        policy: ArchivePolicy,
         done: Done<Result<ImportedBook, BackendError>>,
     ) -> Effects<F> {
         let Some(file) = file else {
@@ -375,7 +358,6 @@ impl<F> WebClient<F> {
                 req,
                 name: handle.name.clone(),
                 size: handle.size,
-                allow_rar: policy.allow_rar,
             },
             Some(file),
         )

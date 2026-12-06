@@ -34,26 +34,15 @@ pub async fn decode_with_fallback(
     primary: &dyn PageDecoder,
     fallback: &dyn PageDecoder,
 ) -> Result<Decoded, CoreError> {
-    decode_with_fallback_if(bytes, primary, fallback, |_| true).await
-}
-
-/// Consult the caller before retrying. A declined retry returns the primary error.
-async fn decode_with_fallback_if(
-    bytes: Vec<u8>,
-    primary: &dyn PageDecoder,
-    fallback: &dyn PageDecoder,
-    should_retry: impl FnOnce(&CoreError) -> bool,
-) -> Result<Decoded, CoreError> {
     match primary.decode(bytes.clone()).await {
         Ok(image) => Ok(Decoded {
             image,
             primary_error: None,
         }),
-        Err(error) if should_retry(&error) => Ok(Decoded {
+        Err(error) => Ok(Decoded {
             image: fallback.decode(bytes).await?,
             primary_error: Some(error),
         }),
-        Err(error) => Err(error),
     }
 }
 
@@ -126,42 +115,6 @@ mod tests {
             vec![42],
             &FakeDecoder(success),
             &unused,
-        ))
-        .unwrap();
-        assert_eq!(decoded.image.rgba(), &[42; 4]);
-        assert!(decoded.primary_error.is_none());
-    }
-
-    #[test]
-    fn declined_retry_returns_primary_error_without_decoding_fallback() {
-        let unused = FakeDecoder(|_| -> DecodeFuture { panic!("unexpected fallback") });
-        let mut retry_calls = 0;
-        let result = resolve(decode_with_fallback_if(
-            vec![42],
-            &failure("primary"),
-            &unused,
-            |error| {
-                retry_calls += 1;
-                assert!(
-                    matches!(error, CoreError::UnsupportedFormat { label } if label == "primary")
-                );
-                false
-            },
-        ));
-        assert_eq!(retry_calls, 1);
-        assert!(
-            matches!(result, Err(CoreError::UnsupportedFormat { label }) if label == "primary")
-        );
-    }
-
-    #[test]
-    fn primary_success_skips_retry_policy() {
-        let unused = FakeDecoder(|_| -> DecodeFuture { panic!("unexpected fallback") });
-        let decoded = resolve(decode_with_fallback_if(
-            vec![42],
-            &FakeDecoder(success),
-            &unused,
-            |_| panic!("unexpected retry policy call"),
         ))
         .unwrap();
         assert_eq!(decoded.image.rgba(), &[42; 4]);

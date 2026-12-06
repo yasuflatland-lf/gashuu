@@ -30,18 +30,6 @@ impl PartialEq for ReleaseVersion {
 
 impl Eq for ReleaseVersion {}
 
-/// True iff `latest` is a strictly newer semver than `current`. Any unparseable
-/// input returns `false` so a malformed tag never nags the user.
-pub fn is_update_available(current: &str, latest: &str) -> bool {
-    match (
-        ReleaseVersion::parse(current),
-        ReleaseVersion::parse(latest),
-    ) {
-        (Some(current), Some(latest)) => latest.is_newer_than(&current),
-        _ => false,
-    }
-}
-
 /// True iff an update should be surfaced to the user: newer than `current` AND
 /// not the version the user chose to skip.
 pub fn should_notify(current: &str, latest_version: &str, skipped: Option<&str>) -> bool {
@@ -75,19 +63,19 @@ mod tests {
     }
 
     #[test]
-    fn newer_patch_is_available() {
-        assert!(is_update_available("0.10.0", "0.10.1"));
+    fn should_notify_newer_patch_is_available() {
+        assert!(should_notify("0.10.0", "0.10.1", None));
     }
 
     #[test]
-    fn equal_is_not_available() {
-        assert!(!is_update_available("0.11.0", "0.11.0"));
+    fn should_notify_equal_is_not_available() {
+        assert!(!should_notify("0.11.0", "0.11.0", None));
     }
 
     #[test]
-    fn build_metadata_is_not_an_update() {
-        assert!(!is_update_available("0.0.0+0", "0.0.0+a"));
-        assert!(!is_update_available("1.2.3", "1.2.3+build"));
+    fn should_notify_build_metadata_is_not_an_update() {
+        assert!(!should_notify("0.0.0+0", "0.0.0+a", None));
+        assert!(!should_notify("1.2.3", "1.2.3+build", None));
     }
 
     #[test]
@@ -96,20 +84,20 @@ mod tests {
     }
 
     #[test]
-    fn older_is_not_available() {
-        assert!(!is_update_available("0.11.0", "0.10.0"));
+    fn should_notify_older_is_not_available() {
+        assert!(!should_notify("0.11.0", "0.10.0", None));
     }
 
     #[test]
-    fn leading_v_is_tolerated_on_both_sides() {
-        assert!(is_update_available("v0.10.0", "v0.11.0"));
-        assert!(!is_update_available("v0.11.0", "0.11.0"));
+    fn should_notify_leading_v_is_tolerated_on_both_sides() {
+        assert!(should_notify("v0.10.0", "v0.11.0", None));
+        assert!(!should_notify("v0.11.0", "0.11.0", None));
     }
 
     #[test]
-    fn malformed_input_is_never_available() {
-        assert!(!is_update_available("not-a-version", "1.0.0"));
-        assert!(!is_update_available("1.0.0", ""));
+    fn should_notify_malformed_input_is_never_available() {
+        assert!(!should_notify("not-a-version", "1.0.0", None));
+        assert!(!should_notify("1.0.0", "", None));
     }
 
     #[test]

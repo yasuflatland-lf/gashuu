@@ -194,12 +194,10 @@ fn merge_by_key(
 
 /// An ordered shelf with at most one book per ID after load on every target.
 /// Books are sorted by natural title order with the raw ID as the tie-break.
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default)]
 pub struct Library {
-    #[serde(default)]
     books: Vec<Book>,
     /// The most recently opened book. When set, its ID is present in the shelf.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     last_opened: Option<BookId>,
 }
 
@@ -222,6 +220,11 @@ pub struct OpenRegistration {
 }
 
 impl Library {
+    /// Build a library from raw parts as read from disk, without normalizing them.
+    pub(crate) fn from_parts(books: Vec<Book>, last_opened: Option<BookId>) -> Self {
+        Self { books, last_opened }
+    }
+
     /// Look up a book by ID.
     pub fn book(&self, id: &BookId) -> Option<&Book> {
         self.books.iter().find(|book| book.id() == id)
@@ -264,6 +267,7 @@ impl Library {
     }
 
     /// Add a book and return its stored ID. A duplicate leaves the shelf unchanged.
+    #[cfg(any(test, feature = "testing"))]
     pub fn add(&mut self, id: BookId, title: String) -> Option<&BookId> {
         if self.book(&id).is_some() {
             return None;
@@ -374,7 +378,7 @@ impl Library {
     /// Re-insert previously removed `Book` entries AND restore `last_opened`,
     /// returning to a truly byte-identical pre-removal state.
     ///
-    /// Unlike [`add`](Library::add), which creates a fresh book
+    /// Unlike [`add_many`](Library::add_many), which creates a fresh book
     /// (losing `resume_page` / `page_count` / `overrides`), this re-inserts WHOLE
     /// `Book` values, so it can undo a [`remove_many`](Library::remove_many) with
     /// no data loss. It is the rollback primitive: a caller that removed a set of
@@ -459,7 +463,8 @@ impl Library {
         page_count: Option<PageCount>,
     ) -> OpenRegistration {
         if self.book(id).is_none() {
-            self.add(id.clone(), title.to_owned());
+            self.books.push(Book::new(id.clone(), title.to_owned()));
+            self.books.sort_by(book_order);
         }
         let count_changed = page_count.is_some_and(|count| self.set_page_count(id, count));
         let resume = self

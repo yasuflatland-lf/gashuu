@@ -48,9 +48,7 @@ mod tests {
     use crate::{CoverMode, FitMode, Language, ReadingDirection, ResolvedView, SpreadMode};
 
     fn non_default_settings() -> Settings {
-        let mut settings =
-            Settings::from_json(r#"{"version":1,"key_bindings":{"next":["down"],"prev":["up"]}}"#)
-                .unwrap();
+        let mut settings = Settings::default();
         settings.set_view_defaults(ResolvedView {
             reading_direction: ReadingDirection::Ltr,
             spread_mode: SpreadMode::Double,

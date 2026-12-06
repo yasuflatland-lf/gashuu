@@ -292,9 +292,9 @@ Smell to watch for: a caller computes a key, calls a mutator, then searches for 
 
 When display order must stay consistent, make the core aggregate the one place that sorts: `Library` sorts in `add()` and exposes only `books()` in sorted (natural title, canonical-path tiebreak) order. The UI builders (`carousel_data`, `cover_requests`) iterate `books()` and inherit the order with no sort of their own, so carousel rows and cover-request indices stay aligned automatically. Do not sort in the presentation layer — a second sort site is a divergence risk: when the aggregate's sort changes, the presentation-side sort may produce a different order, and the two silently disagree on index-to-item mapping.
 
-### Normalize-on-load when adding an ordering invariant to a `#[derive(Deserialize)]` type (#82)
+### Normalize the library aggregate on load (#82)
 
-`serde` builds the struct field-by-field, bypassing `new()`/`add()`, so an ordering invariant established only in those constructors is NOT applied to deserialized data. Add a `pub(crate) fn normalize(&mut self)` that re-establishes the invariant (here: re-sort `books`) and call it on the load path (`LibraryStore::load`) right after `from_value`/`from_str`. This is the same discipline as the `CacheConfig` no-Deserialize rule, applied to a type that must carry `#[derive(Deserialize)]`: the type cannot shed the derive, so the invariant is re-enforced after deserialization instead. Bonus: calling `normalize` on load upgrades data persisted before the invariant existed — insertion-ordered libraries converge to natural order on the next save, with no migration version bump.
+`LibraryStore::load` deserializes a private `LibraryRecord`, builds the aggregate with `Library::from_parts`, and calls `normalize` before returning it. This restores natural title order even for older libraries saved in insertion order. The next save writes the sorted books without a schema version bump. On the write path, `LibraryDocument` owns the top-level serialization attributes.
 
 ### Changing an ordering invariant silently flips order-dependent test fixtures (#82)
 
@@ -318,9 +318,9 @@ Its invariants are semantic (`cache_capacity >= 2 × prefetch_radius + 2`), not 
 
 a `settings.json` written by this build (`spread_mode:"auto"`) cannot be read by a build that predates the `Auto` variant — that build will reject the unknown variant and fall back to defaults via the existing `unwrap_or_else` + `tracing::warn!` recovery. This is intentional/accepted; no `SETTINGS_VERSION` bump was made (bumping would change the frozen snapshot and would not grant true downgrade safety).
 
-### `spread_mode`/`reading_direction`, `SpreadMode::Auto`, and `fit_mode` are ACTIVE; only `key_bindings` stays persisted-but-inactive
+### Reading direction, spread mode, and fit mode
 
-The spread settings are active: `keymap::map_key` takes a `dir: ReadingDirection` and emits a `KeyCommand` (arrows resolve against the active direction). `SpreadMode::Auto` is resolved via the crate-private `SpreadMode::resolve(window aspect)` inside `SpreadNavigation` (`gashuu-core`'s `spread.rs`), which turns its stored viewport aspect into a `SpreadLayout` on every `context()` call, i.e. before every pairing call; pairing functions take `SpreadLayout` so `Auto` is unreachable in pairing by type. `fit_mode` is wired to real behavior (persisted, forward-compat like `cover_mode`). `key_bindings` is still saved for forward-compat only: `KeyBindings`'s default tokens match what `map_key` hard-codes, but `map_key` does NOT read the struct — user-remappable keys remain deferred.
+The spread settings are active: `keymap::map_key` takes a `dir: ReadingDirection` and emits a `KeyCommand` (arrows resolve against the active direction). `SpreadMode::Auto` is resolved via the crate-private `SpreadMode::resolve(window aspect)` inside `SpreadNavigation` (`gashuu-core`'s `spread.rs`), which turns its stored viewport aspect into a `SpreadLayout` on every `context()` call, i.e. before every pairing call; pairing functions take `SpreadLayout` so `Auto` is unreachable in pairing by type. `fit_mode` is wired to real behavior (persisted, forward-compat like `cover_mode`). Keyboard shortcuts are defined in `keymap::map_key`.
 
 ### A new/changed key binding must be updated in BOTH places that describe keys
 
@@ -1118,7 +1118,7 @@ is ADR-0009.
 
 When an open should register the item in a persisted store, follow the existing recents
 `push_recent` + immediate `save()` on-open pattern so the stores stay consistent after a crash.
-`Library::add` runs with an immediate library `save()` on open precisely so a book can't appear
+`Library::register_opened` runs with an immediate library `save()` on open precisely so a book can't appear
 in recents but be missing from the shelf. Persistence-failure policy stays log-only
 `tracing::error!`, consistent with the settings/recents save sites (a `tracing` line is invisible in
 a GUI run, so genuinely user-facing failures additionally surface to the status bar — see the

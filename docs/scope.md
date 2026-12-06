@@ -54,7 +54,6 @@ guidance about eviction, quota and adding the app to the Home Screen.
 - Loaded on startup / saved on exit and on folder-open.
 - **`cache_size`, `preload_pages`, `spread_mode` (Single/Double/Auto), `cover_mode`, `reading_direction`, and `fit_mode` are wired to real behavior.**
 - `recent_sources` records opens only when `track_recent_sources` is enabled (off by default). The on-disk keys remain `recent_files` and `track_recent_files`. No UI reads the list yet.
-- `key_bindings` is persisted but inactive (forward-compat only).
 
 ### Parallel thumbnail strip
 
@@ -66,10 +65,10 @@ guidance about eviction, quota and adding the app to the Home Screen.
 
 ### Last-read-page resume and Library registration
 
-- Every opened book is registered in the `Library` (`Library::add` on a successful open, with an immediate `save()` mirroring the recents save-on-open).
+- Every opened book is registered in the `Library` (`Library::register_opened` on a successful open, with an immediate `save()` mirroring the recents save-on-open).
 - The last-read page is written back to `library.json` at every leave point: ↑ to Library, opening another book, and app exit.
 - Re-opening a book resumes at its stored last page (via `OpenBookUseCase::run` → `jump_to`). Resume/write-back is observable for books opened through the library carousel (Return / center-cover double-click) and the add flow.
-- The `on_carousel_open` path is wired (resolves carousel index → book path → `OpenBookUseCase::run`). It was originally inert until the carousel was populated (covered by "Library cover-flow carousel rendering" below). (A seam-only version would have been inert because no book is added to the Library — that gap, surfaced in review, is why `Library::add`-on-open shipped here.)
+- The `on_carousel_open` path is wired (resolves carousel index → book path → `OpenBookUseCase::run`). It was originally inert until the carousel was populated (covered by "Library cover-flow carousel rendering" below). (A seam-only version would have been inert because no book is added to the Library — that gap, surfaced in review, is why registration on open shipped here.)
 
 ### Settings dialog and first-run guide
 
@@ -298,7 +297,7 @@ Reviews must not report these as defects. Tests must not assert the opposite.
 - Per-entry offset/cursor-cache optimization (avoid reopening the central directory / re-walking from the front on every `read_bytes`).
 - Multi-volume/split RAR.
 - Solid-RAR skip-speedup.
-- User-remappable keys (`key_bindings` stays persisted-but-inactive; the settings dialog shows a read-only reference).
+- User-remappable keys. The settings dialog shows a read-only shortcut reference.
 - Immediate runtime rebuild of the CURRENT book's cache (`ViewerState::rebuild_cache` — `set_cache_config` only affects newly opened books).
 - `recent_files`-management / theme settings UI.
 - The three multi-file-loading follow-ups SHIPPED (see "Per-book page totals, fallible save, and load-failure notice" above): on-screen library-load-failure notice, fallible `to_json` (no silent serialize-error discard on save), and real carousel `total`/`progress` via persisted page counts. Covers now stream in (see "Library carousel covers" above).

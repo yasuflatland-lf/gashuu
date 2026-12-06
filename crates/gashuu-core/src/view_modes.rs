@@ -1,6 +1,6 @@
 //! View-mode vocabulary: the ubiquitous-language enums for how pages are
 //! displayed — reading direction, spread mode/layout, cover pairing, and fit —
-//! plus the `KeyBindings` value object and `SpreadMode::resolve`.
+//! plus `SpreadMode::resolve`.
 //!
 //! Extracted from `settings.rs` so the vocabulary is single-owned here and the
 //! pure modules that consume it (`spread`, `viewport`, `view_override`) no longer
@@ -84,25 +84,6 @@ pub enum FitMode {
     Whole,
     Width,
     Actual,
-}
-
-/// Key tokens (matching the `.slint` FocusScope tokens) bound to each navigation
-/// direction. Persisted for forward-compatibility but currently unconsumed:
-/// `keymap::map_key` hard-codes these same tokens rather than reading this struct,
-/// and user-remappable keys are not planned.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct KeyBindings {
-    pub next: Vec<String>,
-    pub prev: Vec<String>,
-}
-
-impl Default for KeyBindings {
-    fn default() -> Self {
-        Self {
-            next: vec!["right".into(), "space".into()],
-            prev: vec!["left".into(), "backspace".into()],
-        }
-    }
 }
 
 #[cfg(test)]
