@@ -7,7 +7,7 @@ use crate::{
 };
 use gashuu_core::{
     image_ops::downscale_to_thumbnail, page_decode::decode_with_fallback, ArchiveLoader, BookId,
-    CoreError, DecodedImage, PageDecoder, PageSource, ReadAt, ThumbSlot, ThumbStore,
+    CoreError, CoverContext, DecodedImage, PageDecoder, PageSource, ReadAt, ThumbStore,
 };
 use std::{
     cell::RefCell,
@@ -65,6 +65,14 @@ impl Control {
         true
     }
 
+    fn insert_source(&self, session: u64, source: Arc<dyn PageSource>) {
+        self.0.borrow_mut().sources.insert(session, source);
+    }
+
+    fn source(&self, session: u64) -> Option<Arc<dyn PageSource>> {
+        self.0.borrow().sources.get(&session).cloned()
+    }
+
     fn is_closed(&self, session: u64) -> bool {
         self.0.borrow().closed.contains(&session)
     }
@@ -106,8 +114,8 @@ impl Dispatcher {
         let WorkerRequest::Cover { id, max_side, .. } = request else {
             return None;
         };
-        let store = self.cover_store.as_ref()?;
-        Some(ThumbSlot::Cover.file_name(store.fingerprint(&BookId::new(id)), *max_side))
+        let store = self.cover_store.as_deref()?;
+        Some(CoverContext::new(store, &BookId::new(id), *max_side).file_name())
     }
 
     /// Report the primary error when the fallback successfully decodes a page.
@@ -268,7 +276,7 @@ impl Dispatcher {
             skipped: source.skipped_count() as u32,
             listing_truncated: source.listing_truncated(),
         };
-        self.control.0.borrow_mut().sources.insert(session, source);
+        self.control.insert_source(session, source);
         self.handles.retain(|_, handle| handle.strong_count() != 0);
         self.handles
             .insert(meta.id.clone(), Arc::downgrade(&reader));
@@ -276,7 +284,7 @@ impl Dispatcher {
     }
 
     fn source(&self, session: u64) -> Option<Arc<dyn PageSource>> {
-        self.control.0.borrow().sources.get(&session).cloned()
+        self.control.source(session)
     }
 
     async fn spread(
@@ -321,11 +329,11 @@ impl Dispatcher {
         max_side: u32,
         want_count: bool,
     ) -> (WireResult<DecodedImage>, u32) {
-        let store = self
+        let ctx = self
             .cover_store
-            .as_ref()
-            .map(|store| (store, store.fingerprint(&BookId::new(id))));
-        let mut cached = store.and_then(|(store, fp)| store.get(fp, ThumbSlot::Cover, max_side));
+            .as_deref()
+            .map(|store| CoverContext::new(store, &BookId::new(id), max_side));
+        let mut cached = ctx.and_then(CoverContext::stored);
         if !want_count {
             if let Some(image) = cached.take() {
                 return (Ok(image), 0);
@@ -342,8 +350,8 @@ impl Dispatcher {
                     return (Ok(image), count);
                 }
                 let result = self.thumbnail(book.source().as_ref(), 0, max_side).await;
-                if let (Ok(image), Some((store, fp))) = (&result, store) {
-                    let _ = store.put(fp, ThumbSlot::Cover, max_side, image);
+                if let (Ok(image), Some(ctx)) = (&result, ctx) {
+                    let _ = ctx.store(image);
                 }
                 (result, count)
             }

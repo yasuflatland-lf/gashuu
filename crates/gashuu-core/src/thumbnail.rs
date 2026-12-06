@@ -6,7 +6,7 @@
 use crate::error::CoreError;
 use crate::image_ops::{decode_thumbnail, DecodedImage};
 use crate::page_source::PageSource;
-use crate::{BookFingerprint, ThumbSlot, ThumbStore};
+use crate::{BookFingerprint, BookId, OpenedSource, ThumbSlot, ThumbStore};
 use std::sync::Arc;
 
 /// Default longer-edge size for generated thumbnails.
@@ -55,25 +55,49 @@ pub fn generate_one_thumbnail(
     Ok(img)
 }
 
-/// Generate the cover thumbnail for `source`: a thumbnail of page index 0 whose
-/// longer edge is at most `max_side` px.
-///
-/// Returns `Err(CoreError::IndexOutOfRange { index: 0, len: 0 })` when the source
-/// has no pages — a sourceless book has no cover. This reuses the same error the
-/// `PageSource` contract already produces for an out-of-range read, so callers
-/// match one variant for "no page 0".
-///
-/// Synchronous and headless: the caller (the UI cover controller) runs this on a
-/// background rayon job and streams the result to the carousel.
-pub fn generate_cover(
-    source: Arc<dyn PageSource>,
+/// The persistent cover slot for one version of a book at one size.
+#[derive(Clone, Copy)]
+pub struct CoverContext<'a> {
+    store: &'a dyn ThumbStore,
+    fingerprint: BookFingerprint,
     max_side: u32,
-) -> Result<DecodedImage, CoreError> {
-    let n = source.list_pages().len();
-    if n == 0 {
-        return Err(CoreError::IndexOutOfRange { index: 0, len: 0 });
+}
+
+impl<'a> CoverContext<'a> {
+    /// Resolve the book fingerprint once using the platform store.
+    pub fn new(store: &'a dyn ThumbStore, id: &BookId, max_side: u32) -> Self {
+        Self {
+            store,
+            fingerprint: store.fingerprint(id),
+            max_side,
+        }
     }
-    let bytes = source.read_bytes(0)?;
+
+    pub fn max_side(self) -> u32 {
+        self.max_side
+    }
+
+    /// File name shared by the desktop memory cache and browser OPFS preload.
+    pub fn file_name(self) -> String {
+        ThumbSlot::Cover.file_name(self.fingerprint, self.max_side)
+    }
+
+    /// Return the stored cover if its entry is readable.
+    pub fn stored(self) -> Option<DecodedImage> {
+        self.store
+            .get(self.fingerprint, ThumbSlot::Cover, self.max_side)
+    }
+
+    /// Best-effort persistence. Callers can log errors and still deliver the cover.
+    pub fn store(self, image: &DecodedImage) -> Result<(), CoreError> {
+        self.store
+            .put(self.fingerprint, ThumbSlot::Cover, self.max_side, image)
+    }
+}
+
+/// Decode page zero of an opened, non-empty book at thumbnail size.
+pub fn generate_cover(book: &OpenedSource, max_side: u32) -> Result<DecodedImage, CoreError> {
+    let bytes = book.source().read_bytes(0)?;
     decode_thumbnail(&bytes, max_side)
 }
 
@@ -159,26 +183,12 @@ mod tests {
         let pages = vec![Some(page0), Some(tiny_png(8, 8))];
         let source: Arc<dyn PageSource> = Arc::new(CountingSource::new(pages));
 
-        let cover = generate_cover(source, 64).expect("page 0 cover should generate");
+        let book = OpenedSource::new(source, "book").unwrap();
+        let cover = generate_cover(&book, 64).expect("page 0 cover should generate");
         assert!(cover.width() <= 64, "cover width {} > 64", cover.width());
         assert!(cover.height() <= 64, "cover height {} > 64", cover.height());
         // 200x100 → longer edge clamped to 64 → width should be 64, height ~32.
         assert_eq!(cover.width(), 64, "page-0 longer edge should clamp to 64");
-    }
-
-    /// An empty source (0 pages) has no cover: `generate_cover` returns
-    /// `Err(CoreError::IndexOutOfRange { index: 0, len: 0 })` rather than reading
-    /// page 0 (which would itself error) — the empty check short-circuits first.
-    #[test]
-    fn generate_cover_empty_source_errors() {
-        let source: Arc<dyn PageSource> = Arc::new(CountingSource::new(vec![]));
-        let Err(err) = generate_cover(source, 64) else {
-            panic!("expected Err for a 0-page source");
-        };
-        assert!(
-            matches!(err, CoreError::IndexOutOfRange { index: 0, len: 0 }),
-            "expected IndexOutOfRange {{ index: 0, len: 0 }}, got {err:?}"
-        );
     }
 
     /// `generate_cover` propagates a decode error from page 0 rather than
@@ -190,7 +200,8 @@ mod tests {
         let source: Arc<dyn PageSource> = Arc::new(CountingSource::new(vec![Some(
             b"not-a-valid-image".to_vec(),
         )]));
-        let Err(err) = generate_cover(source, 64) else {
+        let book = OpenedSource::new(source, "book").unwrap();
+        let Err(err) = generate_cover(&book, 64) else {
             panic!("expected Err for undecodable page-0 bytes");
         };
         // Match the variant the codebase produces for undecodable bytes — align
@@ -201,7 +212,43 @@ mod tests {
         );
     }
 
-    use crate::{BookId, FsThumbStore};
+    use crate::{FsThumbStore, NullThumbStore};
+
+    #[test]
+    fn cover_context_stores_then_serves_from_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("book.cbz");
+        std::fs::write(&path, [1]).unwrap();
+        let id = BookId::from_canonical_path(&path).unwrap();
+        let store = FsThumbStore::with_dir(dir.path().to_owned());
+        let ctx = CoverContext::new(&store, &id, 512);
+        let image = DecodedImage::new(vec![12, 34, 56, 255], 1, 1).unwrap();
+
+        assert!(ctx.stored().is_none());
+        ctx.store(&image).unwrap();
+        assert_eq!(ctx.stored().unwrap().rgba(), image.rgba());
+        assert!(dir.path().join(ctx.file_name()).is_file());
+    }
+
+    #[test]
+    fn cover_context_file_name_is_the_store_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FsThumbStore::with_dir(dir.path().to_owned());
+        let id = BookId::from_canonical_path(dir.path()).unwrap();
+        let ctx = CoverContext::new(&store, &id, 512);
+        assert_eq!(
+            ctx.file_name(),
+            ThumbSlot::Cover.file_name(store.fingerprint(&id), 512)
+        );
+    }
+
+    #[test]
+    fn cover_context_over_null_store_never_hits() {
+        let ctx = CoverContext::new(&NullThumbStore, &BookId::new("book"), 512);
+        let image = DecodedImage::new(vec![0; 4], 1, 1).unwrap();
+        ctx.store(&image).unwrap();
+        assert!(ctx.stored().is_none());
+    }
 
     /// Count the `*.qoi` cache entries written directly in `dir` (non-recursive).
     fn qoi_count(dir: &std::path::Path) -> usize {

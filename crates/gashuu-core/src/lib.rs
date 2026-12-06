@@ -77,7 +77,7 @@ pub use thumb_store::{
     PruneReport, ThumbSlot, ThumbStore, THUMB_FILE_EXTENSION,
 };
 pub use thumbnail::{
-    generate_cover, generate_one_thumbnail, PageThumbContext, COVER_MAX_SIDE,
+    generate_cover, generate_one_thumbnail, CoverContext, PageThumbContext, COVER_MAX_SIDE,
     DEFAULT_THUMB_MAX_SIDE,
 };
 #[cfg(not(target_arch = "wasm32"))]
