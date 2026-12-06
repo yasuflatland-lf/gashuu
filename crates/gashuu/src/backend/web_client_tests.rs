@@ -43,7 +43,7 @@ fn book_id() -> BookId {
 
 fn open_meta(count: u32) -> OpenedMeta {
     OpenedMeta {
-        id: book_id().to_string(),
+        id: book_id(),
         page_count: count,
         skipped: 2,
         listing_truncated: true,
@@ -64,7 +64,7 @@ fn opened(client: &mut WebClient, cache: CacheConfig) -> OpenedBook {
     else {
         panic!("expected Open");
     };
-    assert_eq!(id, book_id().as_str());
+    assert_eq!(id, book_id());
     assert!(!allow_rar);
     let (_, deliveries) = receive(
         client,
@@ -368,7 +368,7 @@ fn cover_request(out: Vec<Outgoing>, generation: u64) -> ReqId {
         panic!("expected Cover");
     };
     assert_eq!(gen, generation);
-    assert_eq!(id, book_id().as_str());
+    assert_eq!(id, book_id());
     assert_eq!(max_side, 128);
     assert!(want_count);
     req
@@ -505,7 +505,7 @@ fn cover_mem_hit_is_deferred_and_probes_count_when_asked() {
     let WorkerRequest::ProbePageCount { req, id, .. } = request(out) else {
         panic!("expected ProbePageCount")
     };
-    assert_eq!(id, book_id().as_str());
+    assert_eq!(id, book_id());
     assert!(cover.try_recv().is_err());
     deliver(&client, deliveries, true);
     assert_eq!(cover.try_recv().unwrap().unwrap().rgba(), &[7; 4]);
@@ -859,7 +859,7 @@ fn imports_route_success_failure_and_discard() {
     for result in [
         Ok(gashuu_worker::protocol::ImportedMeta {
             duplicate: true,
-            id: book_id().to_string(),
+            id: book_id(),
             title: "本".into(),
             page_count: 2,
         }),
@@ -901,9 +901,7 @@ fn imports_route_success_failure_and_discard() {
     }
     assert_eq!(
         request(client.discard(&book_id())),
-        WorkerRequest::DeleteBook {
-            id: book_id().to_string()
-        }
+        WorkerRequest::DeleteBook { id: book_id() }
     );
 }
 
@@ -932,7 +930,7 @@ fn assert_queued_delete_downgrades_import(duplicate: bool) {
     );
     assert_eq!(
         request(client.after_delivery()),
-        WorkerRequest::DeleteBook { id: id.to_string() }
+        WorkerRequest::DeleteBook { id: id.clone() }
     );
 }
 
@@ -957,7 +955,7 @@ fn sent_delete_does_not_affect_a_later_import() {
     assert!(received.try_recv().unwrap().is_ok());
     assert_eq!(
         request(client.after_delivery()),
-        WorkerRequest::DeleteBook { id: id.to_string() }
+        WorkerRequest::DeleteBook { id: id.clone() }
     );
 
     let (req, received) = start_import(&mut client);
@@ -1040,12 +1038,12 @@ fn cancel_keeps_queued_sweep_and_delete_in_order() {
     assert_eq!(
         protocol::decode::<WorkerRequest>(delete).unwrap(),
         WorkerRequest::DeleteBook {
-            id: deleted.to_string()
+            id: deleted.clone()
         }
     );
     assert!(matches!(
         protocol::decode::<WorkerRequest>(sweep).unwrap(),
-        WorkerRequest::Sweep { keep, now_ms: None, .. } if keep == [book_id().to_string()]
+        WorkerRequest::Sweep { keep, now_ms: None, .. } if keep == [book_id()]
     ));
     assert!(!client.queued_deletes.contains(&deleted));
     assert!(client.after_delivery().is_empty());
@@ -1144,7 +1142,7 @@ fn complete_import<F>(client: &mut WebClient<F>, req: ReqId, id: &BookId, duplic
             req,
             result: Ok(gashuu_worker::protocol::ImportedMeta {
                 duplicate,
-                id: id.to_string(),
+                id: id.clone(),
                 title: "Book".into(),
                 page_count: 2,
             }),
@@ -1216,7 +1214,7 @@ fn sweep_delivers_storage_inventory() {
         let WorkerRequest::Sweep { req, keep, now_ms } = request(out) else {
             panic!("expected sweep")
         };
-        assert_eq!(keep, [book_id().to_string()]);
+        assert_eq!(keep, [book_id()]);
         assert_eq!(now_ms, now);
         let (_, deliveries) = receive(
             &mut client,
@@ -1266,7 +1264,7 @@ fn superseded_import_cleanup_runs_before_a_queued_duplicate_can_reuse_its_id() {
         WorkerResponse::Imported {
             req,
             result: Ok(gashuu_worker::protocol::ImportedMeta {
-                id: book_id().to_string(),
+                id: book_id(),
                 title: "Book".into(),
                 page_count: 1,
                 duplicate: false,

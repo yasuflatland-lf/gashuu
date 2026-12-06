@@ -1,7 +1,6 @@
 //! Removal shared by open-time rejection and cover-time detection of empty books.
 
 use std::cell::RefCell;
-use std::path::Path;
 
 use gashuu_core::{BookId, CoreError, Library, ThumbStore};
 
@@ -61,7 +60,7 @@ fn remove_empty_book_with(
         .book(id)
         .map(|book| book.title().to_owned())
         .or(fallback)
-        .unwrap_or_else(|| gashuu_core::display_title(Path::new(id.as_str()), false));
+        .unwrap_or_else(|| id.derived_title(false));
     // `Library::remove` is idempotent and returns false when the book is
     // absent; it also clears `last_opened` when it pointed at this book.
     let removed = lib.remove(id);

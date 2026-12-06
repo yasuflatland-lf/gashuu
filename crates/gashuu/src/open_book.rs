@@ -171,7 +171,7 @@ impl OpenBookUseCase {
         request: &BookId,
         result: Result<OpenedBook, BackendError>,
     ) -> OpenOutcome {
-        let path = Path::new(request.as_str());
+        let path = request.location();
         // Preserve the result so the live UI can report a leave-point failure even
         // after the new book opens successfully.
         let leave_save = self.persist_outgoing();
@@ -180,7 +180,7 @@ impl OpenBookUseCase {
             #[cfg(not(target_arch = "wasm32"))]
             Err(BackendError::Missing { .. }) => {
                 return OpenOutcome::Error(BackendError::Missing {
-                    detail: book_display_title(&self.library.borrow(), request),
+                    detail: self.library.borrow().title_for(request, false),
                 });
             }
             Err(error) => return OpenOutcome::Error(error),
@@ -398,16 +398,6 @@ pub(crate) fn notices_content(
         settings_save_err: settings_save.and_then(|r| r.as_ref().err().map(|e| format!("{e}"))),
         library_save_err: library_save.as_ref().err().map(|e| format!("{e}")),
     }
-}
-
-/// The display title to show for `path`: the stored `Book::title` when the book
-/// is in the library, else the core path-derivation (`gashuu_core::display_title`).
-/// Used by the failed-open status message.
-#[cfg(not(target_arch = "wasm32"))]
-fn book_display_title(lib: &Library, id: &BookId) -> String {
-    lib.book(id)
-        .map(|book| book.title().to_owned())
-        .unwrap_or_else(|| gashuu_core::display_title(Path::new(id.as_str()), false))
 }
 
 #[cfg(test)]

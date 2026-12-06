@@ -409,7 +409,9 @@ The UI installs this view through `RuntimeView::apply`. See
 `BookId` identifies a book across the library, viewer, and selection. Its UTF-8 string defines
 equality and hashing. Its `Ord` implementation compares path components first to preserve desktop
 selection and removal order, then compares the raw strings to distinguish IDs with equal components.
-Location handling lives at the following boundaries.
+`BookId::location` exposes the path for opening, metadata and title derivation.
+`BookId::for_stored_book` formats browser IDs and `stored_book` validates and borrows
+the UUID and name before OPFS access. `is_session_only` identifies legacy demo entries.
 
 - `canonical_identity` in core resolves a picked desktop path and keeps its original spelling if
   resolution fails or the result is non-UTF-8.
@@ -417,7 +419,8 @@ Location handling lives at the following boundaries.
   merges aliases, and remaps `last_opened` to the surviving ID.
 - `book_path::identify` builds an ID from a picked location and derives the title from the
   resolved path and the caller's directory flag. `book_path::locate` resolves an ID for file access
-  or cache operations. Web IDs are relative OPFS paths resolved by the Worker.
+  or cache operations through `BookId::location`. The viewer uses `BookId::derived_title` with the
+  directory flag. `Library::title_for` prefers the stored shelf title.
 
 `Library::book(&BookId)` looks up a shelf entry. `add` and `add_many` take IDs and titles supplied by
 the caller. `Library::register_opened(id, title, page_count)` adds an entry on its first open and
@@ -498,11 +501,11 @@ readback can round partially transparent RGB values.
 
 ## crates/gashuu-worker (wasm32 worker)
 
-The portable library defines the worker protocol, validates book ids, and
-dispatches requests using injected decoders. The wasm binary installs the
-dedicated worker message handler and posts `Ready` after setup.
-Each message carries JSON text in `m` to preserve exact 64-bit ids. Responses
-with images carry transferable RGBA8 buffers in `b`, in metadata order.
+The portable library carries `BookId` in requests, responses and sweep inventories. Each ID
+serializes as a bare JSON string. The worker dispatches requests using injected decoders. The wasm
+binary installs the dedicated worker message handler and posts `Ready` after setup. Each message
+carries JSON text in `m` to preserve exact 64-bit ids. Responses with images carry transferable
+RGBA8 buffers in `b`, in metadata order.
 
 One request runs at a time. The interactive lane handles opens and spreads
 ahead of background thumbnails, covers, page counts, and storage operations.

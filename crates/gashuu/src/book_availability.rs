@@ -155,28 +155,34 @@ mod web {
         sync::{Arc, Mutex},
     };
 
+    #[derive(Default)]
+    enum Inventory {
+        #[default]
+        Unknown,
+        Known(HashSet<BookId>),
+    }
+
     #[derive(Clone, Default)]
-    pub(crate) struct WebAvailability(Arc<Mutex<Option<HashSet<String>>>>);
+    pub(crate) struct WebAvailability(Arc<Mutex<Inventory>>);
 
     impl WebAvailability {
         pub(crate) fn contains(&self, id: &BookId) -> bool {
-            self.0
-                .lock()
-                .unwrap()
-                .as_ref()
-                .is_none_or(|set| set.contains(id.as_str()))
+            match &*self.0.lock().unwrap() {
+                Inventory::Unknown => true,
+                Inventory::Known(set) => set.contains(id),
+            }
         }
         pub(crate) fn replace(&self, present: Vec<BookId>) {
-            *self.0.lock().unwrap() = Some(present.into_iter().map(|id| id.to_string()).collect());
+            *self.0.lock().unwrap() = Inventory::Known(present.into_iter().collect());
         }
         pub(crate) fn insert(&self, id: &BookId) {
-            if let Some(set) = self.0.lock().unwrap().as_mut() {
-                set.insert(id.to_string());
+            if let Inventory::Known(set) = &mut *self.0.lock().unwrap() {
+                set.insert(id.clone());
             }
         }
         pub(crate) fn remove(&self, id: &BookId) {
-            if let Some(set) = self.0.lock().unwrap().as_mut() {
-                set.remove(id.as_str());
+            if let Inventory::Known(set) = &mut *self.0.lock().unwrap() {
+                set.remove(id);
             }
         }
     }
@@ -429,4 +435,20 @@ fn web_inventory_tracks_import_and_removal_after_sweep() {
     assert!(inventory.contains(&a));
     inventory.remove(&b);
     assert!(!inventory.contains(&b));
+}
+
+#[cfg(test)]
+#[test]
+fn web_inventory_unknown_admits_every_book() {
+    let inventory = WebAvailability::default();
+    let a = gashuu_core::BookId::new("a");
+    let b = gashuu_core::BookId::new("b");
+    assert!(inventory.contains(&a) && inventory.contains(&b));
+    inventory.replace(vec![a.clone()]);
+    assert!(inventory.contains(&a));
+    assert!(!inventory.contains(&b));
+    inventory.insert(&b);
+    assert!(inventory.contains(&b));
+    inventory.remove(&a);
+    assert!(!inventory.contains(&a));
 }

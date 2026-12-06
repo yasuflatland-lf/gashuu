@@ -1476,3 +1476,15 @@ fn recanonicalize_keeps_books_in_natural_order() {
         "post-merge books obey natural title order"
     );
 }
+
+#[test]
+fn title_for_prefers_the_stored_title() {
+    let mut library = Library::default();
+    let id = BookId::new("/m/a.cbz");
+    library.add(id.clone(), "Custom".into());
+    assert_eq!(library.title_for(&id, false), "Custom");
+    assert_eq!(
+        library.title_for(&BookId::new("/m/Other Vol.cbz"), false),
+        "Other Vol"
+    );
+}

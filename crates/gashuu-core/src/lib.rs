@@ -18,6 +18,7 @@ pub mod book_id;
 pub mod cache;
 pub mod cache_config;
 pub mod error;
+mod hex;
 pub mod image_ops;
 pub mod library;
 pub mod library_store;
@@ -51,10 +52,11 @@ pub use blob_store::FsBlobStore;
 #[cfg(test)]
 pub use blob_store::MemoryBlobStore;
 pub use blob_store::{BlobStore, LIBRARY_KEY, SETTINGS_KEY};
-pub use book_id::BookId;
+pub use book_id::{BookId, StoredBook};
 pub use cache::{DecodedLru, ImageCache, DEFAULT_CAPACITY, DEFAULT_PREFETCH_RADIUS};
 pub use cache_config::{CacheConfig, MAX_CACHE_CAPACITY, MAX_PREFETCH_RADIUS};
 pub use error::CoreError;
+pub use hex::lower_hex;
 pub use image_ops::{
     check_pixel_limit, decode, decode_thumbnail, encode_qoi, DecodedImage, MAX_PIXELS,
 };

@@ -7,6 +7,7 @@ use gashuu_core::{
     BookId, CacheConfig, CoverMode, DecodedImage, PageCount, ReadingDirection, Settings, Spread,
     SpreadMode, SpreadNavigation,
 };
+#[cfg(test)]
 use std::path::Path;
 use std::sync::Arc;
 
@@ -160,10 +161,7 @@ impl ViewerState {
         self.last_open_truncated = opened.listing_truncated;
         self.nav.set_page_count(opened.page_count);
         self.open_book = Some(opened.id.clone());
-        self.open_title = Some(gashuu_core::display_title(
-            Path::new(opened.id.as_str()),
-            opened.is_dir,
-        ));
+        self.open_title = Some(opened.id.derived_title(opened.is_dir));
         self.session.replace(opened.session)
     }
 

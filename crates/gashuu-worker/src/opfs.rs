@@ -1,15 +1,14 @@
 //! Read immutable books through one synchronous OPFS handle per open file.
 
-use gashuu_core::ReadAt;
+use gashuu_core::{BookId, ReadAt, StoredBook};
 use gashuu_worker::{
-    book_path,
     import::{
         fits_in_quota, probe_upload, sanitise_upload_name, upload_title, STORAGE_FULL,
         UNREADABLE_UPLOAD,
     },
-    lifecycle::{content_key, head_tail_ranges, is_content_key},
+    lifecycle::{head_tail_ranges, ContentKey},
     protocol::ImportedMeta,
-    wire_error::{classify, WireError},
+    wire_error::{classify, stored_book, WireError},
 };
 use js_sys::{Promise, Reflect, Uint8Array};
 use std::{
@@ -70,16 +69,16 @@ unsafe impl Sync for OpfsReadAt {}
 #[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
 compile_error!("OpfsReadAt's Send/Sync impls are only sound without wasm threads");
 
-pub async fn open_book(id: &str) -> Result<OpfsReadAt, WireError> {
-    let path = book_path::parse(id)?;
-    open(&path).await.map_err(|error| map_error(id, error))
+pub async fn open_book(id: &BookId) -> Result<OpfsReadAt, WireError> {
+    let stored = stored_book(id)?;
+    open(stored).await.map_err(|error| map_error(id, error))
 }
 
-async fn open(path: &book_path::BookPath) -> Result<OpfsReadAt, JsValue> {
+async fn open(path: StoredBook<'_>) -> Result<OpfsReadAt, JsValue> {
     let scope = js_sys::global().dyn_into::<DedicatedWorkerGlobalScope>()?;
     let books = books_directory(&scope.navigator().storage(), false).await?;
-    let book: FileSystemDirectoryHandle = resolve(books.get_directory_handle(&path.uuid)).await?;
-    let file: FileSystemFileHandle = resolve(book.get_file_handle(&path.name)).await?;
+    let book: FileSystemDirectoryHandle = resolve(books.get_directory_handle(path.uuid())).await?;
+    let file: FileSystemFileHandle = resolve(book.get_file_handle(path.name())).await?;
     let mut reader = OpfsReadAt {
         handle: resolve(file.create_sync_access_handle()).await?,
         len: 0,
@@ -92,9 +91,9 @@ async fn resolve<T: JsCast>(promise: Promise) -> Result<T, JsValue> {
     JsFuture::from(promise).await?.dyn_into()
 }
 
-pub fn map_error(id: &str, error: JsValue) -> WireError {
+pub fn map_error(id: impl std::fmt::Display, error: JsValue) -> WireError {
     if let Some(exception) = error.dyn_ref::<DomException>() {
-        let classified = classify(&exception.name(), id);
+        let classified = classify(&exception.name(), &id.to_string());
         if matches!(classified, WireError::Other { .. }) {
             web_sys::console::warn_2(&"OPFS operation failed".into(), &error);
         }
@@ -108,7 +107,7 @@ pub fn map_error(id: &str, error: JsValue) -> WireError {
 const IMPORT_SLICE: u64 = 8 * 1024 * 1024;
 
 pub struct Upload {
-    id: String,
+    id: BookId,
     uuid: String,
     books: FileSystemDirectoryHandle,
     name: String,
@@ -154,7 +153,7 @@ impl Upload {
         Ok(true)
     }
 
-    pub async fn finish(self, key: &str) -> Result<ImportedMeta, WireError> {
+    pub async fn finish(self, key: &ContentKey) -> Result<ImportedMeta, WireError> {
         let Self {
             id,
             uuid,
@@ -224,7 +223,9 @@ pub async fn begin_import(
         .crypto()
         .map_err(|error| map_error(&name, error))?
         .random_uuid();
-    let id = format!("books/{uuid}/{name}");
+    let id = BookId::for_stored_book(&uuid, &name).ok_or_else(|| WireError::Other {
+        detail: format!("unusable book name: {name}"),
+    })?;
     let books = books_directory(&storage, true)
         .await
         .map_err(|error| map_error(&id, error))?;
@@ -287,13 +288,13 @@ async fn create_dir(
     resolve(dir.get_directory_handle_with_options(name, &options)).await
 }
 
-pub async fn delete_book(scope: &DedicatedWorkerGlobalScope, id: &str) -> bool {
-    let Ok(path) = book_path::parse(id) else {
+pub async fn delete_book(scope: &DedicatedWorkerGlobalScope, id: &BookId) -> bool {
+    let Some(stored) = id.stored_book() else {
         return false;
     };
     let result = async {
         let books = books_directory(&scope.navigator().storage(), false).await?;
-        remove_entry(&books, &path.uuid).await
+        remove_entry(&books, stored.uuid()).await
     }
     .await;
     match result {
@@ -327,7 +328,7 @@ async fn remove_directory(books: &FileSystemDirectoryHandle, uuid: &str) {
     }
 }
 
-pub fn picked_key(file: &File, size: u64) -> Result<String, WireError> {
+pub fn picked_key(file: &File, size: u64) -> Result<ContentKey, WireError> {
     let read = |range: Range<u64>| -> Result<Vec<u8>, JsValue> {
         let blob = file.slice_with_f64_and_f64(range.start as f64, range.end as f64)?;
         let buffer = FileReaderSync::new()?.read_as_array_buffer(&blob)?;
@@ -337,7 +338,7 @@ pub fn picked_key(file: &File, size: u64) -> Result<String, WireError> {
     let unreadable = |_: JsValue| WireError::Other {
         detail: UNREADABLE_UPLOAD.into(),
     };
-    Ok(content_key(
+    Ok(ContentKey::of_samples(
         size,
         &read(head).map_err(unreadable)?,
         &read(tail).map_err(unreadable)?,
@@ -429,17 +430,17 @@ impl BookDir {
         Ok(Some(file.last_modified()))
     }
 
-    pub fn id(&self) -> Option<String> {
+    pub fn id(&self) -> Option<BookId> {
         self.file
             .as_ref()
-            .map(|(name, _)| format!("books/{}/{name}", self.uuid))
+            .and_then(|(name, _)| BookId::for_stored_book(&self.uuid, name))
     }
 
     pub async fn stored_key(
         &self,
-        id: &str,
+        id: &BookId,
         shared: Option<Arc<dyn ReadAt>>,
-    ) -> Result<String, WireError> {
+    ) -> Result<ContentKey, WireError> {
         let sidecar: Result<FileSystemFileHandle, _> =
             resolve(self.dir.get_file_handle(CONTENT_KEY_FILE)).await;
         match sidecar {
@@ -453,7 +454,7 @@ impl BookDir {
                         .map_err(|e| map_error(id, e))?
                         .as_string()
                         .unwrap_or_default();
-                    if is_content_key(&key) {
+                    if let Some(key) = ContentKey::parse(&key) {
                         return Ok(key);
                     }
                 }
@@ -478,7 +479,7 @@ impl BookDir {
             Ok(bytes)
         };
         let (head, tail) = head_tail_ranges(size);
-        let key = content_key(size, &read(head)?, &read(tail)?);
+        let key = ContentKey::of_samples(size, &read(head)?, &read(tail)?);
         write_key(&self.dir, &key)
             .await
             .map_err(|e| map_error(id, e))?;
@@ -486,11 +487,12 @@ impl BookDir {
     }
 }
 
-async fn write_key(dir: &FileSystemDirectoryHandle, key: &str) -> Result<(), JsValue> {
+async fn write_key(dir: &FileSystemDirectoryHandle, key: &ContentKey) -> Result<(), JsValue> {
     let handle = create_file(dir, CONTENT_KEY_FILE).await?;
     let result = (|| {
         handle.truncate_with_u32(0)?;
-        if handle.write_with_u8_array(key.as_bytes())? != key.len() as f64 {
+        let bytes = key.as_str().as_bytes();
+        if handle.write_with_u8_array(bytes)? != bytes.len() as f64 {
             return Err("short content key write".into());
         }
         handle.flush()
