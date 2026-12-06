@@ -1,8 +1,8 @@
 //! Applies a backend open result, persists the outgoing and incoming book,
 //! and returns notices for the viewer to display.
 
+use gashuu_core::PageCount;
 use std::cell::RefCell;
-use std::num::NonZeroUsize;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -186,7 +186,7 @@ impl OpenBookUseCase {
             Err(error) => return OpenOutcome::Error(error),
         };
         let id = self.state.borrow().open_book().cloned();
-        // `page_count_opt()` returns a `Copy` `Option<NonZeroUsize>`; the `borrow()` drops at
+        // `page_count_opt()` returns a `Copy` `Option<PageCount>`; the `borrow()` drops at
         // the `;` so it cannot conflict with the `borrow_mut()`s the later steps take.
         let page_count = self.state.borrow().page_count_opt();
         // Reject an empty book HERE, before `register_opened` and before the recents push, so
@@ -319,7 +319,7 @@ impl OpenBookUseCase {
     fn register_and_resume(
         &self,
         id: Option<&BookId>,
-        page_count: Option<NonZeroUsize>,
+        page_count: Option<PageCount>,
         path: &Path,
     ) -> bool {
         // `register_opened` = idempotent add + back-fill + resume lookup; its `borrow_mut`
@@ -507,7 +507,7 @@ mod tests {
             .iter()
             .find(|book| book.id() == &id)
             .expect("opened book must be persisted before returning");
-        assert_eq!(stored.progress().total(), NonZeroUsize::new(3));
+        assert_eq!(stored.progress().total(), PageCount::new(3));
         assert_eq!(reloaded.last_opened(), Some(&id));
         let threads = threads.borrow();
         assert_eq!(threads.len(), 2);
@@ -695,7 +695,7 @@ mod tests {
         let opened = OpenedBook {
             session,
             id: id.clone(),
-            page_count: 2,
+            page_count: PageCount::new(2),
             skipped: 0,
             listing_truncated: false,
             is_dir: true,
@@ -723,7 +723,7 @@ mod tests {
         let opened = OpenedBook {
             session,
             id: id.clone(),
-            page_count: 0,
+            page_count: None,
             skipped: 0,
             listing_truncated: false,
             is_dir: true,
@@ -1083,7 +1083,7 @@ mod tests {
                 ..Settings::default()
             };
             let mut seeded = Library::new();
-            seeded.register_opened(&canonical, "book", std::num::NonZeroUsize::new(total));
+            seeded.register_opened(&canonical, "book", gashuu_core::PageCount::new(total));
             assert!(seeded.set_resume_page(&canonical, resume));
             assert!(seeded.set_overrides(
                 &canonical,
@@ -1138,7 +1138,7 @@ mod tests {
             ..Settings::default()
         };
         let mut seeded = Library::new();
-        seeded.register_opened(&canonical, "book", std::num::NonZeroUsize::new(5));
+        seeded.register_opened(&canonical, "book", gashuu_core::PageCount::new(5));
         assert!(seeded.set_resume_page(&canonical, 2));
         assert!(seeded.set_overrides(
             &canonical,
@@ -1178,7 +1178,7 @@ mod tests {
             ..Settings::default()
         };
         let mut seeded = Library::new();
-        seeded.register_opened(&canonical, "book", std::num::NonZeroUsize::new(5));
+        seeded.register_opened(&canonical, "book", gashuu_core::PageCount::new(5));
         assert!(seeded.set_overrides(
             &canonical,
             ViewOverride {
@@ -1566,7 +1566,7 @@ mod tests {
             .expect("registered fixture must reach the injected save");
         assert_eq!(
             stored.progress().total(),
-            NonZeroUsize::new(4),
+            PageCount::new(4),
             "the injected save must receive the probed page count"
         );
         assert_eq!(stored.progress().last_viewed(), 2);
@@ -1706,7 +1706,7 @@ mod tests {
             fit_mode: Some(FitMode::Whole),
         };
         let mut seeded = Library::new();
-        seeded.register_opened(&canonical_a, "book", std::num::NonZeroUsize::new(3));
+        seeded.register_opened(&canonical_a, "book", gashuu_core::PageCount::new(3));
         assert!(seeded.set_overrides(&canonical_a, book_a_override));
         let library = Rc::new(RefCell::new(seeded));
         let parts = use_case_parts(

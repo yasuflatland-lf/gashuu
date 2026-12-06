@@ -235,8 +235,8 @@ mod tests {
             ImportedBook, SweepReport,
         };
         use crate::picker::UploadHandle;
+        use gashuu_core::PageCount;
         use gashuu_core::{ArchivePolicy, BookId};
-        use std::num::NonZeroUsize;
 
         let ui = crate::cover_loader::test_window();
         let importer = FakeBackend::new();
@@ -273,7 +273,7 @@ mod tests {
             duplicate: false,
             id: BookId::new(format!("books/upload-{number}/{number}.cbz")),
             title: format!("Book {number}"),
-            page_count: NonZeroUsize::MIN,
+            page_count: PageCount::ONE,
         };
         importer.complete_import(Ok(imported(1)));
         assert!(inventory.contains(&imported(1).id));

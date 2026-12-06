@@ -1,7 +1,7 @@
 use super::*;
 use crate::persist::tests::migrate_document;
+use crate::PageCount;
 use proptest::prelude::*;
-use std::num::NonZeroUsize;
 use std::path::Path;
 
 proptest! {
@@ -98,7 +98,7 @@ fn to_json_emits_positive_page_count_as_bare_integer() {
     // bare integer `n`, keeping the on-disk shape byte-compatible (`None` emits as `0`).
     let mut lib = Library::new();
     let book = add(&mut lib, "/manga/a.cbz");
-    assert!(lib.set_page_count(&book, NonZeroUsize::new(123).unwrap()));
+    assert!(lib.set_page_count(&book, PageCount::new(123).unwrap()));
 
     let value: serde_json::Value = serde_json::from_str(&lib.to_json().unwrap()).unwrap();
 
@@ -325,7 +325,7 @@ fn reading_progress_is_not_persisted() {
     let mut lib = Library::new();
     let p = add(&mut lib, "/manga/a.cbz");
     assert!(lib.set_resume_page(&p, 3));
-    assert!(lib.set_page_count(&p, NonZeroUsize::new(10).unwrap()));
+    assert!(lib.set_page_count(&p, PageCount::new(10).unwrap()));
 
     let value: serde_json::Value = serde_json::from_str(&lib.to_json().unwrap()).unwrap();
     let book = value["books"][0].as_object().unwrap();
@@ -422,7 +422,7 @@ fn recanonicalize_round_trips_clean_library_byte_identically() {
     let canonical_b =
         BookId::from_canonical_path(&dir.path().join("b.cbz").canonicalize().unwrap()).unwrap();
     assert!(lib.set_resume_page(&canonical_b, 4));
-    assert!(lib.set_page_count(&canonical_b, NonZeroUsize::new(12).unwrap()));
+    assert!(lib.set_page_count(&canonical_b, PageCount::new(12).unwrap()));
     let ov = crate::view_override::ViewOverride {
         reading_direction: Some(crate::view_modes::ReadingDirection::Rtl),
         ..crate::view_override::ViewOverride::none()

@@ -9,23 +9,23 @@ use crate::book_path as location;
 use crate::picker::{forget_uploads, UploadHandle};
 use crate::ui_marshal::{Epoch, Generation, Ticket};
 use crate::ViewerWindow;
+use gashuu_core::PageCount;
 use gashuu_core::{ArchiveKind, ArchivePolicy, BookId};
 use std::cell::{Cell, RefCell};
 use std::fmt;
-use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 /// Classification and diagnostic details used when applying a bulk add.
 pub(crate) enum ProbeKind {
     /// Opened cleanly with `n` image pages — add it and record the count.
-    Counted(NonZeroUsize),
+    Counted(PageCount),
     /// Imported into browser storage with the worker-supplied id, title, and page count.
     Imported {
         duplicate: bool,
         id: BookId,
         title: String,
-        count: NonZeroUsize,
+        count: PageCount,
     },
     /// Opened cleanly but zero image pages (the empty-book rule) — skip.
     Empty,
@@ -62,7 +62,7 @@ impl fmt::Display for ProbeSubject {
 }
 
 impl ProbeKind {
-    pub(crate) fn from_probe(result: Result<NonZeroUsize, BackendError>) -> Self {
+    pub(crate) fn from_probe(result: Result<PageCount, BackendError>) -> Self {
         match result {
             Ok(count) => Self::Counted(count),
             Err(BackendError::EmptyBook) => Self::Empty,
@@ -343,7 +343,7 @@ mod tests {
 
     #[test]
     fn probe_kind_from_probe_maps_all_four_arms() {
-        let count = NonZeroUsize::new(3).unwrap();
+        let count = PageCount::new(3).unwrap();
         assert!(matches!(ProbeKind::from_probe(Ok(count)), ProbeKind::Counted(n) if n == count));
         assert!(matches!(
             ProbeKind::from_probe(Err(BackendError::EmptyBook)),
@@ -393,7 +393,7 @@ mod tests {
             ["a", "b", "c"].map(|s| Call::ProbePageCount(gashuu_core::BookId::new(s)))
         );
         for index in [2, 0] {
-            fake.complete_probe(index, Ok(NonZeroUsize::MIN));
+            fake.complete_probe(index, Ok(PageCount::ONE));
             assert!(finalized.borrow().is_empty());
         }
         fake.complete_probe(0, Err(BackendError::EmptyBook));
@@ -440,15 +440,15 @@ mod tests {
             "add-books",
         );
 
-        fake.complete_probe(0, Ok(NonZeroUsize::MIN));
-        fake.complete_probe(0, Ok(NonZeroUsize::MIN));
+        fake.complete_probe(0, Ok(PageCount::ONE));
+        fake.complete_probe(0, Ok(PageCount::ONE));
         assert_eq!(*ticks.borrow(), [(0, 2), (0, 1)]);
         assert!(finalized.borrow().is_empty());
         assert!(controller
             .take_outcomes(Epoch::from_slint(2).unwrap())
             .is_none());
 
-        fake.complete_probe(0, Ok(NonZeroUsize::MIN));
+        fake.complete_probe(0, Ok(PageCount::ONE));
         assert_eq!(*ticks.borrow(), [(0, 2), (0, 1), (1, 1)]);
         assert_eq!(*finalized.borrow(), [3]);
         let (outcomes, _) = controller

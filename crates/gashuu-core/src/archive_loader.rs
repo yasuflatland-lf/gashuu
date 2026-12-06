@@ -7,10 +7,10 @@ use crate::error::CoreError;
 #[cfg(feature = "rar")]
 use crate::page_source::RarSource;
 use crate::page_source::{FolderSource, PageSource, ReadAt, ZipSource};
+use crate::PageCount;
 use serde::{Deserialize, Serialize};
 use std::fmt::{self, Display};
 use std::io::Read;
-use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -60,19 +60,19 @@ impl Default for ArchivePolicy {
 /// An opened page source with at least one image page.
 pub struct OpenedSource {
     source: Arc<dyn PageSource>,
-    page_count: NonZeroUsize,
+    page_count: PageCount,
 }
 
 impl OpenedSource {
     pub(crate) fn new(source: Arc<dyn PageSource>, label: impl Display) -> Result<Self, CoreError> {
         let page_count =
-            NonZeroUsize::new(source.list_pages().len()).ok_or_else(|| CoreError::EmptyBook {
+            PageCount::new(source.list_pages().len()).ok_or_else(|| CoreError::EmptyBook {
                 label: label.to_string(),
             })?;
         Ok(Self { source, page_count })
     }
 
-    pub fn page_count(&self) -> NonZeroUsize {
+    pub fn page_count(&self) -> PageCount {
         self.page_count
     }
 
@@ -80,7 +80,7 @@ impl OpenedSource {
         &self.source
     }
 
-    pub fn into_parts(self) -> (Arc<dyn PageSource>, NonZeroUsize) {
+    pub fn into_parts(self) -> (Arc<dyn PageSource>, PageCount) {
         (self.source, self.page_count)
     }
 }
@@ -117,7 +117,7 @@ impl ArchiveLoader {
     pub fn probe_page_count_with_policy(
         path: impl AsRef<Path>,
         policy: ArchivePolicy,
-    ) -> Result<NonZeroUsize, CoreError> {
+    ) -> Result<PageCount, CoreError> {
         Self::open_book(path, policy).map(|book| book.page_count())
     }
 
@@ -202,7 +202,7 @@ impl ArchiveLoader {
     pub fn probe_page_count_read_at(
         name: &str,
         src: Arc<dyn ReadAt>,
-    ) -> Result<NonZeroUsize, CoreError> {
+    ) -> Result<PageCount, CoreError> {
         Self::open_book_read_at(name, src).map(|book| book.page_count())
     }
 }

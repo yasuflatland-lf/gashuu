@@ -89,13 +89,13 @@ fn trait_calls_defer_completion_and_allow_out_of_order_delivery() {
 
     fake.complete_open(0, Err(expect.clone()));
     fake.complete_thumbnail(0, Err(expect.clone()));
-    fake.complete_cover(0, Err(expect.clone()), Some(Ok(NonZeroUsize::MIN)));
-    fake.complete_probe(1, Ok(NonZeroUsize::MIN));
+    fake.complete_cover(0, Err(expect.clone()), Some(Ok(PageCount::ONE)));
+    fake.complete_probe(1, Ok(PageCount::ONE));
     fake.complete_probe(0, Err(expect.clone()));
     assert_eq!(open.try_recv().unwrap().err(), Some(expect.clone()));
     assert_eq!(thumb.try_recv().unwrap(), Err(expect.clone()));
     assert_eq!(cover.try_recv().unwrap(), Err(expect.clone()));
     assert!(count.try_recv().is_err());
     assert_eq!(first.try_recv().unwrap(), Err(expect));
-    assert_eq!(second.try_recv().unwrap(), Ok(NonZeroUsize::MIN));
+    assert_eq!(second.try_recv().unwrap(), Ok(PageCount::ONE));
 }

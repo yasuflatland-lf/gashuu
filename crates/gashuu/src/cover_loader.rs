@@ -283,8 +283,8 @@ mod tests {
     use super::*;
     use crate::backend::fake::{Call, FakeBackend};
     use gashuu_core::CoreError;
+    use gashuu_core::PageCount;
     use slint::{ComponentHandle, SharedString};
-    use std::num::NonZeroUsize;
 
     /// The cover-cache policy values are load-bearing for on-disk compatibility:
     /// `max_side` (512) is a cover-key ingredient, so the
@@ -503,7 +503,7 @@ mod tests {
             fn write_atomic(&self, _: &str, bytes: &[u8]) -> Result<(), CoreError> {
                 BACKEND.with(|backend| assert_eq!(backend.calls(), self.expected_calls));
                 let saved = Library::from_json(std::str::from_utf8(bytes).unwrap())?;
-                assert_eq!(saved.books()[0].progress().total(), NonZeroUsize::new(1));
+                assert_eq!(saved.books()[0].progress().total(), PageCount::new(1));
                 self.writes.fetch_add(1, Relaxed);
                 Ok(())
             }
@@ -533,17 +533,11 @@ mod tests {
         let library = RefCell::new(Library::new());
         let id = req(0).id;
         library.borrow_mut().add(id.clone(), "book".into()).unwrap();
-        PageCountPrefetch::record_count(
-            &controller.prefetch.queue(),
-            &ui,
-            0,
-            id,
-            NonZeroUsize::MIN,
-        );
+        PageCountPrefetch::record_count(&controller.prefetch.queue(), &ui, 0, id, PageCount::ONE);
         controller.start(slint::Weak::default(), &library, &store, vec![]);
         assert_eq!(
             library.borrow().books()[0].progress().total(),
-            NonZeroUsize::new(1)
+            PageCount::new(1)
         );
         assert_eq!(saves.writes.load(Relaxed), 1);
         expected_calls.push(Call::CancelCovers);
@@ -656,7 +650,7 @@ mod tests {
         );
 
         on_cover(Ok(cover_image()));
-        on_count.expect("requested count")(Ok(NonZeroUsize::MIN));
+        on_count.expect("requested count")(Ok(PageCount::ONE));
 
         let model = ui.get_carousel_items();
         assert_eq!(model.row_count(), 1);
@@ -668,7 +662,7 @@ mod tests {
     fn current_generation_cover_and_count_update_row_and_queue_count() {
         let ui = test_window();
         let (fake, controller) = start_cover(&ui);
-        let count = NonZeroUsize::new(7).unwrap();
+        let count = PageCount::new(7).unwrap();
         fake.complete_cover(0, Ok(cover_image()), Some(Ok(count)));
 
         let row = ui.get_carousel_items().row_data(0).unwrap();
@@ -686,13 +680,13 @@ mod tests {
         controller.flush_counts(&library, &Rc::new(None));
         assert_eq!(
             library.borrow().books()[0].progress().total(),
-            NonZeroUsize::new(7)
+            PageCount::new(7)
         );
     }
 
     fn assert_empty_book_detected(
         cover: Result<Arc<DecodedImage>, BackendError>,
-        count: Option<Result<NonZeroUsize, BackendError>>,
+        count: Option<Result<PageCount, BackendError>>,
     ) {
         let ui = test_window();
         let (fake, controller) = start_cover(&ui);

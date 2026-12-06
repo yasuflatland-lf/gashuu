@@ -22,6 +22,7 @@ pub mod image_ops;
 pub mod library;
 pub mod library_store;
 pub(crate) mod ordering;
+mod page_count;
 pub mod page_decode;
 pub mod page_source;
 mod persist;
@@ -61,6 +62,7 @@ pub use library::{
     canonical_identity, display_title, Book, Library, OpenRegistration, RemovalReport,
 };
 pub use library_store::{LibraryStore, LIBRARY_VERSION};
+pub use page_count::PageCount;
 pub use page_decode::{
     decode_with_fallback, DecodeFuture, Decoded, ImageCratePageDecoder, PageDecoder,
 };

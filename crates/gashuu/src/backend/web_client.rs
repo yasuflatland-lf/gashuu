@@ -5,6 +5,7 @@ use super::{
     BackendError, CountResult, Done, ImageResult, ImportedBook, OpenedBook, SessionId, SpreadPages,
 };
 use crate::picker::UploadHandle;
+use gashuu_core::PageCount;
 use gashuu_core::{ArchivePolicy, BookId, CacheConfig, DecodedImage, DecodedLru};
 use gashuu_worker::protocol::{
     self, ImageMeta, ReqId, WireResult, WorkerRequest as Request, WorkerResponse as Response,
@@ -515,7 +516,7 @@ impl<F> WebClient<F> {
                 let opened = OpenedBook {
                     session,
                     id: BookId::new(meta.id),
-                    page_count: meta.page_count as usize,
+                    page_count: PageCount::new(meta.page_count as usize),
                     skipped: meta.skipped as usize,
                     listing_truncated: meta.listing_truncated,
                     is_dir: false,
@@ -564,7 +565,7 @@ impl<F> WebClient<F> {
             ) => Ready::new(
                 target,
                 done,
-                NonZeroUsize::new(count as usize).ok_or(BackendError::EmptyBook),
+                PageCount::new(count as usize).ok_or(BackendError::EmptyBook),
             ),
             (
                 Pending::Sweep(done),
@@ -592,8 +593,8 @@ impl<F> WebClient<F> {
             }
             (Pending::Import(done), Response::Imported { result, .. }) => {
                 let result = result.map_err(BackendError::from).and_then(|meta| {
-                    let page_count = NonZeroUsize::new(meta.page_count as usize)
-                        .ok_or(BackendError::EmptyBook)?;
+                    let page_count =
+                        PageCount::new(meta.page_count as usize).ok_or(BackendError::EmptyBook)?;
                     Ok(ImportedBook {
                         duplicate: meta.duplicate,
                         id: BookId::new(meta.id),
