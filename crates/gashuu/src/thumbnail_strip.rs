@@ -92,7 +92,7 @@ fn thumbnail_item(page: usize, cell: ThumbCell) -> ThumbnailItem {
     );
     ThumbnailItem {
         image,
-        page: page as i32,
+        page: crate::page_index::to_slint(page),
         loaded,
         failed,
     }

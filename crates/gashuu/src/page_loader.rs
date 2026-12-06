@@ -242,9 +242,9 @@ fn finish_decode_spread(ui: &ViewerWindow, pages: SpreadPages, requested_single:
                 tracing::error!(index = trailing_idx, error = %e, "failed to decode trailing page");
             }
             ui.invoke_page_decode_error(
-                page_i32(leading_idx),
-                page_i32(leading_idx),
-                optional_page_i32(trailing.as_ref().map(|(index, _)| *index)),
+                crate::page_index::to_slint(leading_idx),
+                crate::page_index::to_slint(leading_idx),
+                crate::page_index::optional_to_slint(trailing.as_ref().map(|(index, _)| *index)),
             );
             return;
         }
@@ -268,9 +268,9 @@ fn finish_decode_spread(ui: &ViewerWindow, pages: SpreadPages, requested_single:
         content_w,
         content_h,
         final_single,
-        optional_page_i32(failed_trailing_page),
-        page_i32(leading_idx),
-        optional_page_i32(trailing_idx),
+        crate::page_index::optional_to_slint(failed_trailing_page),
+        crate::page_index::to_slint(leading_idx),
+        crate::page_index::optional_to_slint(trailing_idx),
     );
 }
 
@@ -282,14 +282,6 @@ fn content_size(leading: &DecodedImage, trailing: Option<&DecodedImage>) -> (f32
         ),
         None => (leading.width() as f32, leading.height() as f32),
     }
-}
-
-fn page_i32(index: usize) -> i32 {
-    i32::try_from(index).unwrap_or(i32::MAX)
-}
-
-fn optional_page_i32(index: Option<usize>) -> i32 {
-    index.map_or(-1, page_i32)
 }
 
 #[cfg(test)]

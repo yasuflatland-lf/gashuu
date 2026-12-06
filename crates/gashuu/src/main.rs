@@ -27,6 +27,7 @@ mod navigation;
 mod open_book;
 mod open_controller;
 mod page_count_prefetch;
+mod page_index;
 mod page_jump;
 mod page_loader;
 mod picker;
