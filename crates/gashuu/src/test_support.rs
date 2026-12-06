@@ -62,9 +62,9 @@ pub(crate) fn probe_path(index: usize, path: PathBuf, policy: ArchivePolicy) -> 
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn book_path_exists(book: &gashuu_core::Book) -> bool {
-    crate::book_path::exists(&crate::book_path::locate(book.id()))
+    book_path::exists(&book_path::locate(book.id()))
 }
 
 #[cfg(target_arch = "wasm32")]

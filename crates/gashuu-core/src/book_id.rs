@@ -219,8 +219,9 @@ mod tests {
                 prop_assert_eq!(first.cmp(&BookId::new(&a)), Ordering::Equal);
             }
 
+            /// Book IDs follow path-component order and break ties using the original string.
             #[test]
-            fn book_id_order_refines_path_component_order(
+            fn prop_book_id_order_refines_path_component_order(
                 (a, b) in prop_oneof![
                     4 => ("[a-c/ -]{0,8}", "[a-c/ -]{0,8}"),
                     1 => "[a-c/ -]{0,8}".prop_map(|a| (a.clone(), a)),

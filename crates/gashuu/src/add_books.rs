@@ -25,7 +25,8 @@ pub(crate) struct AddReport {
 }
 
 /// Apply already-probed sources to `lib`, the UI-thread APPLY half of the bulk
-/// add (issue 206). The probe half runs off the UI thread (through `add_controller`) so opening each archive never freezes the event loop; this
+/// add (issue 206). The probe half runs off the UI thread (through
+/// `add_controller`) so opening each archive never freezes the event loop; this
 /// half takes the resulting [`add_controller::ProbeOutcome`]s — which the controller
 /// has already re-sorted to INPUT order — and mutates the `!Send` `Library` here:
 ///

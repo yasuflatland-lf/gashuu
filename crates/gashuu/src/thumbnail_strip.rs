@@ -210,10 +210,9 @@ impl ThumbnailController {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::headless_window;
-
     use crate::backend::fake::{Call, FakeBackend};
     use crate::backend::BackendError;
+    use crate::test_support::headless_window;
     use std::sync::Arc;
 
     #[test]

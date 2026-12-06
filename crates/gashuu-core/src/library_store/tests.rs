@@ -4,29 +4,36 @@ use crate::PageCount;
 use proptest::prelude::*;
 use std::path::Path;
 
-proptest! {
-    #[test]
-    fn library_json_round_trips_byte_identically(lib in Library::shelves_for_persistence_tests()) {
-        let json = lib.to_json().unwrap();
+mod props {
+    use super::*;
 
-        prop_assert_eq!(Library::from_json(&json).unwrap().to_json().unwrap(), json);
+    proptest! {
+        /// Parsing and saving a shelf reproduces its JSON byte for byte.
+        #[test]
+        fn prop_library_json_round_trips_byte_identically(lib in Library::shelves_for_persistence_tests()) {
+            let json = lib.to_json().unwrap();
+
+            prop_assert_eq!(Library::from_json(&json).unwrap().to_json().unwrap(), json);
+        }
     }
-}
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(32))]
+    proptest! {
+        // Each case writes a shelf to a temporary file.
+        #![proptest_config(ProptestConfig::with_cases(32))]
 
-    #[test]
-    fn library_store_round_trips_byte_identically(lib in Library::shelves_for_persistence_tests()) {
-        let dir = tempfile::tempdir().unwrap();
-        let json = lib.to_json().unwrap();
-        let path = dir.path().join("library.json");
-        let store = LibraryStore::new(path.clone());
+        /// Saving and loading a shelf through its store preserves the JSON bytes.
+        #[test]
+        fn prop_library_store_round_trips_byte_identically(lib in Library::shelves_for_persistence_tests()) {
+            let dir = tempfile::tempdir().unwrap();
+            let json = lib.to_json().unwrap();
+            let path = dir.path().join("library.json");
+            let store = LibraryStore::new(path.clone());
 
-        store.save(&lib).unwrap();
+            store.save(&lib).unwrap();
 
-        prop_assert_eq!(std::fs::read_to_string(path).unwrap(), json.as_str());
-        prop_assert_eq!(store.load().unwrap().to_json().unwrap(), json);
+            prop_assert_eq!(std::fs::read_to_string(path).unwrap(), json.as_str());
+            prop_assert_eq!(store.load().unwrap().to_json().unwrap(), json);
+        }
     }
 }
 
