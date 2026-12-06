@@ -396,12 +396,27 @@ mod tests {
             Ok(())
         }
 
+        #[test]
+        fn ordinary_image_at_production_cap() {
+            let page = Path::new("page.png");
+            for (size, expected) in [
+                (MAX_ENTRY_BYTES - 1, EntryClass::Page),
+                (MAX_ENTRY_BYTES, EntryClass::Page),
+                (MAX_ENTRY_BYTES + 1, EntryClass::Skip),
+            ] {
+                assert_eq!(classify_entry(page, false, size, MAX_ENTRY_BYTES), expected);
+            }
+        }
+
         proptest! {
             /// Only ordinary image files count, and oversized images count as skips.
             #[test]
             fn prop_classify_is_a_page_iff_image_within_cap(
                 name in rel_path(), is_dir in any::<bool>(),
-                max in 0u64..80, size in prop_oneof![0u64..80, any::<u64>()],
+                (max, size) in prop_oneof![0u64..80, Just(MAX_ENTRY_BYTES)].prop_flat_map(|max| (
+                    Just(max), prop_oneof![0u64..80, any::<u64>(), Just(max.saturating_sub(1)),
+                        Just(max), Just(max + 1)],
+                )),
             ) {
                 let file = name.rsplit('/').next().unwrap();
                 let image = file.rsplit_once('.').is_some_and(|(_, suffix)| image_extension(suffix));
@@ -433,7 +448,7 @@ mod tests {
             #[test]
             fn prop_initial_capacity_is_the_declared_size_up_to_one_mib(declared in prop_oneof![
                 any::<u64>(), 0..=INITIAL_READ_CAPACITY as u64, Just(INITIAL_READ_CAPACITY as u64),
-                Just(INITIAL_READ_CAPACITY as u64 + 1), Just(u64::MAX)]) {
+                Just(INITIAL_READ_CAPACITY as u64 + 1), Just(u64::MAX), Just(0), Just(MAX_ENTRY_BYTES)]) {
                 prop_assert_eq!(initial_capacity(declared) as u64, declared.min(INITIAL_READ_CAPACITY as u64));
             }
 
@@ -441,7 +456,8 @@ mod tests {
             #[cfg(feature = "rar")]
             #[test]
             fn prop_enclosed_name_never_escapes(root in any::<bool>(), parts in prop::collection::vec(
-                prop_oneof![Just(".".to_owned()), Just("..".to_owned()), "[a-z]{1,8}"], 0..=6)) {
+                prop_oneof![Just(".".to_owned()), Just("..".to_owned()), "[a-z]{1,8}",
+                    "[a-z]{1,8}\\.png"], 0..=6)) {
                 let name = format!("{}{}", if root { "/" } else { "" }, parts.join("/"));
                 let expected = (!root && !parts.iter().any(|p| p == "..")).then(||
                     parts.iter().filter(|p| *p != ".").collect::<std::path::PathBuf>());

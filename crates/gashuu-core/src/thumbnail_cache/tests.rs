@@ -463,12 +463,15 @@ fn prune_reports_deleted_files_and_preserves_foreign_files() {
     let mut names = [
         ThumbSlot::Cover.file_name(fp, 512),
         ThumbSlot::Page(1).file_name(fp, 512),
+        ThumbSlot::Page(2).file_name(fp, 512),
     ];
     names.sort();
-    let [first, last] = names.map(|name| dir.path().join(name));
-    std::fs::write(&last, [0; 5]).unwrap();
+    let [first, survivor, oldest] = names.map(|name| dir.path().join(name));
+    std::fs::write(&oldest, [0; 4]).unwrap();
+    set_mtime(&oldest, UNIX_EPOCH + Duration::from_secs(900));
+    std::fs::write(&survivor, [0; 5]).unwrap();
     std::fs::write(&first, [0; 3]).unwrap();
-    for path in [&first, &last] {
+    for path in [&first, &survivor] {
         set_mtime(path, UNIX_EPOCH + Duration::from_secs(1000));
     }
     for name in ["notes.txt", "other.tmp"] {
@@ -478,13 +481,14 @@ fn prune_reports_deleted_files_and_preserves_foreign_files() {
     assert_eq!(
         cache.prune(5),
         PruneReport {
-            removed_files: 1,
-            removed_bytes: 3,
+            removed_files: 2,
+            removed_bytes: 7,
             retained_bytes: 5
         }
     );
     assert!(!first.exists());
-    assert!(last.is_file());
+    assert!(!oldest.exists());
+    assert!(survivor.is_file());
     for name in ["notes.txt", "other.tmp"] {
         assert!(dir.path().join(name).is_file(), "{name}");
     }
