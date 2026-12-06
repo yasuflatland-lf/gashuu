@@ -113,8 +113,10 @@ fn import_dispatches_a_batch_and_finalizes_in_input_order() {
     assert!(epochs.borrow().is_empty());
     importer.deliver(1, Ok(imported(1)));
     assert_eq!(*ticks.borrow(), [(0, 4), (1, 4), (2, 4), (3, 4), (4, 4)]);
-    assert_eq!(*epochs.borrow(), [1]);
-    let (outcomes, op) = controller.take_outcomes(1).unwrap();
+    assert_eq!(*epochs.borrow(), [2]);
+    let (outcomes, op) = controller
+        .take_outcomes(Epoch::from_slint(2).unwrap())
+        .unwrap();
     assert_eq!(op, "add-books");
     assert_eq!(
         controller.take_picker_notice().as_deref(),
@@ -166,10 +168,14 @@ fn superseding_an_import_discards_early_and_late_successes() {
     importer.deliver(5, Ok(duplicate(5)));
     importer.deliver(2, Ok(imported(2)));
     importer.deliver(3, Ok(duplicate(3)));
-    assert!(controller.take_outcomes(1).is_none());
+    assert!(controller
+        .take_outcomes(Epoch::from_slint(2).unwrap())
+        .is_none());
     let mut library = gashuu_core::Library::new();
     library.add(imported(3).id, "Already on shelf".into());
-    let (outcomes, _) = controller.take_outcomes(2).unwrap();
+    let (outcomes, _) = controller
+        .take_outcomes(Epoch::from_slint(3).unwrap())
+        .unwrap();
     assert_eq!(outcomes.len(), 1);
     let report = crate::add_books::apply_outcomes(&mut library, outcomes);
     assert!(report.added.is_empty());
@@ -246,7 +252,14 @@ fn finished_batch_is_not_cancelled_by_the_next_batch() {
     };
     start(1);
     importer.deliver(1, Ok(imported(1)));
-    assert_eq!(controller.take_outcomes(1).unwrap().0.len(), 1);
+    assert_eq!(
+        controller
+            .take_outcomes(Epoch::from_slint(2).unwrap())
+            .unwrap()
+            .0
+            .len(),
+        1
+    );
 
     start(2);
 

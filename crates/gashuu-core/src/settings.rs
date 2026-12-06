@@ -4,6 +4,7 @@ use crate::archive_loader::ArchivePolicy;
 use crate::cache::{DEFAULT_CAPACITY, DEFAULT_PREFETCH_RADIUS};
 use crate::cache_config::CacheConfig;
 use crate::error::CoreError;
+use crate::persist;
 use crate::view_modes::{CoverMode, FitMode, KeyBindings, Language, ReadingDirection, SpreadMode};
 use crate::view_override::ResolvedView;
 use crate::window_geometry::WindowGeometry;
@@ -11,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-/// On-disk schema version. Bump when the shape changes and add a `migrate` step.
+/// On-disk schema version. Bump for incompatible changes and add a migration step.
 pub const SETTINGS_VERSION: u32 = 1;
 /// Maximum number of recently opened sources (files or folders) retained.
 pub const MAX_RECENT_SOURCES: usize = 10;
@@ -149,28 +150,12 @@ impl Settings {
 
     /// Serialize to pretty JSON (also used by the snapshot test).
     pub fn to_json(&self) -> Result<String, CoreError> {
-        serde_json::to_string_pretty(self).map_err(CoreError::Settings)
+        persist::encode(self)
     }
 
     /// Parse JSON, migrating older schema versions to the current shape.
     pub fn from_json(json: &str) -> Result<Self, CoreError> {
-        // Non-object guard + version resolution + migrate dispatch are single-homed in
-        // `persist`.
-        let value = match crate::persist::parse_versioned_object(json, SETTINGS_VERSION, migrate)
-            .map_err(CoreError::Settings)?
-        {
-            crate::persist::VersionedDocument::Ready(value) => value,
-            crate::persist::VersionedDocument::FromFuture { found } => {
-                return Err(CoreError::FutureSchema {
-                    what: "settings",
-                    found,
-                    supported: SETTINGS_VERSION,
-                });
-            }
-        };
-        let mut settings: Self = serde_json::from_value(value).map_err(CoreError::Settings)?;
-        settings.normalize();
-        Ok(settings)
+        persist::decode(json)
     }
 
     /// Re-establish domain invariants on a freshly built or loaded `Settings`,
@@ -180,11 +165,11 @@ impl Settings {
     ///
     /// Persist the cache capacity and radius after applying the bounds defined
     /// by [`CacheConfig::new`].
-    pub fn normalize(&mut self) {
+    pub(crate) fn normalize(&mut self) {
         // The `version` field is a SCHEMA LABEL owned by the binary, not user data: a value
         // loaded from disk is never echoed back on save (F-C6 / CORE-S-16). Loads can only
         // reach here with a version <= SETTINGS_VERSION (a higher one is now a hard error),
-        // and migrate already stamps the older ones, so this is the belt-and-braces guard
+        // and migration already stamps the older ones, so this is the belt-and-braces guard
         // for in-memory values built outside the load path. Idempotent.
         self.version = SETTINGS_VERSION;
         self.store_cache_config(self.cache_config());
@@ -229,22 +214,11 @@ impl Settings {
     }
 }
 
-/// Upgrade a raw settings JSON value from `from` to the current schema version.
-/// With only v1 today, the sole step documents the v0→v1 contract (v0 predates
-/// `preload_pages`); `#[serde(default)]` already covers absent fields, so this is
-/// chiefly the hook future schema changes plug into. Stamps the version with the
-/// final value reached by the migration chain (which is `SETTINGS_VERSION` once all
-/// steps have run).
-fn migrate(mut value: serde_json::Value, from: u32) -> serde_json::Value {
-    let mut version = from;
-    if version == 0 {
-        if value.get("preload_pages").is_none() {
-            value["preload_pages"] = serde_json::json!(DEFAULT_PREFETCH_RADIUS);
-        }
-        version = 1;
+/// Version 0 predates `preload_pages`.
+pub(crate) fn migrate_v0_to_v1(value: &mut serde_json::Value) {
+    if value.get("preload_pages").is_none() {
+        value["preload_pages"] = serde_json::json!(DEFAULT_PREFETCH_RADIUS);
     }
-    value["version"] = serde_json::json!(version);
-    value
 }
 
 #[cfg(test)]

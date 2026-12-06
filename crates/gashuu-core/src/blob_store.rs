@@ -1,8 +1,6 @@
 //! Byte-blob persistence for settings and library documents.
 
 use crate::CoreError;
-#[cfg(not(target_arch = "wasm32"))]
-use directories::ProjectDirs;
 #[cfg(test)]
 use std::collections::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
@@ -68,11 +66,6 @@ impl BlobStore for MemoryBlobStore {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn project_dirs() -> Option<ProjectDirs> {
-    ProjectDirs::from("", "", "gashuu")
-}
-
 /// Filesystem adapter rooted at one directory.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone)]
@@ -95,16 +88,6 @@ impl FsBlobStore {
             .expect("path must end in a UTF-8 file name")
             .to_owned();
         (Self::new(dir), key)
-    }
-
-    pub fn config_dir() -> Result<Self, CoreError> {
-        let dirs = project_dirs().ok_or(CoreError::NoConfigDir)?;
-        Ok(Self::new(dirs.config_dir().to_path_buf()))
-    }
-
-    pub fn data_dir() -> Result<Self, CoreError> {
-        let dirs = project_dirs().ok_or(CoreError::NoDataDir)?;
-        Ok(Self::new(dirs.data_dir().to_path_buf()))
     }
 
     pub fn path_of(&self, key: &str) -> PathBuf {
@@ -241,19 +224,6 @@ mod tests {
         use super::*;
 
         #[test]
-        fn project_dirs_is_shared_by_all_adapters() {
-            let dirs = project_dirs().expect("platform project directories");
-            let config = FsBlobStore::config_dir().unwrap();
-            let data = FsBlobStore::data_dir().unwrap();
-            assert_eq!(
-                config.path_of(SETTINGS_KEY),
-                dirs.config_dir().join(SETTINGS_KEY)
-            );
-            assert_eq!(data.path_of(LIBRARY_KEY), dirs.data_dir().join(LIBRARY_KEY));
-            assert!(crate::FsThumbStore::new().is_ok());
-        }
-
-        #[test]
         fn fs_blob_store_for_file_splits_directory_and_key() {
             let (store, key) = FsBlobStore::for_file(Path::new("/a/b/library.json"));
 
@@ -316,17 +286,6 @@ mod tests {
             let dir = PathBuf::from("root").join("store");
             let store = FsBlobStore::new(dir.clone());
             assert_eq!(store.path_of(SETTINGS_KEY), dir.join("settings.json"));
-        }
-
-        #[test]
-        fn config_dir_and_data_dir_resolve_under_project_dirs() {
-            let config = FsBlobStore::config_dir().unwrap();
-            let data = FsBlobStore::data_dir().unwrap();
-
-            let settings_path = config.path_of(SETTINGS_KEY);
-            let library_path = data.path_of(LIBRARY_KEY);
-            assert!(settings_path.ends_with("gashuu/settings.json"));
-            assert!(library_path.ends_with("gashuu/library.json"));
         }
     }
 }

@@ -7,7 +7,7 @@
 use crate::backend::{BackendError, BookBackend};
 use crate::carousel::update_carousel_row;
 use crate::page_count_prefetch::PageCountPrefetch;
-use crate::ui_marshal::ui_done;
+use crate::ui_marshal::{ui_done, EpochCounter, EpochGuard};
 use crate::{to_slint_image, CarouselItem, LibraryStoreHandle, ViewerWindow};
 use gashuu_core::{
     ArchivePolicy, BookId, DecodedImage, Library, Settings, ThumbStore, COVER_MAX_SIDE,
@@ -16,6 +16,7 @@ use slint::{Model, VecModel};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
+#[cfg(test)]
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::Arc;
 
@@ -83,7 +84,7 @@ enum CoverStream {
 pub struct CoverController {
     backend: Rc<dyn BookBackend>,
     settings: Rc<RefCell<Settings>>,
-    epoch: Arc<AtomicUsize>,
+    epochs: EpochCounter,
     prefetch: PageCountPrefetch,
     stream: Cell<CoverStream>,
 }
@@ -144,7 +145,7 @@ impl CoverController {
         Self {
             backend,
             settings,
-            epoch: Arc::new(AtomicUsize::new(0)),
+            epochs: EpochCounter::new(),
             prefetch: PageCountPrefetch::new(),
             stream: Cell::new(CoverStream::Active),
         }
@@ -156,7 +157,7 @@ impl CoverController {
     pub fn suspend(&self) {
         if self.stream.replace(CoverStream::Suspended) == CoverStream::Active {
             self.backend.cancel_covers();
-            self.epoch.fetch_add(1, Relaxed);
+            self.epochs.advance();
         }
     }
 
@@ -169,7 +170,7 @@ impl CoverController {
     fn request_cover(
         &self,
         weak: &slint::Weak<ViewerWindow>,
-        my_epoch: usize,
+        guard: &EpochGuard,
         req: CoverRequest,
         policy: ArchivePolicy,
     ) {
@@ -177,8 +178,7 @@ impl CoverController {
         let id = req.id.clone();
         let on_cover = ui_done(
             weak.clone(),
-            Arc::clone(&self.epoch),
-            my_epoch,
+            guard.clone(),
             move |ui, result: Result<Arc<DecodedImage>, BackendError>| match result {
                 Ok(image) => apply_loaded_cover(ui, row, to_slint_image(&image)),
                 Err(BackendError::EmptyBook) => ui.invoke_empty_book_detected(id.as_str().into()),
@@ -197,8 +197,7 @@ impl CoverController {
             let pending = self.prefetch.queue();
             ui_done(
                 weak.clone(),
-                Arc::clone(&self.epoch),
-                my_epoch,
+                guard.clone(),
                 move |ui, result| match result {
                     Ok(count) => PageCountPrefetch::record_count(&pending, ui, row, id, count),
                     Err(BackendError::EmptyBook) => {
@@ -239,7 +238,7 @@ impl CoverController {
     ) {
         self.prefetch.apply(library, library_store);
         self.backend.cancel_covers();
-        let my_epoch = self.epoch.fetch_add(1, Relaxed) + 1;
+        let guard = self.epochs.advance();
         if self.stream.get() == CoverStream::Suspended {
             tracing::debug!(dispatched = 0, "cover loading dispatched");
             return;
@@ -252,7 +251,7 @@ impl CoverController {
         let dispatched = requests.len();
         let policy = self.settings.borrow().archive_policy();
         for req in requests {
-            self.request_cover(&ui_weak, my_epoch, req, policy);
+            self.request_cover(&ui_weak, &guard, req, policy);
         }
         tracing::debug!(
             dispatched,
