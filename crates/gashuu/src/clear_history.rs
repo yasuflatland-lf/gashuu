@@ -188,6 +188,7 @@ mod tests {
             let mut settings = clear.persistence.settings.borrow_mut();
             settings.set_track_recent_sources(true);
             settings.push_recent("a".into());
+            settings.set_track_recent_sources(false);
         }
 
         assert_eq!(

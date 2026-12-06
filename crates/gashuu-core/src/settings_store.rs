@@ -156,11 +156,8 @@ mod tests {
 
         let s = SettingsStore::new(path).load().unwrap();
 
-        assert_eq!(s.cache_config().capacity(), 2);
-        assert_eq!(
-            s.cache_config().radius(),
-            0,
-            "preload_pages=0 must NOT be clamped"
-        );
+        let loaded = serde_json::to_value(s).unwrap();
+        assert_eq!(loaded["cache_size"], 2);
+        assert_eq!(loaded["preload_pages"], 0);
     }
 }
