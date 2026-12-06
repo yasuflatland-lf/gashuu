@@ -337,24 +337,13 @@ mod tests {
 #[cfg(test)]
 mod ui_done_tests {
     use super::*;
+    use crate::test_support::headless_window;
     use std::sync::atomic::AtomicUsize;
-
-    struct HeadlessPlatform;
-
-    impl slint::platform::Platform for HeadlessPlatform {
-        fn create_window_adapter(
-            &self,
-        ) -> Result<std::rc::Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
-            use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
-            Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
-        }
-    }
 
     #[test]
     fn ui_done_checks_epoch_and_window_before_running_body() {
         use slint::ComponentHandle;
-        slint::platform::set_platform(Box::new(HeadlessPlatform)).unwrap();
-        let ui = ViewerWindow::new().unwrap();
+        let ui = headless_window();
         let count = Arc::new(AtomicUsize::new(0));
         let epochs = EpochCounter::new();
         let stale = epochs.current();

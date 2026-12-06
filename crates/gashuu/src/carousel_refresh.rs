@@ -519,6 +519,7 @@ pub(crate) fn apply_add_report(
 mod tests {
     use super::*;
     use crate::backend::fake::{Call, FakeBackend};
+    use crate::test_support::headless_window;
     use slint::Model;
 
     fn refresh_deps(library: Library, query: &str) -> (CarouselRefresh, Rc<FakeBackend>) {
@@ -568,7 +569,7 @@ mod tests {
         use add_controller::{ProbeKind, ProbeOutcome, ProbeSubject};
         use gashuu_core::PageCount;
 
-        let ui = cover_loader::test_window();
+        let ui = headless_window();
         let (deps, backend) = refresh_deps(numbered_library(), "");
         refresh_library_carousel(&ui, &deps, CarouselFocus::First);
         let id = BookId::new("/manga/zz.cbz");
@@ -596,7 +597,7 @@ mod tests {
 
     #[test]
     fn last_opened_entry_dispatches_the_bookmarked_book_first() {
-        let ui = cover_loader::test_window();
+        let ui = headless_window();
         let (deps, backend) = refresh_deps(numbered_library(), "");
         deps.library
             .borrow_mut()
@@ -611,7 +612,7 @@ mod tests {
 
     #[test]
     fn last_opened_entry_without_bookmark_starts_at_row_zero() {
-        let ui = cover_loader::test_window();
+        let ui = headless_window();
         let (deps, backend) = refresh_deps(numbered_library(), "");
         ui.set_carousel_focused_index(7);
         refresh_library_carousel(&ui, &deps, CarouselFocus::LastOpened);
@@ -624,7 +625,7 @@ mod tests {
 
     #[test]
     fn keep_focus_dispatches_from_the_current_focus() {
-        let ui = cover_loader::test_window();
+        let ui = headless_window();
         let (deps, backend) = refresh_deps(numbered_library(), "");
         ui.set_carousel_focused_index(7);
         refresh_library_carousel(&ui, &deps, CarouselFocus::Keep);
@@ -637,7 +638,7 @@ mod tests {
 
     #[test]
     fn first_focus_dispatches_from_row_zero() {
-        let ui = cover_loader::test_window();
+        let ui = headless_window();
         let (deps, backend) = refresh_deps(numbered_library(), "");
         ui.set_carousel_focused_index(12);
         refresh_library_carousel(&ui, &deps, CarouselFocus::First);
@@ -650,7 +651,7 @@ mod tests {
 
     #[test]
     fn book_focus_not_visible_keeps_the_current_focus() {
-        let ui = cover_loader::test_window();
+        let ui = headless_window();
         let (deps, backend) = refresh_deps(numbered_library(), "");
         ui.set_carousel_focused_index(3);
         refresh_library_carousel(
@@ -667,7 +668,7 @@ mod tests {
 
     #[test]
     fn finalize_remove_closes_the_viewer_when_the_open_book_was_removed() {
-        let ui = cover_loader::test_window();
+        let ui = headless_window();
         let (deps, _) = refresh_deps(Library::new(), "");
         let mut closed = 0;
         finalize_remove(
@@ -691,7 +692,7 @@ mod tests {
 
     #[test]
     fn finalize_remove_keeps_the_viewer_otherwise() {
-        let ui = cover_loader::test_window();
+        let ui = headless_window();
         let (deps, _) = refresh_deps(Library::new(), "");
         for outcome in [
             RemoveOutcome::Removed {
@@ -716,7 +717,7 @@ mod tests {
     }
 
     fn titles_after_empty_book_removal(deps: &CarouselRefresh) -> Vec<String> {
-        let ui = cover_loader::test_window();
+        let ui = headless_window();
         assert!(deps.library.borrow_mut().remove(&BookId::new("four-x")));
         finalize_empty_book_rejected(
             &ui,
@@ -767,7 +768,7 @@ mod tests {
 
     #[test]
     fn empty_book_removal_prunes_the_selection_before_the_toolbar_refresh() {
-        let ui = cover_loader::test_window();
+        let ui = headless_window();
         let empty = BookId::new("E");
         let mut library = Library::new();
         assert!(library.add(empty.clone(), "E".into()).is_some());
@@ -795,7 +796,7 @@ mod tests {
 
     #[test]
     fn stale_removal_leaves_the_selection_untouched() {
-        let ui = cover_loader::test_window();
+        let ui = headless_window();
         let stale = BookId::new("E");
         let remaining = BookId::new("X");
         let mut library = Library::new();

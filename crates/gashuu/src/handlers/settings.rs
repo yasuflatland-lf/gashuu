@@ -447,14 +447,14 @@ pub(crate) fn wire_view_mode_handlers(
 mod tests {
     use super::*;
     use crate::{
-        backend::fake::FakeBackend, cover_loader::test_window, page_loader::PageController,
+        backend::fake::FakeBackend, page_loader::PageController, test_support::headless_window,
         viewer_state::ViewerState, viewport::ViewportState,
     };
     use gashuu_core::{CoreError, Language, Settings};
 
     #[test]
     fn reset_save_error_survives_the_refresh() {
-        let ui = test_window();
+        let ui = headless_window();
         let viewer = ViewerPresenter::new(
             Rc::new(RefCell::new(ViewerState::new())),
             Rc::new(RefCell::new(ViewportState::from_settings(
