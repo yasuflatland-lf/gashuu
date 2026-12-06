@@ -26,9 +26,36 @@ use gashuu_core::{
     CHECK_INTERVAL_SECS,
 };
 use slint::ComponentHandle;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
+
+/// A manual check takes precedence when requests share a fetch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CheckRequest {
+    Automatic,
+    Manual,
+}
+
+#[derive(Debug, Default)]
+struct CheckFlight {
+    in_flight: Cell<Option<CheckRequest>>,
+}
+
+impl CheckFlight {
+    /// Return true only for the request that starts the fetch.
+    fn begin(&self, request: CheckRequest) -> bool {
+        let idle = self.in_flight.get().is_none();
+        if idle || request == CheckRequest::Manual {
+            self.in_flight.set(Some(request));
+        }
+        idle
+    }
+
+    fn finish(&self) -> CheckRequest {
+        self.in_flight.take().unwrap_or(CheckRequest::Automatic)
+    }
+}
 
 thread_local! {
     /// UI-thread-only stash for the most recently fetched release, so the
@@ -36,6 +63,7 @@ thread_local! {
     /// re-fetching or threading the (`!Send`) settings cell through a
     /// background closure. Only ever read/written from the UI thread.
     static LATEST: RefCell<Option<ReleaseInfo>> = const { RefCell::new(None) };
+    static CHECK_FLIGHT: CheckFlight = CheckFlight::default();
 }
 
 /// Stash the most recently fetched release for the dialog action handlers.
@@ -84,13 +112,12 @@ fn restore_focus_after_dialog(ui: &ViewerWindow) {
     }
 }
 
-/// Kick off a background update check. `force = true` bypasses the enabled
-/// flag and the 24h throttle (used by the manual "Check now" button).
+/// Start or join a release check. Only automatic requests consult the toggle and throttle.
 pub(crate) fn start_update_check(
     ui: &ViewerWindow,
     settings: &RefCell<Settings>,
     settings_store: &SettingsStoreHandle,
-    force: bool,
+    request: CheckRequest,
 ) {
     let now = now_unix();
     let (enabled, last, skipped) = {
@@ -101,7 +128,15 @@ pub(crate) fn start_update_check(
             s.skipped_version.clone(),
         )
     };
-    if !force && (!enabled || !should_check(last, now, CHECK_INTERVAL_SECS)) {
+    if request == CheckRequest::Automatic
+        && (!enabled || !should_check(last, now, CHECK_INTERVAL_SECS))
+    {
+        return;
+    }
+    if request == CheckRequest::Manual {
+        ui.set_settings_update_status(ui.global::<Strings>().get_update_status_checking());
+    }
+    if !CHECK_FLIGHT.with(|flight| flight.begin(request)) {
         return;
     }
     // Record the attempt up-front on the UI thread so the background closures
@@ -114,54 +149,55 @@ pub(crate) fn start_update_check(
         }
     }
     let weak = ui.as_weak();
-    let skipped_for_decision = if force { None } else { skipped };
-    if force {
-        ui.set_settings_update_status(ui.global::<Strings>().get_update_status_checking());
-    }
     rayon::spawn(move || {
         let result = fetch_latest_release_json()
             .ok()
             .and_then(|j| parse_latest_release(&j).ok());
         let _ = slint::invoke_from_event_loop(move || {
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            match result {
-                Some(info)
-                    if should_notify(
-                        CURRENT_VERSION,
-                        &info.version,
-                        skipped_for_decision.as_deref(),
-                    ) =>
-                {
-                    ui.set_update_current_version(CURRENT_VERSION.into());
-                    ui.set_update_latest_version(info.version.clone().into());
-                    ui.set_update_notes_available(!info.release_page_url.is_empty());
-                    ui.set_update_in_progress(false);
-                    ui.set_update_status_text(Default::default());
-                    if force {
-                        ui.set_settings_update_status(Default::default());
-                    }
-                    stash_release(info);
-                    ui.set_show_update_available(true);
-                }
-                Some(_) => {
-                    if force {
-                        ui.set_settings_update_status(
-                            ui.global::<Strings>().get_update_status_latest(),
-                        );
-                    }
-                }
-                None => {
-                    if force {
-                        ui.set_settings_update_status(
-                            ui.global::<Strings>().get_update_status_failed(),
-                        );
-                    }
-                }
+            let request = CHECK_FLIGHT.with(CheckFlight::finish);
+            if let Some(ui) = weak.upgrade() {
+                apply_check_result(&ui, request, result, skipped.as_deref());
             }
         });
     });
+}
+
+/// Apply the result on the UI thread. The download pipeline owns the busy dialog.
+fn apply_check_result(
+    ui: &ViewerWindow,
+    request: CheckRequest,
+    result: Option<ReleaseInfo>,
+    skipped: Option<&str>,
+) {
+    let manual = request == CheckRequest::Manual;
+    if ui.get_update_in_progress() {
+        if manual {
+            ui.set_settings_update_status(Default::default());
+        }
+        return;
+    }
+
+    let skipped = if manual { None } else { skipped };
+    match result {
+        Some(info) if should_notify(CURRENT_VERSION, &info.version, skipped) => {
+            ui.set_update_current_version(CURRENT_VERSION.into());
+            ui.set_update_latest_version(info.version.clone().into());
+            ui.set_update_notes_available(!info.release_page_url.is_empty());
+            ui.set_update_status_text(Default::default());
+            if manual {
+                ui.set_settings_update_status(Default::default());
+            }
+            stash_release(info);
+            ui.set_show_update_available(true);
+        }
+        Some(_) if manual => {
+            ui.set_settings_update_status(ui.global::<Strings>().get_update_status_latest());
+        }
+        None if manual => {
+            ui.set_settings_update_status(ui.global::<Strings>().get_update_status_failed());
+        }
+        _ => {}
+    }
 }
 
 /// Wire the update-related callbacks. Called once at startup. Seeds the
@@ -273,15 +309,14 @@ pub(crate) fn wire_update_handlers(
             }
         });
     }
-    // Settings: "Check for updates now" — force = true bypasses the enabled
-    // flag and the 24h throttle.
+    // A Settings request also upgrades an in-flight startup check.
     {
         let weak = ui.as_weak();
         let settings = Rc::clone(settings);
         let settings_store = Rc::clone(settings_store);
         ui.on_settings_check_for_updates(move || {
             if let Some(ui) = weak.upgrade() {
-                start_update_check(&ui, &settings, &settings_store, true);
+                start_update_check(&ui, &settings, &settings_store, CheckRequest::Manual);
             }
         });
     }
@@ -441,4 +476,120 @@ fn downloads_dir() -> PathBuf {
     directories::UserDirs::new()
         .and_then(|d| d.download_dir().map(|p| p.to_path_buf()))
         .unwrap_or_else(std::env::temp_dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cover_loader::test_window;
+    use CheckRequest::{Automatic, Manual};
+
+    const NEWER: &str = "9999.0.0";
+
+    fn release(version: &str) -> ReleaseInfo {
+        ReleaseInfo {
+            tag: format!("v{version}"),
+            version: version.into(),
+            release_page_url: RELEASES_PAGE_URL.into(),
+            notes: String::new(),
+            assets: Vec::new(),
+        }
+    }
+
+    fn start_download(ui: &ViewerWindow) {
+        apply_check_result(ui, Automatic, Some(release(NEWER)), None);
+        assert!(ui.get_show_update_available());
+        assert!(!ui.get_update_in_progress());
+        mark_download_in_progress(ui);
+    }
+
+    #[test]
+    fn fd03_second_check_result_during_download_keeps_the_dialog_committed() {
+        let ui = test_window();
+        start_download(&ui);
+        apply_check_result(&ui, Manual, Some(release(NEWER)), None);
+        assert!(ui.get_update_in_progress());
+        assert!(ui.get_show_update_available());
+        assert_eq!(
+            ui.get_update_status_text(),
+            ui.global::<Strings>().get_update_status_downloading()
+        );
+        assert!(!is_action_allowed(
+            UpdateDialogAction::Accept,
+            ui.get_update_in_progress()
+        ));
+    }
+
+    #[test]
+    fn fd04_later_stays_blocked_after_a_late_check_result() {
+        let ui = test_window();
+        start_download(&ui);
+        apply_check_result(&ui, Manual, Some(release(NEWER)), None);
+        for action in [UpdateDialogAction::Later, UpdateDialogAction::Skip] {
+            assert!(!is_action_allowed(action, ui.get_update_in_progress()));
+        }
+    }
+
+    #[test]
+    fn late_check_result_does_not_replace_the_stashed_release() {
+        let ui = test_window();
+        start_download(&ui);
+        apply_check_result(&ui, Automatic, Some(release("9999.1.0")), None);
+        assert_eq!(latest_release().unwrap().version, NEWER);
+    }
+
+    #[test]
+    fn check_flight_admits_one_check_at_a_time() {
+        let flight = CheckFlight::default();
+        assert!(flight.begin(Automatic));
+        assert!(!flight.begin(Automatic));
+        assert!(!flight.begin(Manual));
+        assert!(!flight.begin(Automatic));
+        assert_eq!(flight.finish(), Manual);
+        assert!(flight.begin(Automatic));
+    }
+
+    #[test]
+    fn check_flight_without_a_manual_join_finishes_automatic() {
+        let flight = CheckFlight::default();
+        assert!(flight.begin(Automatic));
+        assert_eq!(flight.finish(), Automatic);
+        assert_eq!(flight.finish(), Automatic);
+    }
+
+    #[test]
+    fn manual_result_ignores_the_skipped_version() {
+        let ui = test_window();
+        apply_check_result(&ui, Automatic, Some(release(NEWER)), Some(NEWER));
+        assert!(!ui.get_show_update_available());
+        apply_check_result(&ui, Manual, Some(release(NEWER)), Some(NEWER));
+        assert!(ui.get_show_update_available());
+    }
+
+    #[test]
+    fn manual_result_on_the_latest_version_reports_into_settings() {
+        let ui = test_window();
+        apply_check_result(&ui, Manual, Some(release(CURRENT_VERSION)), None);
+        assert_eq!(
+            ui.get_settings_update_status(),
+            ui.global::<Strings>().get_update_status_latest()
+        );
+        assert!(!ui.get_show_update_available());
+    }
+
+    #[test]
+    fn manual_result_during_download_only_clears_the_checking_status() {
+        let ui = test_window();
+        start_download(&ui);
+        ui.set_settings_update_status(ui.global::<Strings>().get_update_status_checking());
+        apply_check_result(&ui, Manual, None, None);
+        assert!(ui.get_settings_update_status().is_empty());
+        assert!(ui.get_update_in_progress());
+        assert!(ui.get_show_update_available());
+        assert_eq!(latest_release().unwrap().version, NEWER);
+        assert_eq!(
+            ui.get_update_status_text(),
+            ui.global::<Strings>().get_update_status_downloading()
+        );
+    }
 }
