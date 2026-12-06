@@ -250,9 +250,9 @@ mod tests {
                 prop_assert_eq!(original.with_last_viewed(original.last_viewed()), original);
 
                 let measured = PageCount::new(t2).unwrap();
-                let updated = original.with_total(measured);
-                prop_assert_eq!(updated, ReadingProgress::new(original.recorded(), Some(measured)));
-                prop_assert_eq!(updated.total(), Some(measured));
+                let remeasured = original.with_total(measured);
+                prop_assert_eq!(remeasured, ReadingProgress::new(original.recorded(), Some(measured)));
+                prop_assert_eq!(remeasured.total(), Some(measured));
             }
         }
     }

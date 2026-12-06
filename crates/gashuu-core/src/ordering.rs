@@ -129,6 +129,8 @@ mod natural_cmp_tests {
             ]
         }
 
+        /// ASCII-lowercased name with leading zeros stripped from every ASCII digit
+        /// run, keeping at least one digit.
         fn natural_key(s: &str) -> String {
             let mut rest = s;
             let mut key = String::new();
@@ -148,6 +150,8 @@ mod natural_cmp_tests {
             key
         }
 
+        /// Rebuilds `base`, upper-casing character `i` when bit `i` of `uppercase` is set
+        /// and prefixing `padding[i]` zeros to a digit run starting at character `i`.
         fn variant(base: &str, uppercase: u8, padding: [u8; 8]) -> String {
             let mut result = String::new();
             let mut in_number = false;
@@ -200,8 +204,14 @@ mod natural_cmp_tests {
 
             /// Numbers within otherwise identical names sort by value regardless of padding.
             #[test]
-            fn prop_embedded_numbers_compare_by_value(prefix in "[a-zA-Z _-]{0,6}", suffix in "([.a-z][a-z0-9.]{0,4})?",
-                n in any::<u64>(), m in any::<u64>(), left in 0..3usize, right in 0..3usize) {
+            fn prop_embedded_numbers_compare_by_value(
+                prefix in "[a-zA-Z _-]{0,6}",
+                suffix in "([.a-z][a-z0-9.]{0,4})?",
+                n in any::<u64>(),
+                m in any::<u64>(),
+                left in 0..3usize,
+                right in 0..3usize,
+            ) {
                 prop_assume!(n != m);
                 let a = format!("{prefix}{}{n}{suffix}", "0".repeat(left));
                 let b = format!("{prefix}{}{m}{suffix}", "0".repeat(right));
@@ -212,13 +222,20 @@ mod natural_cmp_tests {
             #[test]
             fn prop_ascii_case_never_orders_different_names(a in name(), b in name()) {
                 prop_assume!(natural_key(&a) != natural_key(&b));
-                prop_assert_eq!(natural_cmp(&a, &b), natural_cmp(&a.to_ascii_lowercase(), &b.to_ascii_lowercase()));
+                prop_assert_eq!(
+                    natural_cmp(&a, &b),
+                    natural_cmp(&a.to_ascii_lowercase(), &b.to_ascii_lowercase())
+                );
             }
 
             /// Raw spelling breaks ties between case and zero-padding variants of a name.
             #[test]
-            fn prop_equal_keys_fall_back_to_the_raw_string(base in "[0-9a-z_. ]{0,8}",
-                masks in any::<[u8; 2]>(), left in prop::array::uniform8(0u8..3), right in prop::array::uniform8(0u8..3)) {
+            fn prop_equal_keys_fall_back_to_the_raw_string(
+                base in "[0-9a-z_. ]{0,8}",
+                masks in any::<[u8; 2]>(),
+                left in prop::array::uniform8(0u8..3),
+                right in prop::array::uniform8(0u8..3),
+            ) {
                 let a = variant(&base, masks[0], left);
                 let b = variant(&base, masks[1], right);
                 prop_assert_eq!(natural_cmp(&a, &b), a.cmp(&b));

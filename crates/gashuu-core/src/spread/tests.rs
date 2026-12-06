@@ -85,10 +85,6 @@ mod props {
     use super::*;
     use proptest::prelude::*;
 
-    fn layout() -> impl Strategy<Value = SpreadLayout> {
-        prop_oneof![Just(SpreadLayout::Single), Just(SpreadLayout::Double)]
-    }
-
     fn leadings(total: usize, layout: SpreadLayout, cover: CoverMode) -> Vec<usize> {
         let mut lead = normalize_leading(total, layout, cover, 0);
         let mut pages = vec![lead];
@@ -131,7 +127,11 @@ mod props {
     proptest! {
         /// Reading from start to finish shows each page exactly once, in book order.
         #[test]
-        fn prop_spreads_partition_the_book(total in 1usize..=300, layout in layout(), cover in cover_mode()) {
+        fn prop_spreads_partition_the_book(
+            total in 1usize..=300,
+            layout in layout(),
+            cover in cover_mode(),
+        ) {
             let mut pages = Vec::new();
             for lead in leadings(total, layout, cover) {
                 let spread = spread_at(total, layout, cover, lead);
@@ -147,7 +147,12 @@ mod props {
 
         /// Opening a page selects its spread, including the last page for an overshoot.
         #[test]
-        fn prop_normalize_selects_the_containing_spread(total in 1usize..=300, idx in 0usize..400, layout in layout(), cover in cover_mode()) {
+        fn prop_normalize_selects_the_containing_spread(
+            total in 1usize..=300,
+            idx in 0usize..400,
+            layout in layout(),
+            cover in cover_mode(),
+        ) {
             let lead = normalize_leading(total, layout, cover, idx);
             prop_assert!(leadings(total, layout, cover).contains(&lead));
             prop_assert!(spread_at(total, layout, cover, lead).contains(idx.min(total - 1)));
@@ -159,12 +164,23 @@ mod props {
 
         /// Turning a page moves one spread from the requested page and stops at either end.
         #[test]
-        fn prop_next_prev_step_one_spread(total in 1usize..=300, idx in 0usize..400, layout in layout(), cover in cover_mode()) {
+        fn prop_next_prev_step_one_spread(
+            total in 1usize..=300,
+            idx in 0usize..400,
+            layout in layout(),
+            cover in cover_mode(),
+        ) {
             let leads = leadings(total, layout, cover);
             let lead = normalize_leading(total, layout, cover, idx);
             let k = leads.iter().position(|&page| page == lead).unwrap();
-            prop_assert_eq!(next_leading(total, layout, cover, idx), leads[(k + 1).min(leads.len() - 1)]);
-            prop_assert_eq!(prev_leading(total, layout, cover, idx), leads[k.saturating_sub(1)]);
+            prop_assert_eq!(
+                next_leading(total, layout, cover, idx),
+                leads[(k + 1).min(leads.len() - 1)]
+            );
+            prop_assert_eq!(
+                prev_leading(total, layout, cover, idx),
+                leads[k.saturating_sub(1)]
+            );
         }
 
         /// After any reader action, previewing or resuming the visible spread reopens it.
@@ -178,15 +194,19 @@ mod props {
                     ReaderOp::Prev => Some(nav.prev()),
                     ReaderOp::Jump(page) => {
                         let moved = nav.jump_to(page);
-                        if let Some(total) = nav.page_count() {
-                            prop_assert!(nav.spread().unwrap().contains(page.min(total.last_index())));
+                        if let Some(count) = nav.page_count() {
+                            prop_assert!(nav.spread().unwrap().contains(page.min(count.last_index())));
                         }
                         Some(moved)
                     }
                     ReaderOp::Spread(mode) => { nav.set_spread_mode(mode); None }
                     ReaderOp::Cover(mode) => { nav.set_cover_mode(mode); None }
                     ReaderOp::Resize(w, h) => { nav.set_viewport_size(w, h); None }
-                    ReaderOp::Load(count) => { nav.set_page_count(count); prop_assert_eq!(nav.page_count(), count); None }
+                    ReaderOp::Load(count) => {
+                        nav.set_page_count(count);
+                        prop_assert_eq!(nav.page_count(), count);
+                        None
+                    }
                 };
                 let index = nav.index();
                 if let Some(moved) = moved {
@@ -227,7 +247,11 @@ mod props {
 
         /// Scrubbing moves through the book in reading direction and reaches both ends.
         #[test]
-        fn prop_scrub_is_monotone_and_reaches_both_ends(count in 1usize..=5000, a in 0f32..=1.0, b in 0f32..=1.0) {
+        fn prop_scrub_is_monotone_and_reaches_both_ends(
+            count in 1usize..=5000,
+            a in 0f32..=1.0,
+            b in 0f32..=1.0,
+        ) {
             let lo = a.min(b);
             let hi = a.max(b);
             let ltr = |f| scrub_fraction_to_page(f, count, Ltr);
@@ -281,6 +305,10 @@ mod props {
 
     fn cover_mode() -> impl Strategy<Value = CoverMode> {
         prop_oneof![Just(CoverMode::Standalone), Just(CoverMode::Paired)]
+    }
+
+    fn layout() -> impl Strategy<Value = SpreadLayout> {
+        prop_oneof![Just(SpreadLayout::Single), Just(SpreadLayout::Double)]
     }
 
     fn mode_op() -> impl Strategy<Value = ModeOp> {
