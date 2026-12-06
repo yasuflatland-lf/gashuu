@@ -4,19 +4,18 @@
 use std::num::NonZeroUsize;
 
 /// How far a reader got in a book: the last-viewed resume page index
-/// (`last_viewed`) and the known total page count (`total`; `None` = unknown /
-/// never opened). Bundles the `fraction` / `current` derivation that the carousel
-/// AND the resume logic both need, so the unknown/single-page guard and the
-/// 1-based display offset live in ONE place. Each [`crate::Book`] stores this
-/// value and persists its components as the flat `last_page` and `page_count` fields.
+/// and the known total page count (`None` = unknown). The carousel and resume
+/// logic use this value to derive the reading fraction and 1-based display page.
+/// Each [`crate::Book`] stores this value and persists its components as the
+/// flat `last_page` and `page_count` fields.
 ///
 /// Semantics note (load-bearing): `last_viewed` stores the *leading page of the
 /// last-viewed spread*, except that a spread containing the final page stores the
 /// final page index so completion is representable. Both values resume to the
 /// same spread after normalization. This is the reader's resume position, NOT
 /// "the furthest page the reader saw", so it can decrease when the reader turns
-/// back. Construction clamps the position into the book when `total` is known;
-/// an unknown total cannot provide a bound, so it leaves the position verbatim.
+/// back. Page-count measurements keep the recorded index. Reads clamp it to
+/// the final page when the total is known.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ReadingProgress {
     last_viewed: usize,
@@ -24,48 +23,68 @@ pub struct ReadingProgress {
 }
 
 impl ReadingProgress {
-    /// Construct from the last-viewed resume page index and the total page count,
-    /// clamping the position to the final index when the total is known. `None`
-    /// means unknown / never opened and leaves the position verbatim.
+    /// Store the recorded page index verbatim with the optional total.
     pub fn new(last_viewed: usize, total: Option<NonZeroUsize>) -> Self {
-        let last_viewed = total.map_or(last_viewed, |t| last_viewed.min(t.get() - 1));
         Self { last_viewed, total }
     }
-    /// Same position against a newly measured total (re-clamps).
-    pub fn with_total(self, total: NonZeroUsize) -> Self {
+    /// Replace the total and keep the recorded index.
+    pub(crate) fn with_total(self, total: NonZeroUsize) -> Self {
         Self::new(self.last_viewed, Some(total))
     }
-    /// New position against the same total (clamps when the total is known).
-    pub fn with_last_viewed(self, last_viewed: usize) -> Self {
-        Self::new(last_viewed, self.total)
+    /// Record the reader's page. Writing back the displayed resume page
+    /// preserves the original index when the displayed page was clamped.
+    pub(crate) fn with_last_viewed(self, page: usize) -> Self {
+        if page == self.last_viewed() {
+            return self;
+        }
+        Self::new(page, self.total)
     }
-    /// The raw total for persistence and merging.
-    pub fn total_count(&self) -> Option<NonZeroUsize> {
-        self.total
-    }
-    /// Last-viewed resume page index (0-based; 0 = never opened).
+    /// Zero-based resume index, clamped to the final index when the total is known.
     pub fn last_viewed(&self) -> usize {
+        self.total.map_or(self.last_viewed, |total| {
+            self.last_viewed.min(total.get() - 1)
+        })
+    }
+    /// Recorded index for persistence. It can exceed the final page index.
+    pub(crate) fn recorded(&self) -> usize {
         self.last_viewed
     }
     /// Total pages (`None` = unknown).
-    pub fn total(&self) -> Option<usize> {
-        self.total.map(NonZeroUsize::get)
+    pub fn total(&self) -> Option<NonZeroUsize> {
+        self.total
     }
-    /// 1-based display page (`last_viewed + 1`, saturating). Always >= 1.
+    /// 1-based display page (`last_viewed() + 1`, saturating). Always >= 1.
     pub fn current(&self) -> usize {
-        self.last_viewed.saturating_add(1)
+        self.last_viewed().saturating_add(1)
     }
     /// Position-normalized reading fraction in `0.0..=1.0`.
     ///
     /// Uses the last page index (`total - 1`) as the span so the final page reads
-    /// exactly `1.0`. An unknown total or a one-page book yields `0.0`.
+    /// exactly `1.0`. A one-page book yields `1.0` and an unknown total yields `0.0`.
     pub fn fraction(&self) -> f32 {
         match self.total {
-            Some(t) if t.get() > 1 => {
-                (self.last_viewed as f32 / (t.get() - 1) as f32).clamp(0.0, 1.0)
-            }
-            _ => 0.0,
+            Some(total) if total.get() == 1 => 1.0,
+            Some(total) => self.last_viewed() as f32 / (total.get() - 1) as f32,
+            None => 0.0,
         }
+    }
+
+    /// Keep the known-total member with the largest resume index, preferring
+    /// the first on ties. With unknown totals, keep the largest recorded index.
+    /// An empty iterator yields the default progress.
+    pub(crate) fn merged(members: impl IntoIterator<Item = Self>) -> Self {
+        let mut known: Option<Self> = None;
+        let mut unknown_page = 0;
+        for member in members {
+            if member.total.is_some() {
+                if known.is_none_or(|best| member.last_viewed() > best.last_viewed()) {
+                    known = Some(member);
+                }
+            } else {
+                unknown_page = unknown_page.max(member.last_viewed);
+            }
+        }
+        known.unwrap_or(Self::new(unknown_page, None))
     }
 }
 
@@ -79,17 +98,34 @@ mod tests {
     }
 
     #[test]
-    fn with_total_reclamps_position() {
+    fn with_total_keeps_the_recorded_position() {
         let progress = ReadingProgress::new(9, nz(10)).with_total(nz(5).unwrap());
         assert_eq!(progress.last_viewed(), 4);
-        assert_eq!(progress.total(), Some(5));
+        assert_eq!(progress.total(), NonZeroUsize::new(5));
+        assert_eq!(progress.with_total(nz(10).unwrap()).last_viewed(), 9);
     }
 
     #[test]
-    fn with_last_viewed_clamps_against_known_total() {
+    fn with_last_viewed_records_and_reads_clamped() {
         let progress = ReadingProgress::new(2, nz(5)).with_last_viewed(9);
         assert_eq!(progress.last_viewed(), 4);
-        assert_eq!(progress.total(), Some(5));
+        assert_eq!(progress.recorded(), 9);
+        assert_eq!(progress.total(), NonZeroUsize::new(5));
+    }
+
+    #[test]
+    fn with_last_viewed_of_the_clamped_read_keeps_the_recorded_index() {
+        let original = ReadingProgress::new(9, nz(5));
+        let progress = original.with_last_viewed(4);
+        assert_eq!(progress.recorded(), 9);
+        assert_eq!(progress, original);
+    }
+
+    #[test]
+    fn with_last_viewed_of_another_page_records_it() {
+        let progress = ReadingProgress::new(9, nz(5)).with_last_viewed(3);
+        assert_eq!(progress.recorded(), 3);
+        assert_eq!(progress.last_viewed(), 3);
     }
 
     #[test]
@@ -104,11 +140,40 @@ mod tests {
         assert_eq!(ReadingProgress::default(), ReadingProgress::new(0, None));
     }
 
+    // --- merged ---
+
     #[test]
-    fn total_count_round_trips_the_field() {
-        for total in [None, nz(10)] {
-            assert_eq!(ReadingProgress::new(0, total).total_count(), total);
+    fn merged_unknown_totals_keep_largest_recorded_index() {
+        let higher = ReadingProgress::new(50, None);
+        let lower = ReadingProgress::new(3, None);
+        for members in [[higher, lower], [lower, higher]] {
+            let merged = ReadingProgress::merged(members);
+            assert_eq!(merged.recorded(), 50);
+            assert_eq!(merged.total(), None);
         }
+    }
+
+    #[test]
+    fn merged_tie_keeps_first_member() {
+        let clamped = ReadingProgress::new(40, nz(5));
+        let unclamped = ReadingProgress::new(4, nz(10));
+        assert_eq!(ReadingProgress::merged([clamped, unclamped]), clamped);
+        assert_eq!(ReadingProgress::merged([unclamped, clamped]), unclamped);
+    }
+
+    #[test]
+    fn merged_empty_is_default() {
+        assert_eq!(
+            ReadingProgress::merged(std::iter::empty()),
+            ReadingProgress::default()
+        );
+    }
+
+    #[test]
+    fn merged_known_total_beats_larger_unknown_index() {
+        let unknown = ReadingProgress::new(50, None);
+        let known = ReadingProgress::new(2, nz(10));
+        assert_eq!(ReadingProgress::merged([unknown, known]), known);
     }
 
     // --- fraction ---
@@ -149,9 +214,9 @@ mod tests {
     }
 
     #[test]
-    fn fraction_one_page_total_is_zero() {
+    fn fraction_one_page_book_is_complete() {
         let p = ReadingProgress::new(0, nz(1));
-        assert_eq!(p.fraction(), 0.0);
+        assert_eq!(p.fraction(), 1.0);
     }
 
     // --- current ---
@@ -175,13 +240,11 @@ mod tests {
     }
 
     #[test]
-    fn new_clamps_position_into_the_book() {
-        // A resume position past the final index (the archive shrank) is pulled
-        // back onto the last page at construction.
+    fn reads_clamp_position_into_the_book() {
         let p = ReadingProgress::new(40, nz(5));
         assert_eq!(p.last_viewed(), 4, "clamped to the last page index");
         assert_eq!(p.current(), 5, "display page cannot exceed the total");
-        assert_eq!(p.total(), Some(5), "the total itself is untouched");
+        assert_eq!(p.recorded(), 40);
     }
 
     #[test]
@@ -199,7 +262,7 @@ mod tests {
                 let p = ReadingProgress::new(last_viewed, nz(total));
                 let t = p.total().expect("a Some total stays Some");
                 assert!(
-                    p.current() <= t,
+                    p.current() <= t.get(),
                     "current {} exceeds total {t} (last_viewed {last_viewed})",
                     p.current()
                 );
@@ -213,6 +276,62 @@ mod tests {
     fn getters_return_constructed_values() {
         let p = ReadingProgress::new(7, nz(42));
         assert_eq!(p.last_viewed(), 7);
-        assert_eq!(p.total(), Some(42));
+        assert_eq!(p.total(), NonZeroUsize::new(42));
+    }
+}
+
+#[cfg(test)]
+mod props {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn prop_page_count_measurements_never_lower_the_recorded_position(
+            page in 0usize..300,
+            counts in prop::collection::vec(1usize..=300, 1..=8),
+        ) {
+            let progress = counts.iter().fold(ReadingProgress::new(page, None), |progress, &count| {
+                progress.with_total(NonZeroUsize::new(count).unwrap())
+            });
+            prop_assert_eq!(progress.last_viewed(), page.min(counts.last().unwrap() - 1));
+        }
+
+        #[test]
+        fn prop_merged_progress_is_one_members_progress(
+            entries in prop::collection::vec((0usize..300, prop::option::of(1usize..=300)), 1..=5),
+        ) {
+            let members: Vec<_> = entries.into_iter().map(|(page, total)| {
+                ReadingProgress::new(page, total.and_then(NonZeroUsize::new))
+            }).collect();
+            let merged = ReadingProgress::merged(members.iter().copied());
+            if members.iter().any(|member| member.total().is_some()) {
+                prop_assert!(members.contains(&merged));
+            }
+            let max_fraction = members.iter().map(ReadingProgress::fraction).fold(0.0, f32::max);
+            prop_assert!(merged.fraction() <= max_fraction);
+
+            let mut known_winner: Option<ReadingProgress> = None;
+            for member in members.iter().filter(|member| member.total().is_some()) {
+                match known_winner {
+                    Some(best) if best.last_viewed() >= member.last_viewed() => {}
+                    _ => known_winner = Some(*member),
+                }
+            }
+            let expected = known_winner.unwrap_or_else(|| {
+                let largest_recorded = members.iter().map(ReadingProgress::recorded).max().unwrap();
+                ReadingProgress::new(largest_recorded, None)
+            });
+            prop_assert_eq!(merged, expected);
+        }
+
+        #[test]
+        fn prop_fraction_is_one_exactly_on_the_final_page(
+            total in 1usize..=300,
+            page in 0usize..400,
+        ) {
+            let progress = ReadingProgress::new(page, NonZeroUsize::new(total));
+            prop_assert_eq!(progress.fraction() == 1.0, page >= total - 1);
+        }
     }
 }

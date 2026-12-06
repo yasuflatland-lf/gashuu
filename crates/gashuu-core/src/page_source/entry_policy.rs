@@ -7,8 +7,8 @@
 //! (`MAX_ENTRY_BYTES`, `cap_or_reject`) that guards streaming reads, plus the
 //! post-materialization decision (`reject_over_actual`) required by RAR's
 //! non-streaming backend. Used by `FolderSource` (directory walk) and
-//! `ZipSource`/`RarSource` (archive entries). Filename ordering is provided by
-//! `crate::ordering::natural_cmp`.
+//! `ZipSource`/`RarSource` (archive entries). Page paths are ordered by
+//! `crate::ordering::natural_path_cmp`.
 
 use crate::error::CoreError;
 use std::io::Read;

@@ -50,8 +50,8 @@ impl From<Book> for BookRecord {
         Self {
             path: book.id,
             title: book.title,
-            last_page: book.progress.last_viewed(),
-            page_count: book.progress.total_count(),
+            last_page: book.progress.recorded(),
+            page_count: book.progress.total(),
             overrides: book.overrides,
         }
     }
@@ -126,11 +126,6 @@ impl Book {
         &self.title
     }
 
-    /// Total page count cached at open time, or `None` when unknown.
-    pub fn page_count_opt(&self) -> Option<usize> {
-        self.progress.total()
-    }
-
     /// This book's stored reading progress.
     pub fn progress(&self) -> ReadingProgress {
         self.progress
@@ -149,30 +144,25 @@ fn book_order(a: &Book, b: &Book) -> std::cmp::Ordering {
 }
 
 /// Collapse one resolution group (books resolving to the same `key`) into a single
-/// survivor. The first member is the base — it keeps its `title` (the earliest-added
-/// identity) — and the rest fold in under the deterministic merge policy: `resume_page`
-/// takes the max, `page_count` the first `Some` in vec order, `overrides` the first
-/// non-empty in vec order. The survivor's progress is constructed from both values
-/// because the max resume and first-`Some` count can come from different members.
+/// survivor. The first member supplies the title, and the first member with
+/// non-empty overrides supplies the overrides. [`ReadingProgress::merged`]
+/// selects one member's progress, preferring members with a known total.
 /// The survivor's ID is finally set to `key`, which upgrades a now-resolvable
 /// raw path even for a group of one. `members` is non-empty by
 /// construction (a group is only created when a member is pushed).
 fn merge_group(key: BookId, members: Vec<Book>) -> Book {
+    let progress = ReadingProgress::merged(members.iter().map(Book::progress));
     let mut iter = members.into_iter();
     let mut survivor = iter
         .next()
         .expect("a resolution group has at least one member");
-    let mut last_viewed = survivor.progress.last_viewed();
-    let mut total = survivor.progress.total_count();
     for member in iter {
-        last_viewed = last_viewed.max(member.progress.last_viewed());
-        total = total.or(member.progress.total_count());
         if survivor.overrides.is_empty() {
             survivor.overrides = member.overrides;
         }
     }
     survivor.id = key;
-    survivor.progress = ReadingProgress::new(last_viewed, total);
+    survivor.progress = progress;
     survivor
 }
 
@@ -269,11 +259,6 @@ impl Library {
         changed
     }
 
-    /// The most recently opened book's ID if it is still on the shelf.
-    pub fn bookmark(&self) -> Option<&BookId> {
-        self.book(self.last_opened()?).map(Book::id)
-    }
-
     /// Add a book and return its stored ID. A duplicate leaves the shelf unchanged.
     pub fn add(&mut self, id: BookId, title: String) -> Option<&BookId> {
         if self.book(&id).is_some() {
@@ -317,10 +302,9 @@ impl Library {
     /// preserved verbatim and only exact duplicates share that key. Books are grouped
     /// by key in first-seen (vec) order; each group collapses to one survivor
     /// whose ID is set to the canonical key (upgrading a now-resolvable raw
-    /// path even for a group of one). Cross-member field merge is deterministic:
-    /// progress combines the maximum resume with the first known count in vec order,
-    /// `overrides` = first non-empty in vec order, `title` = the first member's
-    /// title.
+    /// path even for a group of one). [`ReadingProgress::merged`] selects the
+    /// survivor's progress. The first member supplies the title, and the first
+    /// non-empty overrides in vec order supply the overrides.
     /// `last_opened` is repointed from a merged-away / pre-upgrade spelling to the
     /// survivor's canonical key (a genuine orphan is left for `normalize` to clear).
     #[cfg(not(target_arch = "wasm32"))]
@@ -417,7 +401,8 @@ impl Library {
         }
     }
 
-    /// Record a resume index, clamped to the final page when the total is known.
+    /// Record a resume index. Writing back the displayed resume index keeps
+    /// the stored index.
     /// Returns true only when the book exists and its stored progress changes.
     pub fn set_resume_page(&mut self, id: &BookId, page: usize) -> bool {
         let Some(book) = self.book_mut(id) else {
@@ -429,7 +414,7 @@ impl Library {
         changed
     }
 
-    /// Record a measured total, clamping the resume index to the new final page.
+    /// Record a measured total and keep the stored resume index.
     /// Returns true only when the book exists and its stored progress changes.
     pub fn set_page_count(&mut self, id: &BookId, count: NonZeroUsize) -> bool {
         let Some(book) = self.book_mut(id) else {
@@ -461,8 +446,8 @@ impl Library {
         self.book(id).map(Book::overrides).unwrap_or_default()
     }
 
-    /// Register a book using the supplied title on first open. Update its
-    /// progress when the page count is known and return where to resume.
+    /// Register a book using the supplied title on first open. Record a known
+    /// page count and return the reading progress used to resume.
     pub fn register_opened(
         &mut self,
         id: &BookId,

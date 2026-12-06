@@ -339,7 +339,12 @@ pub(crate) fn finalize_empty_book_rejected(
 /// `finalize_open`. The use case stays lean (returns data); this owns the Slint
 /// tail per outcome arm, so the destructive path's UI finalize lives in one
 /// place and cannot drift from the open path's.
-pub(crate) fn finalize_remove(ui: &ViewerWindow, deps: &CarouselRefresh, outcome: RemoveOutcome) {
+pub(crate) fn finalize_remove(
+    ui: &ViewerWindow,
+    deps: &CarouselRefresh,
+    outcome: RemoveOutcome,
+    close_viewer: impl FnOnce(&ViewerWindow),
+) {
     let loader = deps.localizer.loader();
     match outcome {
         RemoveOutcome::NoSelection => {
@@ -356,10 +361,8 @@ pub(crate) fn finalize_remove(ui: &ViewerWindow, deps: &CarouselRefresh, outcome
             n,
             closed_open_book,
         } => {
-            // `run` closed the viewer's open book (headless) when it was deleted;
-            // blank the centered title-bar name here (the Slint side of that close).
             if closed_open_book {
-                ui.set_current_book_name("".into());
+                close_viewer(ui);
             }
             // `run` already recomputed the projection and cleared the selection. Rebuild from
             // the fresh visible set (no focus reset — the focused index is clamped below).
@@ -546,6 +549,48 @@ mod tests {
             search: Rc::new(RefCell::new(search)),
             selection: Rc::new(RefCell::new(LibrarySelectionState::default())),
             localizer: Rc::new(i18n::Localizer::new(gashuu_core::Language::En)),
+        }
+    }
+
+    #[test]
+    fn finalize_remove_closes_the_viewer_when_the_open_book_was_removed() {
+        let ui = cover_loader::test_window();
+        let deps = refresh_deps(Library::new(), "");
+        let mut closed = 0;
+        finalize_remove(
+            &ui,
+            &deps,
+            RemoveOutcome::Removed {
+                n: 1,
+                closed_open_book: true,
+            },
+            |ui| {
+                closed += 1;
+                ui.set_status_text("Closing".into());
+            },
+        );
+        assert_eq!(closed, 1);
+        assert_eq!(
+            ui.get_status_text().as_str(),
+            i18n::dynamic::deleted_books(deps.localizer.loader(), 1)
+        );
+    }
+
+    #[test]
+    fn finalize_remove_keeps_the_viewer_otherwise() {
+        let ui = cover_loader::test_window();
+        let deps = refresh_deps(Library::new(), "");
+        for outcome in [
+            RemoveOutcome::Removed {
+                n: 1,
+                closed_open_book: false,
+            },
+            RemoveOutcome::SaveFailed {
+                error: "disk full".into(),
+            },
+            RemoveOutcome::NoSelection,
+        ] {
+            finalize_remove(&ui, &deps, outcome, |_| panic!("unexpected viewer close"));
         }
     }
 

@@ -196,6 +196,13 @@ impl ThumbnailController {
         Self { inner }
     }
 
+    /// Drop every row and advance the epoch so late thumbnails are ignored.
+    pub fn clear(&self) {
+        self.inner.epoch.fetch_add(1, Relaxed);
+        *self.inner.current.borrow_mut() = None;
+        self.inner.model.set_vec(Vec::new());
+    }
+
     /// Reset the strip and request the leading window of the active session.
     pub fn start(
         &self,
@@ -203,17 +210,17 @@ impl ThumbnailController {
         session: Option<SessionId>,
         page_count: usize,
     ) {
+        let Some(session) = session else {
+            self.clear();
+            return;
+        };
         let epoch = self.inner.epoch.fetch_add(1, Relaxed) + 1;
-        *self.inner.current.borrow_mut() = session.map(|session| StripGen {
+        *self.inner.current.borrow_mut() = Some(StripGen {
             session,
             page_count,
             epoch,
             requested: HashSet::new(),
         });
-        if session.is_none() {
-            self.inner.model.set_vec(Vec::new());
-            return;
-        }
 
         let placeholders: Vec<_> = (0..page_count)
             .map(|i| thumbnail_item(i, ThumbCell::Loading))
@@ -245,6 +252,28 @@ mod tests {
         }
         slint::platform::set_platform(Box::new(HeadlessPlatform)).unwrap();
         ViewerWindow::new().unwrap()
+    }
+
+    #[test]
+    fn clear_drops_rows_and_ignores_late_thumbnails() {
+        let ui = headless_window();
+        let backend = FakeBackend::new();
+        let strip = ThumbnailController::new(&ui, backend.clone());
+        strip.start(ui.as_weak(), Some(backend.new_session()), 3);
+        strip.clear();
+        let image = gashuu_core::DecodedImage::new(vec![0; 4], 1, 1).unwrap();
+        backend.complete_thumbnail(0, Ok(Arc::new(image)));
+        assert_eq!(ui.get_thumbnails().row_count(), 0);
+    }
+
+    #[test]
+    fn start_without_session_equals_clear() {
+        let ui = headless_window();
+        let backend = FakeBackend::new();
+        let strip = ThumbnailController::new(&ui, backend.clone());
+        strip.start(ui.as_weak(), Some(backend.new_session()), 3);
+        strip.start(ui.as_weak(), None, 0);
+        assert_eq!(ui.get_thumbnails().row_count(), 0);
     }
 
     #[test]

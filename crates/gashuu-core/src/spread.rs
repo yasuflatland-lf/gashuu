@@ -15,11 +15,32 @@ use std::num::NonZeroUsize;
 
 /// One displayed unit: 1–2 page indices in reading order (`leading` first).
 ///
-/// Invariant (when produced by this module): `trailing == Some(leading + 1)`.
+/// Invariant: `trailing == Some(leading + 1)` when present. Only this module
+/// constructs a `Spread`, so the invariant holds everywhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Spread {
-    pub leading: usize,
-    pub trailing: Option<usize>,
+    leading: usize,
+    trailing: Option<usize>,
+}
+
+impl Spread {
+    pub fn leading(self) -> usize {
+        self.leading
+    }
+
+    pub fn trailing(self) -> Option<usize> {
+        self.trailing
+    }
+
+    /// Whether the spread shows two pages.
+    pub fn is_double(self) -> bool {
+        self.trailing.is_some()
+    }
+
+    /// Whether `page` is one of the pages this spread shows.
+    pub fn contains(self, page: usize) -> bool {
+        page == self.leading || Some(page) == self.trailing
+    }
 }
 
 /// Clamp a page/leading index into `[0, total - 1]` (the shared defensive guard
@@ -195,16 +216,15 @@ pub(crate) fn prev_leading(
     }
 }
 
-/// Leading index of the spread that CONTAINS page `index`. Used after a
-/// mode/cover toggle so the visible page stays on screen. `index` is clamped
-/// into `[0, total - 1]`; callers guarantee `total > 0`.
+/// Leading index of the spread that CONTAINS `page`. `page` is clamped into
+/// `[0, total - 1]`. Callers guarantee `total > 0`.
 pub(crate) fn normalize_leading(
     total: usize,
     layout: SpreadLayout,
     cover: CoverMode,
-    index: usize,
+    page: usize,
 ) -> usize {
-    let idx = clamp_index(total, index);
+    let idx = clamp_index(total, page);
 
     match layout {
         SpreadLayout::Single => idx,
@@ -267,117 +287,122 @@ impl SpreadContext {
     }
 }
 
-/// Mutable spread position plus every input that determines page pairing.
+/// The reader's anchor page and the inputs that determine page pairing.
 ///
-/// `index` is always a valid leading page for the current resolved layout and
-/// cover mode. All mutations that can affect pairing re-normalize it before
-/// returning, so callers cannot observe an intermediate invalid position.
+/// The visible spread always contains the anchor when the book has pages.
+/// Changing the layout or cover mode preserves the anchor.
 #[derive(Debug, Clone)]
 pub struct SpreadNavigation {
-    total: usize,
+    total: Option<NonZeroUsize>,
     spread_mode: SpreadMode,
     cover_mode: CoverMode,
     viewport_aspect: f32,
-    index: usize,
+    /// The leading page in reading order of the spread selected by navigation.
+    anchor: usize,
 }
 
 impl SpreadNavigation {
     /// Construct empty navigation with the requested display modes.
     pub fn new(spread_mode: SpreadMode, cover_mode: CoverMode) -> Self {
         Self {
-            total: 0,
+            total: None,
             spread_mode,
             cover_mode,
             viewport_aspect: 1.0,
-            index: 0,
+            anchor: 0,
         }
     }
 
-    /// Replace the page count and reset navigation to the first page.
-    pub fn set_total(&mut self, total: usize) {
+    /// Install a book of `total` pages (or none) and reset to the first page.
+    pub fn set_page_count(&mut self, total: Option<NonZeroUsize>) {
         self.total = total;
-        self.index = 0;
+        self.anchor = 0;
     }
 
     pub fn total(&self) -> usize {
-        self.total
+        self.total.map_or(0, NonZeroUsize::get)
     }
 
     pub fn total_nonzero(&self) -> Option<NonZeroUsize> {
-        NonZeroUsize::new(self.total)
+        self.total
     }
 
+    /// Leading page of the spread containing the anchor, or 0 for an empty book.
     pub fn index(&self) -> usize {
-        self.index
+        self.context()
+            .map_or(0, |context| context.normalize(self.anchor))
     }
 
-    /// Return the current resolved pairing context.
-    pub(crate) fn context(&self) -> SpreadContext {
-        SpreadContext::new(
-            self.total,
+    /// The pairing context, or `None` when there are no pages.
+    pub(crate) fn context(&self) -> Option<SpreadContext> {
+        let total = self.total?;
+        Some(SpreadContext::new(
+            total.get(),
             self.spread_mode.resolve(self.viewport_aspect),
             self.cover_mode,
-        )
+        ))
     }
 
     /// Return the current spread, or `None` when there are no pages.
     pub fn spread(&self) -> Option<Spread> {
-        self.total_nonzero()
-            .map(|_| self.context().spread_at(self.index))
+        self.context()
+            .map(|context| context.spread_at(self.index()))
     }
 
-    /// Jump to the spread containing `page`, returning whether the index moved.
+    /// Anchor to the leading page of the spread containing `page`.
+    ///
+    /// Returns whether the visible spread changed.
     pub fn jump_to(&mut self, page: usize) -> bool {
-        if self.total == 0 {
+        let Some(context) = self.context() else {
             return false;
-        }
-        let target = self.context().normalize(page);
-        let moved = target != self.index;
-        self.index = target;
+        };
+        let target = context.normalize(page);
+        let moved = target != self.index();
+        self.anchor = target;
         moved
     }
 
     /// Advance one spread, returning whether the index moved.
     #[allow(clippy::should_implement_trait)] // Domain navigation, not iterator consumption.
     pub fn next(&mut self) -> bool {
-        if self.total == 0 {
-            return false;
-        }
-        let next = self.context().next(self.index);
-        let moved = next != self.index;
-        self.index = next;
-        moved
+        self.step_by(SpreadContext::next)
     }
 
     /// Retreat one spread, returning whether the index moved.
     pub fn prev(&mut self) -> bool {
-        if self.total == 0 {
-            return false;
-        }
-        let prev = self.context().prev(self.index);
-        let moved = prev != self.index;
-        self.index = prev;
-        moved
+        self.step_by(SpreadContext::prev)
     }
 
-    /// Set the configured spread mode and re-normalize after a real change.
+    /// Move the anchor to the target leading page when the spread changes.
+    fn step_by(&mut self, step: fn(&SpreadContext, usize) -> usize) -> bool {
+        let Some(context) = self.context() else {
+            return false;
+        };
+        let current = context.normalize(self.anchor);
+        let target = step(&context, current);
+        if target == current {
+            return false;
+        }
+        self.anchor = target;
+        true
+    }
+
+    /// Set the spread mode, returning whether it changed.
     pub fn set_spread_mode(&mut self, mode: SpreadMode) -> bool {
-        if self.spread_mode == mode {
-            return false;
-        }
-        self.spread_mode = mode;
-        self.renormalize_index();
-        true
+        self.set_modes(mode, self.cover_mode)
     }
 
-    /// Set the cover mode and re-normalize after a real change.
+    /// Set the cover mode, returning whether it changed.
     pub fn set_cover_mode(&mut self, mode: CoverMode) -> bool {
-        if self.cover_mode == mode {
-            return false;
-        }
-        self.cover_mode = mode;
-        self.renormalize_index();
-        true
+        self.set_modes(self.spread_mode, mode)
+    }
+
+    /// Set both modes while preserving the anchor. Returns whether either changed.
+    pub fn set_modes(&mut self, spread: SpreadMode, cover: CoverMode) -> bool {
+        let changed = self.spread_mode != spread || self.cover_mode != cover;
+        self.spread_mode = spread;
+        self.cover_mode = cover;
+        changed
     }
 
     /// Update the viewport aspect ratio used to resolve `SpreadMode::Auto`.
@@ -393,22 +418,18 @@ impl SpreadNavigation {
             1.0
         };
         let after = self.spread_mode.resolve(self.viewport_aspect);
-        self.renormalize_index();
         before != after
     }
 
     /// Return the spread a jump to `page` would select without moving.
     pub fn preview_spread(&self, page: usize) -> Option<Spread> {
-        self.total_nonzero().map(|_| {
-            let context = self.context();
-            context.spread_at(context.normalize(page))
-        })
+        self.context()
+            .map(|context| context.spread_at(context.normalize(page)))
     }
 
     /// Return whether a jump to `page` would select a two-page spread.
     pub fn preview_is_double(&self, page: usize) -> bool {
-        self.preview_spread(page)
-            .is_some_and(|spread| spread.trailing.is_some())
+        self.preview_spread(page).is_some_and(Spread::is_double)
     }
 
     /// Return the page index that should be persisted as the resume position.
@@ -416,15 +437,16 @@ impl SpreadNavigation {
     /// When the current spread contains the final page, persist that final page
     /// so a finished book reaches 100%; otherwise persist the spread leading.
     pub fn resume_index_to_persist(&self) -> usize {
-        let Some(total) = self.total_nonzero().map(NonZeroUsize::get) else {
-            return self.index;
+        let Some(context) = self.context() else {
+            return 0;
         };
-        let final_index = total - 1;
-        let spread = self.context().spread_at(self.index);
-        if spread.trailing == Some(final_index) || spread.leading == final_index {
+        let index = context.normalize(self.anchor);
+        let final_index = context.total - 1;
+        let spread = context.spread_at(index);
+        if spread.contains(final_index) {
             final_index
         } else {
-            self.index
+            index
         }
     }
 
@@ -434,14 +456,6 @@ impl SpreadNavigation {
 
     pub fn cover_mode(&self) -> CoverMode {
         self.cover_mode
-    }
-
-    fn renormalize_index(&mut self) {
-        self.index = if self.total == 0 {
-            0
-        } else {
-            self.context().normalize(self.index)
-        };
     }
 }
 
