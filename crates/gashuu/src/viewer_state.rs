@@ -36,16 +36,6 @@ pub(crate) struct StatusContent {
     pub(crate) kind: StatusKind,
 }
 
-/// Non-blocking cache classification for the current spread.
-///
-/// Each slot carries its page index plus `Some(decoded)` on a cache HIT or
-/// `None` on a cache MISS. MISS never reads or decodes.
-pub(crate) struct SpreadCacheState {
-    pub(crate) leading: (usize, Option<Arc<DecodedImage>>),
-    pub(crate) trailing: Option<(usize, Option<Arc<DecodedImage>>)>,
-    pub(crate) single: bool,
-}
-
 /// Holds the active session, book metadata, and presentation settings.
 /// Spread pairing and its always-valid-leading invariant live in `nav`.
 pub struct ViewerState {
@@ -232,15 +222,8 @@ impl ViewerState {
         self.session.replace(Self::test_session())
     }
 
-    /// Total page count of the current source (0 when none is open). Used by the
-    /// thumbnail-strip wiring in `app.rs` to size the placeholder model, and by
-    /// the unit tests below.
-    pub fn page_count(&self) -> usize {
-        self.nav.total()
-    }
-
     /// The current source's page count, or `None` for an empty or absent source.
-    pub(crate) fn page_count_opt(&self) -> Option<PageCount> {
+    pub fn page_count(&self) -> Option<PageCount> {
         self.nav.page_count()
     }
 
@@ -274,16 +257,15 @@ impl ViewerState {
     ///
     /// `None` means no source or an empty source. `Some` never decodes on cache
     /// MISS; callers must dispatch missing slots separately.
-    pub(crate) fn classify_spread(&self, backend: &dyn BookBackend) -> Option<SpreadCacheState> {
+    pub(crate) fn classify_spread(
+        &self,
+        backend: &dyn BookBackend,
+    ) -> Option<crate::page_loader::SpreadSlots<Option<Arc<DecodedImage>>>> {
         let session = self.session?;
-        let s = self.nav.spread()?;
-        let leading = (s.leading(), backend.cached_page(session, s.leading()));
-        let trailing = s.trailing().map(|t| (t, backend.cached_page(session, t)));
-        Some(SpreadCacheState {
-            leading,
-            trailing,
-            single: !s.is_double(),
-        })
+        let spread = self.nav.spread()?;
+        Some(crate::page_loader::SpreadSlots::new(spread, |index| {
+            backend.cached_page(session, index)
+        }))
     }
 
     #[cfg(test)]
@@ -408,12 +390,16 @@ impl ViewerState {
                 let pages = if let Some(t) = s.trailing() {
                     format!(
                         "{}\u{2013}{} / {}",
-                        s.leading() + 1,
-                        t + 1,
+                        crate::page_index::display_number(s.leading()),
+                        crate::page_index::display_number(t),
                         self.nav.total()
                     )
                 } else {
-                    format!("{} / {}", s.leading() + 1, self.nav.total())
+                    format!(
+                        "{} / {}",
+                        crate::page_index::display_number(s.leading()),
+                        self.nav.total()
+                    )
                 };
                 (pages, StatusKind::Pages)
             }
