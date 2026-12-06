@@ -208,7 +208,7 @@ clamped value, so a trivial infallible ctor is correct and there is nothing to e
    `canonical = state.borrow().open_file()…` whose `Ref` drops at its `;`; `register_opened` →
    `jump_to` kept as separate statements on distinct `RefCell`s; refresh-BEFORE status-compose
    ordering; the `count_changed`-gated carousel rebuild. (Wave-1 DDD refactor: `run`'s former inline
-   `apply_runtime_view_to_settings` call is gone — it now writes the OUTGOING book's per-book
+   `RuntimeView::store_as_global` call is gone — it now writes the OUTGOING book's per-book
    override via `LeavePointService::persist_with(ViewModeRoute::OpenDifferentBook, …)` near the top, and never reconciles into
    global; see the write-direction-audit entry.)
 
@@ -251,7 +251,7 @@ The invariant owned here is FRESHNESS of the projection (contrast: `CacheConfig`
 A 6th value-object flavor — distinct from the five above (`CacheConfig` invariant-owner, `SpreadContext` cohesion-wrapper, `OpenBookUseCase` use-case object, `ThumbState` presentation-state, `LibrarySearchState` projection-freshness owner). Use it when a global config becomes a per-X override with a global fallback: model it as TWO types, not one.
 
 - **The persisted PARTIAL** — `ViewOverride` (`view_override.rs`): one `Option<Enum>` per overridable field (`reading_direction`/`spread_mode`/`cover_mode`/`fit_mode`), where `None` means **inherit the global default** — an ACTIVE choice, NOT "unknown" (contrast `ReadingProgress::total`, where `None` is genuinely-unknown). `Copy`, immutable, `#[derive(Default)]` (= all-`None` = inherit-everything), with a named `none()` ctor for call-site intent. This is the type stored on `Book`.
-- **The transient TOTAL** — `ResolvedView`: every field concrete (`Enum`, no `Option`), never persisted. `Settings::view_defaults()` supplies the global modes and `ViewOverride::resolve(&self, global: ResolvedView) -> ResolvedView` applies the per-book fields. The UI installs the result with `ViewerState::apply_resolved_view(resolved, viewport)`.
+- **The transient TOTAL** — `ResolvedView`: every field concrete (`Enum`, no `Option`), never persisted. `Settings::view_defaults()` supplies the global modes and `ViewOverride::resolve(&self, global: ResolvedView) -> ResolvedView` applies the per-book fields. The UI installs the result with `RuntimeView::apply(resolved)`.
 - **ONE merge rule and its colocated inverse.** `resolve` is the single definition of the per-field fallback (`self.field.unwrap_or(global.field)` per field). `ViewOverride::differences_from(view, global)` is the inverse used for minimal write-back: it emits `Some(view.field)` only when that field differs from `global.field`, otherwise `None` (inherit). Their round-trip invariant is `differences_from(view, global).resolve(global) == view` for every resolved view and global. Because the only way to get a renderable view is `resolve`, "an unresolved view reaches the renderer" is UNREPRESENTABLE — there is no path that hands a partial `Option`-bearing value to the page pipeline.
 
 The aggregate owns mutation: `Library::set_overrides(id: &BookId, overrides: ViewOverride) -> bool` and `Library::overrides_for(id: &BookId) -> ViewOverride` (there is NO `Book::set_overrides`). `set_overrides` returns the idempotent-changed bool (same `false` == no-op convention as `set_resume_page`/`set_page_count`/`jump_to`); `overrides_for` returns an all-`None` `ViewOverride::none()` for an unknown ID so the caller can `resolve` unconditionally.
