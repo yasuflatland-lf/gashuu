@@ -1,21 +1,24 @@
 use super::*;
+use gashuu_core::ResolvedView;
 use proptest::prelude::*;
 
 /// Build a Double-mode state (Standalone cover, Ltr) via `from_settings`,
 /// since the mode fields are private.
 fn double_state() -> ViewerState {
-    ViewerState::from_settings(&Settings {
+    let mut settings = Settings::default();
+    settings.set_view_defaults(ResolvedView {
+        reading_direction: ReadingDirection::Ltr,
         spread_mode: SpreadMode::Double,
         cover_mode: CoverMode::Standalone,
-        reading_direction: ReadingDirection::Ltr,
         ..Default::default()
-    })
+    });
+    ViewerState::from_settings(&settings)
 }
 
 #[test]
 fn empty_state_shows_nothing() {
     let state = ViewerState::new();
-    assert_eq!(state.page_count(), 0);
+    assert_eq!(state.page_count(), None);
     assert_eq!(state.index(), 0);
     assert!(state.current_spread().is_none());
     assert_eq!(state.status_content().kind, StatusKind::NoFolder);
@@ -38,7 +41,7 @@ fn install_test_book_resets_index_to_zero() {
     assert_eq!(state.index(), 2);
     state.install_test_book(3);
     assert_eq!(state.index(), 0);
-    assert_eq!(state.page_count(), 3);
+    assert_eq!(state.page_count(), PageCount::new(3));
 }
 
 #[test]
@@ -121,14 +124,16 @@ fn with_cache_config_defaults_to_single_standalone_ltr() {
 
 #[test]
 fn from_settings_copies_all_modes_and_cache_config() {
-    let state = ViewerState::from_settings(&Settings {
-        cache_capacity: 11,
-        prefetch_radius: 2,
+    let mut settings = Settings::default();
+    settings.set_view_defaults(ResolvedView {
+        reading_direction: ReadingDirection::Rtl,
         spread_mode: SpreadMode::Double,
         cover_mode: CoverMode::Paired,
-        reading_direction: ReadingDirection::Rtl,
         ..Default::default()
     });
+    settings.set_prefetch_radius(2);
+    settings.set_cache_capacity(11);
+    let state = ViewerState::from_settings(&settings);
     assert_eq!(state.cache_config().capacity(), 11);
     assert_eq!(state.cache_config().radius(), 2);
     assert_eq!(state.spread_mode(), SpreadMode::Double);
@@ -172,7 +177,7 @@ fn preview_is_double_delegates_to_the_navigation_value_object() {
     // The pairing table itself lives in `gashuu_core::spread`
     // (`navigation_preview_is_double_cases`); this test pins only the
     // `ViewerState` -> `SpreadNavigation` seam, which no other UI test crosses:
-    // the scrubber preview (`handlers/viewer.rs`) reads `preview_is_double` and nothing
+    // the scrubber chrome (`viewer_presenter.rs`) reads `preview_is_double` and nothing
     // else would go red if the delegation were replaced by a constant.
     //
     // 6 pages, Double / Standalone: {0}{1,2}{3,4}{5}. Both a `true` and a
@@ -199,12 +204,14 @@ proptest::proptest! {
                     (ReadingDirection::Ltr, ReadingDirection::Rtl),
                     (ReadingDirection::Rtl, ReadingDirection::Ltr),
                 ] {
-                    let mut viewer = ViewerState::from_settings(&Settings {
+                    let mut settings = Settings::default();
+                    settings.set_view_defaults(ResolvedView {
+                        reading_direction: direction,
                         spread_mode,
                         cover_mode,
-                        reading_direction: direction,
-                        ..Settings::default()
+                        ..Default::default()
                     });
+                    let mut viewer = ViewerState::from_settings(&settings);
                     if spread_mode == SpreadMode::Auto {
                         viewer.set_viewport_size(1.0, 2.0);
                     }
@@ -244,11 +251,13 @@ fn toggles_are_noop_safe_with_no_folder() {
 
 #[test]
 fn toggle_cover_twice_returns_to_the_same_spread() {
-    let mut state = ViewerState::from_settings(&Settings {
+    let mut settings = Settings::default();
+    settings.set_view_defaults(ResolvedView {
         spread_mode: SpreadMode::Double,
         cover_mode: CoverMode::Paired,
         ..Default::default()
     });
+    let mut state = ViewerState::from_settings(&settings);
     state.install_test_book(8);
     assert!(state.jump_to(6));
 
@@ -285,12 +294,14 @@ fn status_text_double_standalone_cover_is_single_form() {
 
 #[test]
 fn status_text_reflects_rtl_label() {
-    let mut state = ViewerState::from_settings(&Settings {
+    let mut settings = Settings::default();
+    settings.set_view_defaults(ResolvedView {
+        reading_direction: ReadingDirection::Rtl,
         spread_mode: SpreadMode::Double,
         cover_mode: CoverMode::Standalone,
-        reading_direction: ReadingDirection::Rtl,
         ..Default::default()
     });
+    let mut state = ViewerState::from_settings(&settings);
     state.install_test_book(6);
     state.apply(NavAction::Next);
     let c = state.status_content();
@@ -306,12 +317,14 @@ fn status_text_reflects_rtl_label() {
 
 /// Build an Auto-mode state (Standalone cover, Ltr) via `from_settings`.
 fn auto_state() -> ViewerState {
-    ViewerState::from_settings(&Settings {
+    let mut settings = Settings::default();
+    settings.set_view_defaults(ResolvedView {
+        reading_direction: ReadingDirection::Ltr,
         spread_mode: SpreadMode::Auto,
         cover_mode: CoverMode::Standalone,
-        reading_direction: ReadingDirection::Ltr,
         ..Default::default()
-    })
+    });
+    ViewerState::from_settings(&settings)
 }
 #[test]
 fn toggle_spread_cycles_single_double_auto() {
@@ -363,7 +376,7 @@ fn open_path_nonexistent_returns_err() {
         "open_path must return Err for a missing path"
     );
     // State must stay clean (no source installed) when open_path errors.
-    assert_eq!(state.page_count(), 0);
+    assert_eq!(state.page_count(), None);
     assert_eq!(state.index(), 0);
     assert!(state.current_spread().is_none());
 }
@@ -403,7 +416,11 @@ fn open_path_nonexistent_cbr_returns_err_and_leaves_clean_state() {
         result.is_err(),
         "open_path must return Err for a missing .cbr path"
     );
-    assert_eq!(state.page_count(), 0, "page_count must stay 0 after error");
+    assert_eq!(
+        state.page_count(),
+        None,
+        "page_count must stay 0 after error"
+    );
     assert_eq!(state.index(), 0, "index must stay 0 after error");
     assert!(
         state.current_spread().is_none(),
@@ -473,7 +490,7 @@ fn failed_open_keeps_the_previously_displayed_book() {
 
     assert_eq!(viewer.session(), Some(opened.session));
     assert_eq!(viewer.open_book(), Some(&opened.id));
-    assert_eq!(viewer.page_count_opt(), opened.page_count);
+    assert_eq!(viewer.page_count(), opened.page_count);
     assert_eq!(viewer.index(), index);
     assert_eq!(viewer.current_spread(), Some(spread));
     assert_eq!(viewer.last_open_skipped(), opened.skipped);
@@ -583,12 +600,12 @@ fn close_returns_to_no_book_open_state() {
     // pages/index, open_book None, status NoFolder). Used by bulk-removal of the open book.
     let mut state = ViewerState::new();
     state.install_test_book(5);
-    assert_eq!(state.page_count(), 5);
+    assert_eq!(state.page_count(), PageCount::new(5));
     assert!(state.session().is_some());
 
     let session = state.session();
     assert_eq!(state.close(), session);
-    assert_eq!(state.page_count(), 0, "page count zeroed on close");
+    assert_eq!(state.page_count(), None, "page count zeroed on close");
     assert_eq!(state.index(), 0, "index reset on close");
     assert!(state.session().is_none(), "source dropped on close");
     assert!(state.open_book().is_none(), "open_book cleared on close");
@@ -623,12 +640,12 @@ fn close_is_idempotent_from_boot_state() {
     let mut state = ViewerState::new();
     let session = state.session();
     assert_eq!(state.close(), session);
-    assert_eq!(state.page_count(), 0);
+    assert_eq!(state.page_count(), None);
     assert!(state.open_book().is_none());
     assert_eq!(state.status_content().kind, StatusKind::NoFolder);
 }
 
-// ---- page_count_opt() (DDD Wave 1) --------------------------------------
+// ---- page_count() (DDD Wave 1) --------------------------------------
 
 #[derive(Clone, Debug)]
 enum ViewerOp {
@@ -643,7 +660,7 @@ enum ViewerOp {
 
 proptest! {
     #[test]
-    fn optional_page_count_tracks_the_raw_count_through_viewer_operations(
+    fn prop_page_count_matches_the_installed_book(
         ops in proptest::collection::vec(
             prop_oneof![
                 (0usize..40).prop_map(ViewerOp::Open),
@@ -659,18 +676,19 @@ proptest! {
         ),
     ) {
         let mut viewer = ViewerState::new();
-        prop_assert_eq!(viewer.page_count_opt(), PageCount::new(viewer.page_count()));
+        let mut expected = None;
+        prop_assert_eq!(viewer.page_count(), expected);
         for op in ops {
             match op {
-                ViewerOp::Open(count) => { viewer.install_test_book(count); }
-                ViewerOp::Close => { let _ = viewer.close(); }
+                ViewerOp::Open(count) => { viewer.install_test_book(count); expected = PageCount::new(count); }
+                ViewerOp::Close => { let _ = viewer.close(); expected = None; }
                 ViewerOp::Jump(page) => { viewer.jump_to(page); }
                 ViewerOp::Navigate(action) => { viewer.apply(action); }
                 ViewerOp::ToggleSpread => { viewer.toggle_spread(); }
                 ViewerOp::ToggleCover => { viewer.toggle_cover(); }
                 ViewerOp::ToggleDirection => { viewer.toggle_reading_direction(); }
             }
-            prop_assert_eq!(viewer.page_count_opt(), PageCount::new(viewer.page_count()));
+            prop_assert_eq!(viewer.page_count(), expected);
         }
     }
 }
@@ -701,15 +719,18 @@ fn classify_spread_reports_miss_then_hit() {
     state.install_test_book(2);
     let session = state.session().unwrap();
     let slots = state.classify_spread(backend.as_ref()).unwrap();
-    assert!(slots.leading.1.is_none());
-    assert!(slots.trailing.unwrap().1.is_none());
+    assert!(slots.leading().1.is_none());
+    assert!(slots.trailing().unwrap().1.is_none());
     let image = Arc::new(DecodedImage::new(vec![0; 4], 1, 1).unwrap());
     for page in 0..2 {
         backend.set_cached(session, page, image.clone());
     }
     let slots = state.classify_spread(backend.as_ref()).unwrap();
-    assert!(Arc::ptr_eq(&slots.leading.1.unwrap(), &image));
-    assert!(Arc::ptr_eq(&slots.trailing.unwrap().1.unwrap(), &image));
+    assert!(Arc::ptr_eq(slots.leading().1.as_ref().unwrap(), &image));
+    assert!(Arc::ptr_eq(
+        slots.trailing().unwrap().1.as_ref().unwrap(),
+        &image
+    ));
     assert_eq!(
         backend.calls(),
         vec![

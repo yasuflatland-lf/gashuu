@@ -126,13 +126,14 @@ mod tests {
     use std::rc::Rc;
 
     fn global_settings() -> Rc<RefCell<Settings>> {
-        Rc::new(RefCell::new(Settings {
+        let mut settings = Settings::default();
+        settings.set_view_defaults(ResolvedView {
             reading_direction: ReadingDirection::Rtl,
             spread_mode: SpreadMode::Double,
             cover_mode: CoverMode::Paired,
             fit_mode: FitMode::Actual,
-            ..Settings::default()
-        }))
+        });
+        Rc::new(RefCell::new(settings))
     }
 
     fn global_view(settings: &Rc<RefCell<Settings>>) -> ResolvedView {

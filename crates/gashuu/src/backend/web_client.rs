@@ -5,8 +5,7 @@ use super::{
     BackendError, CountResult, Done, ImageResult, ImportedBook, OpenedBook, SessionId, SpreadPages,
 };
 use crate::picker::UploadHandle;
-use gashuu_core::PageCount;
-use gashuu_core::{ArchivePolicy, BookId, CacheConfig, DecodedImage, DecodedLru};
+use gashuu_core::{ArchivePolicy, BookId, CacheConfig, DecodedImage, DecodedLru, PageCount};
 use gashuu_worker::protocol::{
     self, ImageMeta, ReqId, WireResult, WorkerRequest as Request, WorkerResponse as Response,
 };

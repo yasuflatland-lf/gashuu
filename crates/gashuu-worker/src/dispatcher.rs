@@ -2,7 +2,7 @@
 
 use crate::{
     protocol::{ImageMeta, OpenedMeta, ReqId, WireResult, WorkerRequest, WorkerResponse},
-    wire_error::WireError,
+    wire_error::{self, WireError},
 };
 use gashuu_core::{
     image_ops::downscale_to_thumbnail, page_decode::decode_with_fallback, ArchiveLoader, BookId,
@@ -251,9 +251,7 @@ impl Dispatcher {
         id: &'a BookId,
         reader: Option<WireResult<Arc<dyn ReadAt>>>,
     ) -> WireResult<(&'a str, Arc<dyn ReadAt>)> {
-        let stored = id
-            .stored_book()
-            .ok_or_else(|| WireError::Missing { id: id.to_string() })?;
+        let stored = wire_error::stored_book(id)?;
         let reader = match self.reader_for(id) {
             Some(shared) => shared,
             None => reader.ok_or_else(|| WireError::Other {

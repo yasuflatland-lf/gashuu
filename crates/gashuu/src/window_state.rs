@@ -19,7 +19,7 @@ use std::time::Duration;
 /// here (before `ui.run()`) and firing on the first event-loop turn. A no-op when
 /// nothing was saved (fresh install), so Slint's `preferred-*` boot size applies.
 pub(crate) fn restore_geometry(ui: &ViewerWindow, settings: &Settings) {
-    let Some(geom) = settings.window else {
+    let Some(geom) = settings.window() else {
         return;
     };
     // ~30 re-arms far exceeds the 1-2 ticks the window needs; the bound only prevents an
@@ -61,12 +61,12 @@ fn apply_geometry(ui: &ViewerWindow, geom: WindowGeometry) {
 pub(crate) fn capture_geometry(ui: &ViewerWindow, settings: &mut Settings) {
     let size = ui.window().size();
     let pos = ui.window().position();
-    settings.window = WindowGeometry::new(Rect {
+    settings.set_window(WindowGeometry::new(Rect {
         width: size.width,
         height: size.height,
         x: pos.x,
         y: pos.y,
-    });
+    }));
 }
 
 /// Physical-pixel bounds of every monitor, primary first. Empty when the window

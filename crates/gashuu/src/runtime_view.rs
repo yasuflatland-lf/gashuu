@@ -33,8 +33,8 @@ impl RuntimeView {
         }
     }
 
-    /// Install direction, then normalize spread and cover together, then set fit
-    /// and reset zoom.
+    /// Set direction, spread, cover, and fit, resetting zoom. The anchor page
+    /// stays unchanged, and the visible spread is derived on read.
     pub(crate) fn apply(&self, view: ResolvedView) {
         self.state.borrow_mut().set_layout_modes(
             view.reading_direction,
@@ -55,6 +55,7 @@ impl RuntimeView {
         settings.set_view_defaults(self.current());
     }
 
+    /// Whether a book is installed in the viewer.
     pub(crate) fn has_open_book(&self) -> bool {
         self.state.borrow().open_book().is_some()
     }
@@ -84,7 +85,7 @@ mod tests {
         fake::{Call, FakeBackend},
         OpenedBook,
     };
-    use gashuu_core::{BookId, CoverMode, FitMode, ReadingDirection, SpreadMode};
+    use gashuu_core::{BookId, CoverMode, FitMode, ReadingDirection, SpreadMode, ZOOM_MIN};
 
     const GLOBAL_VIEW: ResolvedView = ResolvedView {
         reading_direction: ReadingDirection::Ltr,
@@ -169,7 +170,7 @@ mod tests {
             viewport.set_content(200.0, 200.0);
             viewport.zoom_step(true);
             assert!(
-                viewport.geometry().2 > 200.0 * gashuu_core::ZOOM_MIN,
+                viewport.geometry().2 > 200.0 * ZOOM_MIN,
                 "test setup must start zoomed above ZOOM_MIN"
             );
         }
@@ -180,10 +181,10 @@ mod tests {
         });
 
         let viewport = runtime.viewport.borrow();
-        assert_eq!(viewport.fit_mode(), gashuu_core::FitMode::Actual);
+        assert_eq!(viewport.fit_mode(), FitMode::Actual);
         assert_eq!(
             viewport.geometry().2,
-            200.0 * gashuu_core::ZOOM_MIN,
+            200.0 * ZOOM_MIN,
             "applying the resolved fit must reset zoom to ZOOM_MIN"
         );
     }
@@ -191,13 +192,13 @@ mod tests {
     #[test]
     fn apply_global_installs_view_defaults() {
         let runtime = from_settings(&Settings::default());
-        let globals = Settings {
+        let mut globals = Settings::default();
+        globals.set_view_defaults(ResolvedView {
             reading_direction: ReadingDirection::Ltr,
             spread_mode: SpreadMode::Double,
             cover_mode: CoverMode::Paired,
             fit_mode: FitMode::Actual,
-            ..Settings::default()
-        };
+        });
         let expected = globals.view_defaults();
 
         runtime.apply_global(&RefCell::new(globals));

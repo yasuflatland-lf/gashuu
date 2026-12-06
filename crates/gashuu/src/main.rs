@@ -20,6 +20,7 @@ mod empty_book;
 mod enum_adapters;
 mod handlers;
 mod i18n;
+mod image_slot;
 mod keymap;
 mod library_model;
 mod lifecycle;
@@ -156,7 +157,7 @@ fn run_app(boot: Bootstrap) -> Result<(), slint::PlatformError> {
     platform::web::pointer::apply_pointer_mode(&ui);
     // Boot the Fluent localizer with the persisted language; `apply()` pushes
     // every static string into the Strings global before the first paint.
-    let localizer = Rc::new(i18n::Localizer::new(settings.language));
+    let localizer = Rc::new(i18n::Localizer::new(settings.language()));
     localizer.push_strings_to_ui(&ui);
     // macOS picks files and folders in one panel. The web picker supports files only.
     let picker = picker::platform_picker();
@@ -199,7 +200,12 @@ fn run_app(boot: Bootstrap) -> Result<(), slint::PlatformError> {
     // dispatch dedup for cache-miss spreads.
     let pages = Rc::new(PageController::new(backend.clone()));
 
-    let viewer = ViewerPresenter::new(state.clone(), viewport.clone(), pages, localizer.clone());
+    let viewer = ViewerPresenter::new(
+        Rc::clone(&state),
+        Rc::clone(&viewport),
+        pages,
+        Rc::clone(&localizer),
+    );
 
     // Bulk-add controller (issue 206): probes each source off the UI thread so a bulk
     // add never freezes the event loop. `start` dispatches; `add-finalize` applies.

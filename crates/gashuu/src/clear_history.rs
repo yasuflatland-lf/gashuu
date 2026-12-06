@@ -47,18 +47,23 @@ impl ClearReadingHistoryUseCase {
         self.persistence
             .settings
             .borrow_mut()
-            .recent_sources
-            .clear();
-        let library_save = self.persistence.save_library(&self.library.borrow());
-        let settings_save = self.persistence.save_settings();
-        if let Err(error) = &library_save {
-            tracing::error!(%error, "failed to persist library while clearing reading history");
-        }
-        if let Err(error) = &settings_save {
-            tracing::error!(%error, "failed to persist settings while clearing reading history");
-        }
+            .clear_recent_sources();
+        let library_saved = self
+            .persistence
+            .save_library(&self.library.borrow())
+            .inspect_err(|error| {
+                tracing::error!(%error, "failed to persist library while clearing reading history");
+            })
+            .is_ok();
+        let settings_saved = self
+            .persistence
+            .save_settings()
+            .inspect_err(|error| {
+                tracing::error!(%error, "failed to persist settings while clearing reading history");
+            })
+            .is_ok();
         let cancelled_import = clear_storage_after_library_save(
-            library_save.is_ok(),
+            library_saved,
             self.services.thumb_store.as_ref(),
             self.services.importer.as_deref(),
             &self.adder,
@@ -69,8 +74,8 @@ impl ClearReadingHistoryUseCase {
             .set_query(String::new(), &self.library.borrow());
         self.selection.borrow_mut().clear();
         ClearOutcome {
-            library_saved: library_save.is_ok(),
-            settings_saved: settings_save.is_ok(),
+            library_saved,
+            settings_saved,
             cancelled_import,
         }
     }
@@ -185,12 +190,12 @@ mod tests {
             .set_query("First".into(), &clear.library.borrow());
         assert_eq!(clear.search.borrow().visible_indices().len(), 1);
         clear.selection.borrow_mut().toggle(BookId::new("First"));
-        clear
-            .persistence
-            .settings
-            .borrow_mut()
-            .recent_sources
-            .push("a".into());
+        {
+            let mut settings = clear.persistence.settings.borrow_mut();
+            settings.set_track_recent_sources(true);
+            settings.push_recent("a".into());
+            settings.set_track_recent_sources(false);
+        }
 
         assert_eq!(
             clear.run(Box::new(|| {})),
@@ -206,7 +211,7 @@ mod tests {
             .persistence
             .settings
             .borrow()
-            .recent_sources
+            .recent_sources()
             .is_empty());
         assert_eq!(clear.selection.borrow().count(), 0);
         assert!(clear.search.borrow().visible_indices().is_empty());
@@ -230,13 +235,9 @@ mod tests {
 
     #[test]
     fn clearing_history_discards_an_in_flight_import_batch() {
-        use crate::backend::{
-            fake::{Call as BackendCall, FakeBackend},
-            ImportedBook, SweepReport,
-        };
+        use crate::backend::{fake::Call as BackendCall, ImportedBook, SweepReport};
         use crate::picker::UploadHandle;
-        use gashuu_core::PageCount;
-        use gashuu_core::{ArchivePolicy, BookId};
+        use gashuu_core::{ArchivePolicy, PageCount};
 
         let ui = crate::cover_loader::test_window();
         let importer = FakeBackend::new();
@@ -322,7 +323,7 @@ mod tests {
 
         let thumbs =
             RecordingThumbStore::with_disk(FsThumbStore::with_dir(dir.path().to_path_buf()));
-        let importer = crate::backend::fake::FakeBackend::new();
+        let importer = FakeBackend::new();
         let adder = AddController::new(importer.clone());
         clear_storage_after_library_save(
             true,
@@ -351,7 +352,7 @@ mod tests {
         let thumbs =
             RecordingThumbStore::with_disk(FsThumbStore::with_dir(dir.path().to_path_buf()));
 
-        let importer = crate::backend::fake::FakeBackend::new();
+        let importer = FakeBackend::new();
         let adder = AddController::new(importer.clone());
         clear_storage_after_library_save(
             false,

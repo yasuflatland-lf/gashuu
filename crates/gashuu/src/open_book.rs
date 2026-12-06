@@ -64,7 +64,7 @@ pub(crate) enum OpenOutcome {
     },
     /// The source opened cleanly but has zero pages, so the book must NOT be
     /// entered in the viewer. The book has been removed from the library (if it
-    /// was present) and the library re-saved. the carousel open handler stays on the Library
+    /// was present) and the library re-saved. The carousel open handler stays on the Library
     /// screen, rebuilds the carousel, and shows a notice built from this data.
     ///
     /// `title` is the removed book's display title (looked up from the stored
@@ -186,9 +186,9 @@ impl OpenBookUseCase {
             Err(error) => return OpenOutcome::Error(error),
         };
         let id = self.state.borrow().open_book().cloned();
-        // `page_count_opt()` returns a `Copy` `Option<PageCount>`; the `borrow()` drops at
+        // `page_count()` returns a `Copy` `Option<PageCount>`; the `borrow()` drops at
         // the `;` so it cannot conflict with the `borrow_mut()`s the later steps take.
-        let page_count = self.state.borrow().page_count_opt();
+        let page_count = self.state.borrow().page_count();
         // Reject an empty book HERE, before `register_opened` and before the recents push, so
         // a zero-page source bypasses both (spec-pinned, ADR-0009). Deliberately an early
         // return rather than a single exit point.
@@ -295,7 +295,7 @@ impl OpenBookUseCase {
     /// (the ADR-0007 write-direction trap).
     fn record_recent(&self, path: &Path) -> Option<Result<(), CoreError>> {
         let mut settings = self.settings.borrow_mut();
-        if !settings.track_recent_sources {
+        if !settings.track_recent_sources() {
             return None;
         }
         settings.push_recent(path.to_path_buf());
@@ -404,9 +404,9 @@ pub(crate) fn notices_content(
 mod tests {
     use super::*;
     use crate::viewport::ViewportState;
-
     use gashuu_core::{
-        CoverMode, FitMode, LibraryStore, ReadingDirection, SettingsStore, SpreadMode, ViewOverride,
+        CoverMode, FitMode, LibraryStore, ReadingDirection, ResolvedView, SettingsStore,
+        SpreadMode, ViewOverride,
     };
     use std::cell::Cell;
     use std::path::PathBuf;
@@ -809,13 +809,11 @@ mod tests {
             let counted_library_writes = Rc::clone(&library_writes);
             let settings_writes = Rc::new(Cell::new(0));
             let counted_settings_writes = Rc::clone(&settings_writes);
-            let settings = Settings {
-                track_recent_sources: matches!(
-                    scenario,
-                    Scenario::SuccessWithRecents | Scenario::StoredEmptyWithRecents
-                ),
-                ..Settings::default()
-            };
+            let mut settings = Settings::default();
+            settings.set_track_recent_sources(matches!(
+                scenario,
+                Scenario::SuccessWithRecents | Scenario::StoredEmptyWithRecents
+            ));
             let (use_case, _) = use_case_with_saves(
                 settings,
                 library,
@@ -949,15 +947,14 @@ mod tests {
 
         let disabled_result = disabled.use_case.record_recent(&path);
         assert!(disabled_result.is_none());
-        assert!(disabled.settings.borrow().recent_sources.is_empty());
+        assert!(disabled.settings.borrow().recent_sources().is_empty());
 
         let settings_writes = Rc::new(Cell::new(0));
         let counted_settings_writes = Rc::clone(&settings_writes);
+        let mut enabled_settings = Settings::default();
+        enabled_settings.set_track_recent_sources(true);
         let enabled = use_case_parts(
-            Settings {
-                track_recent_sources: true,
-                ..Settings::default()
-            },
+            enabled_settings,
             Rc::new(RefCell::new(Library::new())),
             |_| Ok(()),
             move |_| {
@@ -969,7 +966,7 @@ mod tests {
         let enabled_result = enabled.use_case.record_recent(&path);
         assert!(matches!(enabled_result, Some(Ok(()))));
         assert_eq!(
-            enabled.settings.borrow().recent_sources.first(),
+            enabled.settings.borrow().recent_sources().first(),
             Some(&path)
         );
         assert_eq!(settings_writes.get(), 1);
@@ -1067,13 +1064,14 @@ mod tests {
             let root = tempfile::tempdir().expect("tempdir");
             let source = make_book_dir(root.path(), total);
             let canonical = book_path::identify(&source, true).unwrap().0;
-            let settings = Settings {
+            let mut settings = Settings::default();
+            settings.set_view_defaults(ResolvedView {
                 spread_mode: before_spread,
                 cover_mode: before_cover,
-                ..Settings::default()
-            };
+                ..Default::default()
+            });
             let mut seeded = Library::new();
-            seeded.register_opened(&canonical, "book", gashuu_core::PageCount::new(total));
+            seeded.register_opened(&canonical, "book", PageCount::new(total));
             assert!(seeded.set_resume_page(&canonical, resume));
             assert!(seeded.set_overrides(
                 &canonical,
@@ -1122,13 +1120,14 @@ mod tests {
         let root = tempfile::tempdir().expect("tempdir");
         let source = make_book_dir(root.path(), 5);
         let canonical = book_path::identify(&source, true).unwrap().0;
-        let settings = Settings {
+        let mut settings = Settings::default();
+        settings.set_view_defaults(ResolvedView {
             spread_mode: SpreadMode::Double,
             cover_mode: CoverMode::Standalone,
-            ..Settings::default()
-        };
+            ..Default::default()
+        });
         let mut seeded = Library::new();
-        seeded.register_opened(&canonical, "book", gashuu_core::PageCount::new(5));
+        seeded.register_opened(&canonical, "book", PageCount::new(5));
         assert!(seeded.set_resume_page(&canonical, 2));
         assert!(seeded.set_overrides(
             &canonical,
@@ -1162,13 +1161,14 @@ mod tests {
         let root = tempfile::tempdir().expect("tempdir");
         let source = make_book_dir(root.path(), 5);
         let canonical = book_path::identify(&source, true).unwrap().0;
-        let settings = Settings {
+        let mut settings = Settings::default();
+        settings.set_view_defaults(ResolvedView {
             spread_mode: SpreadMode::Single,
             cover_mode: CoverMode::Standalone,
-            ..Settings::default()
-        };
+            ..Default::default()
+        });
         let mut seeded = Library::new();
-        seeded.register_opened(&canonical, "book", gashuu_core::PageCount::new(5));
+        seeded.register_opened(&canonical, "book", PageCount::new(5));
         assert!(seeded.set_overrides(
             &canonical,
             ViewOverride {
@@ -1280,13 +1280,13 @@ mod tests {
         let book = make_book_dir(root.path(), 1);
         let empty = root.path().join("empty");
         std::fs::create_dir(&empty).unwrap();
-        let defaults = Settings {
+        let mut defaults = Settings::default();
+        defaults.set_view_defaults(ResolvedView {
             reading_direction: ReadingDirection::Ltr,
             spread_mode: SpreadMode::Single,
             cover_mode: CoverMode::Standalone,
             fit_mode: FitMode::Whole,
-            ..Settings::default()
-        };
+        });
         let global_view = defaults.view_defaults();
         let parts = use_case_parts(
             defaults,
@@ -1299,7 +1299,7 @@ mod tests {
             parts.use_case.apply_opened(&request, probe),
             OpenOutcome::Success { .. }
         ));
-        parts.runtime.apply(gashuu_core::ResolvedView {
+        parts.runtime.apply(ResolvedView {
             reading_direction: ReadingDirection::Rtl,
             spread_mode: SpreadMode::Double,
             cover_mode: CoverMode::Paired,
@@ -1449,7 +1449,7 @@ mod tests {
         );
         let state = state.borrow();
         assert!(state.open_book().is_none());
-        assert_eq!(state.page_count(), 0);
+        assert_eq!(state.page_count(), None);
         assert!(state.session().is_none());
     }
 
@@ -1495,7 +1495,7 @@ mod tests {
         );
         let state = state.borrow();
         assert!(state.open_book().is_none());
-        assert_eq!(state.page_count(), 0);
+        assert_eq!(state.page_count(), None);
         drop(state);
         assert!(
             library
@@ -1599,10 +1599,8 @@ mod tests {
         let observed_saves = Rc::clone(&settings_saves);
         let save_library_to = library_store.clone();
         let save_settings_to = settings_store.clone();
-        let settings = Settings {
-            track_recent_sources: true,
-            ..Settings::default()
-        };
+        let mut settings = Settings::default();
+        settings.set_track_recent_sources(true);
         let (use_case, _) = use_case_with_saves(
             settings,
             Rc::new(RefCell::new(Library::new())),
@@ -1620,7 +1618,7 @@ mod tests {
         let saved = SettingsStore::new(settings_store)
             .load()
             .expect("reload injected settings save");
-        assert_eq!(saved.recent_sources.first(), Some(&source));
+        assert_eq!(saved.recent_sources().first(), Some(&source));
     }
 
     #[test]
@@ -1679,13 +1677,13 @@ mod tests {
         let canonical_a = book_path::identify(&book_a, true).unwrap().0;
         let canonical_b = book_path::identify(&book_b, true).unwrap().0;
 
-        let settings = Settings {
+        let mut settings = Settings::default();
+        settings.set_view_defaults(ResolvedView {
             reading_direction: ReadingDirection::Rtl,
             spread_mode: SpreadMode::Double,
             cover_mode: CoverMode::Paired,
             fit_mode: FitMode::Actual,
-            ..Settings::default()
-        };
+        });
         let global_view = settings.view_defaults();
         // A's stored override differs from the globals in all four fields, so the
         // write-back that clears it at B's open cannot pass vacuously.
@@ -1696,7 +1694,7 @@ mod tests {
             fit_mode: Some(FitMode::Whole),
         };
         let mut seeded = Library::new();
-        seeded.register_opened(&canonical_a, "book", gashuu_core::PageCount::new(3));
+        seeded.register_opened(&canonical_a, "book", PageCount::new(3));
         assert!(seeded.set_overrides(&canonical_a, book_a_override));
         let library = Rc::new(RefCell::new(seeded));
         let parts = use_case_parts(
@@ -1748,13 +1746,12 @@ mod tests {
         // Make B's still-open runtime differ from every global at write time.
         // With the pending intent discarded, B's next leave point writes that
         // four-field diff; without the discard, the stale guard would emit none.
-        *settings.borrow_mut() = Settings {
+        settings.borrow_mut().set_view_defaults(ResolvedView {
             reading_direction: ReadingDirection::Ltr,
             spread_mode: SpreadMode::Single,
             cover_mode: CoverMode::Standalone,
             fit_mode: FitMode::Whole,
-            ..Settings::default()
-        };
+        });
         parts
             .use_case
             .leave_point

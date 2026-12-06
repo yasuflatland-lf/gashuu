@@ -23,11 +23,16 @@ pub(crate) fn wire_storage_status(
         let persistence = persistence.clone();
         move || {
             if let Some(kind) = current_kind.borrow().as_ref() {
+                let mut dismissed = persistence
+                    .settings
+                    .borrow()
+                    .web_guidance_dismissed()
+                    .clone();
+                dismissed.insert(kind.clone());
                 persistence
                     .settings
                     .borrow_mut()
-                    .web_guidance_dismissed
-                    .insert(kind.clone());
+                    .set_web_guidance_dismissed(dismissed);
                 if let Err(error) = persistence.save_settings() {
                     tracing::warn!(%error, "failed to save storage notice dismissal");
                 }
@@ -68,12 +73,13 @@ pub(crate) fn wire_storage_status(
                 *current_kind.borrow_mut() = guidance.kind().map(str::to_owned);
                 let (visible, changed) = {
                     let mut settings = persistence.settings.borrow_mut();
-                    let before = settings.web_guidance_dismissed.clone();
-                    let visible = storage_status::notice_visible(
-                        &guidance,
-                        &mut settings.web_guidance_dismissed,
-                    );
-                    (visible, before != settings.web_guidance_dismissed)
+                    let mut dismissed = settings.web_guidance_dismissed().clone();
+                    let visible = storage_status::notice_visible(&guidance, &mut dismissed);
+                    let changed = &dismissed != settings.web_guidance_dismissed();
+                    if changed {
+                        settings.set_web_guidance_dismissed(dismissed);
+                    }
+                    (visible, changed)
                 };
                 if changed {
                     if let Err(error) = persistence.save_settings() {

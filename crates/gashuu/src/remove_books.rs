@@ -264,8 +264,7 @@ mod tests {
     use super::*;
     use crate::view_sync::{LeavePointService, ViewModeRoute};
     use crate::viewport::ViewportState;
-    use gashuu_core::PageCount;
-    use gashuu_core::{CoverMode, FitMode, ReadingDirection, ResolvedView, SpreadMode};
+    use gashuu_core::{CoverMode, FitMode, PageCount, ReadingDirection, ResolvedView, SpreadMode};
 
     /// Build a real failing `CoreError` for the save-result arguments. Uses the
     /// `Io` variant (the simplest existing variant; `CoreError: From<io::Error>`),
@@ -627,13 +626,13 @@ mod tests {
     fn remove_open_book_with_view_override() -> RemovedOpenBook {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("page.png"), []).unwrap();
-        let defaults = Settings {
+        let mut defaults = Settings::default();
+        defaults.set_view_defaults(ResolvedView {
             reading_direction: ReadingDirection::Ltr,
             spread_mode: SpreadMode::Single,
             cover_mode: CoverMode::Standalone,
             fit_mode: FitMode::Whole,
-            ..Settings::default()
-        };
+        });
         let state = Rc::new(RefCell::new(ViewerState::from_settings(&defaults)));
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(&defaults)));
         let runtime = RuntimeView::new(Rc::clone(&state), viewport);
@@ -730,13 +729,13 @@ mod tests {
     fn removing_open_book_closes_its_session_and_discards_pending_inherit() {
         let book_dir = tempfile::tempdir().expect("create book directory");
         let store_dir = tempfile::tempdir().expect("create store directory");
-        let raw = Settings {
+        let mut raw = Settings::default();
+        raw.set_view_defaults(ResolvedView {
             reading_direction: ReadingDirection::Rtl,
             spread_mode: SpreadMode::Double,
             cover_mode: CoverMode::Paired,
             fit_mode: FitMode::Actual,
-            ..Settings::default()
-        };
+        });
         let state = Rc::new(RefCell::new(ViewerState::from_settings(&raw)));
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(&raw)));
         let runtime = RuntimeView::new(Rc::clone(&state), viewport);
@@ -831,13 +830,13 @@ mod tests {
 
         for bulk_remove in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let defaults = Settings {
+            let mut defaults = Settings::default();
+            defaults.set_view_defaults(ResolvedView {
                 reading_direction: ReadingDirection::Ltr,
                 spread_mode: SpreadMode::Single,
                 cover_mode: CoverMode::Standalone,
                 fit_mode: FitMode::Whole,
-                ..Settings::default()
-            };
+            });
             let globals = defaults.view_defaults();
             let state = Rc::new(RefCell::new(ViewerState::from_settings(&defaults)));
             let viewport = Rc::new(RefCell::new(ViewportState::from_settings(&defaults)));

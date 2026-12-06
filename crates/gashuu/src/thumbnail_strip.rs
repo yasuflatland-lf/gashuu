@@ -4,15 +4,14 @@
 //! guards the model against callbacks from an earlier strip generation.
 
 use crate::backend::{BookBackend, SessionId};
-use crate::slint_image::to_slint_image;
-use crate::ui_marshal::{ui_done, EpochCounter, EpochGuard};
+use crate::image_slot::{image_row_done, ImageSlot, SlotRow};
+use crate::ui_marshal::{EpochCounter, EpochGuard};
 use crate::{ThumbnailItem, ViewerWindow};
 use gashuu_core::DEFAULT_THUMB_MAX_SIDE;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::sync::Arc;
 
 /// Extra cells fetched on each side of the visible window so a small scroll
 /// reveals already-decoded thumbnails instead of momentary placeholders.
@@ -63,33 +62,9 @@ fn take_fresh(requested: &mut HashSet<usize>, page_count: usize, pages: Vec<usiz
         .collect()
 }
 
-/// The three mutually-exclusive states of a thumbnail cell, collapsing the
-/// (loaded, failed) boolean pair that the Slint `ThumbnailItem` exposes into a
-/// single sum type. `Loaded` carries a `slint::Image` (NOT Send), so only
-/// `ThumbCell::Loaded` may be constructed on the UI thread; `Loading` and
-/// `Failed` carry no image and are unconstrained.
-enum ThumbCell {
-    Loading,
-    Loaded(slint::Image),
-    Failed,
-}
-
-/// Build a `ThumbnailItem` from a page index and its cell state. Centralizes the
-/// (image, loaded, failed) triple so the three boolean-pair invariants live in
-/// ONE place instead of being re-spelled at each construction site (Slint
-/// structs can't express a sum type, so the mapping is enforced here).
-fn thumbnail_item(page: usize, cell: ThumbCell) -> ThumbnailItem {
-    let (image, loaded, failed) = match cell {
-        ThumbCell::Loading => (Default::default(), false, false),
-        ThumbCell::Loaded(image) => (image, true, false),
-        ThumbCell::Failed => (Default::default(), false, true),
-    };
-    // The (loaded, failed) pair is mutually exclusive by construction above; this
-    // debug_assert guards a future hand-edit to the match arms in `thumbnail_item`.
-    debug_assert!(
-        !(loaded && failed),
-        "thumbnail cell cannot be both loaded and failed"
-    );
+/// Build a row for a page, converting its index and image state to Slint fields.
+fn thumbnail_item(page: usize, slot: ImageSlot) -> ThumbnailItem {
+    let (image, loaded, failed) = slot.into_parts();
     ThumbnailItem {
         image,
         page: crate::page_index::to_slint(page),
@@ -98,14 +73,21 @@ fn thumbnail_item(page: usize, cell: ThumbCell) -> ThumbnailItem {
     }
 }
 
-/// Update one row of the current strip on the UI thread.
-fn marshal_cell(ui: &ViewerWindow, page: usize, cell: ThumbCell) {
-    let model = ui.get_thumbnails();
-    let Some(vm) = model.as_any().downcast_ref::<VecModel<ThumbnailItem>>() else {
-        return;
-    };
-    if page < vm.row_count() {
-        vm.set_row_data(page, thumbnail_item(page, cell));
+/// Read the strip's existing image state for the scrubber preview.
+pub(crate) fn thumbnail_slot_at(model: &ModelRc<ThumbnailItem>, page: usize) -> ImageSlot {
+    match model.row_data(page) {
+        Some(item) => item.slot(),
+        None => {
+            // `page` is outside the thumbnail model (strip/page_count desync): fall back to
+            // the neutral loading placeholder, but log so the desync is diagnosable.
+            tracing::warn!(
+                target: "gashuu::carousel",
+                page,
+                row_count = model.row_count(),
+                "thumbnail_slot_at: page outside thumbnail model (strip/page_count desync)"
+            );
+            ImageSlot::Loading
+        }
     }
 }
 
@@ -135,16 +117,16 @@ impl Inner {
                 gen.session,
                 page,
                 DEFAULT_THUMB_MAX_SIDE,
-                ui_done::<Result<Arc<_>, _>>(weak.clone(), gen.guard.clone(), move |ui, result| {
-                    let cell = match result {
-                        Ok(img) => ThumbCell::Loaded(to_slint_image(&img)),
-                        Err(e) => {
-                            tracing::warn!(page, error = %e, "thumbnail generation failed");
-                            ThumbCell::Failed
-                        }
-                    };
-                    marshal_cell(ui, page, cell);
-                }),
+                image_row_done(
+                    weak.clone(),
+                    gen.guard.clone(),
+                    page,
+                    ViewerWindow::get_thumbnails,
+                    move |_, e| {
+                        tracing::warn!(page, error = %e, "thumbnail generation failed");
+                        Some(ImageSlot::Failed)
+                    },
+                ),
             );
         }
     }
@@ -217,7 +199,7 @@ impl ThumbnailController {
         });
 
         let placeholders: Vec<_> = (0..page_count)
-            .map(|i| thumbnail_item(i, ThumbCell::Loading))
+            .map(|i| thumbnail_item(i, ImageSlot::Loading))
             .collect();
         self.inner.model.set_vec(placeholders);
         let initial = (0..INITIAL_VISIBLE_PAGES.min(page_count)).collect();
@@ -231,6 +213,7 @@ mod tests {
 
     use crate::backend::fake::{Call, FakeBackend};
     use crate::backend::BackendError;
+    use std::sync::Arc;
 
     fn headless_window() -> ViewerWindow {
         struct HeadlessPlatform;
@@ -307,7 +290,7 @@ mod tests {
     // the correct (loaded, failed) booleans at each of the three cell states.
     #[test]
     fn thumbnail_item_loading_maps_to_neither_flag() {
-        let item = thumbnail_item(5, ThumbCell::Loading);
+        let item = thumbnail_item(5, ImageSlot::Loading);
         assert_eq!(item.page, 5);
         assert!(!item.loaded);
         assert!(!item.failed);
@@ -316,7 +299,7 @@ mod tests {
     #[test]
     fn thumbnail_item_loaded_sets_loaded_flag() {
         // slint::Image::default() constructs headlessly (no backend).
-        let item = thumbnail_item(2, ThumbCell::Loaded(slint::Image::default()));
+        let item = thumbnail_item(2, ImageSlot::Loaded(slint::Image::default()));
         assert_eq!(item.page, 2);
         assert!(item.loaded);
         assert!(!item.failed);
@@ -324,7 +307,7 @@ mod tests {
 
     #[test]
     fn thumbnail_item_failed_sets_failed_flag() {
-        let item = thumbnail_item(9, ThumbCell::Failed);
+        let item = thumbnail_item(9, ImageSlot::Failed);
         assert_eq!(item.page, 9);
         assert!(!item.loaded);
         assert!(item.failed);
@@ -422,5 +405,29 @@ mod tests {
         // Indices >= page_count are dropped (never marked requested).
         assert_eq!(take_fresh(&mut req, 3, vec![1, 2, 3, 4]), vec![1, 2]);
         assert!(!req.contains(&3) && !req.contains(&4));
+    }
+
+    #[test]
+    fn thumbnail_slot_at_covers_all_flag_combinations_and_missing_rows() {
+        let pixels = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(1, 1);
+        let image = slint::Image::from_rgba8(pixels);
+        let blank = slint::Image::default();
+        for (page, loaded, failed, expected) in [
+            (0, false, false, (false, false, &blank)),
+            (0, false, true, (false, true, &blank)),
+            (0, true, false, (true, false, &image)),
+            (0, true, true, (true, false, &image)),
+            (5, true, false, (false, false, &blank)),
+        ] {
+            let thumbnail = ThumbnailItem {
+                image: image.clone(),
+                page: 0,
+                loaded,
+                failed,
+            };
+            let model = ModelRc::new(VecModel::from(vec![thumbnail]));
+            let (image, loaded, failed) = thumbnail_slot_at(&model, page).into_parts();
+            assert_eq!((loaded, failed, &image), expected);
+        }
     }
 }

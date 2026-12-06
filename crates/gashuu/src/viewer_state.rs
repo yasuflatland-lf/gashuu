@@ -3,10 +3,9 @@
 //! indices in reading order, and the UI places them using the reading direction.
 use crate::backend::{BookBackend, OpenedBook, SessionId};
 use crate::keymap::NavAction;
-use gashuu_core::PageCount;
 use gashuu_core::{
-    BookId, CacheConfig, CoverMode, DecodedImage, ReadingDirection, Settings, Spread, SpreadMode,
-    SpreadNavigation,
+    BookId, CacheConfig, CoverMode, DecodedImage, PageCount, ReadingDirection, Settings, Spread,
+    SpreadMode, SpreadNavigation,
 };
 #[cfg(test)]
 use std::path::Path;
@@ -35,16 +34,6 @@ pub(crate) struct StatusContent {
     pub(crate) spread: SpreadMode,
     pub(crate) direction: ReadingDirection,
     pub(crate) kind: StatusKind,
-}
-
-/// Non-blocking cache classification for the current spread.
-///
-/// Each slot carries its page index plus `Some(decoded)` on a cache HIT or
-/// `None` on a cache MISS. MISS never reads or decodes.
-pub(crate) struct SpreadCacheState {
-    pub(crate) leading: (usize, Option<Arc<DecodedImage>>),
-    pub(crate) trailing: Option<(usize, Option<Arc<DecodedImage>>)>,
-    pub(crate) single: bool,
 }
 
 /// Holds the active session, book metadata, and presentation settings.
@@ -109,12 +98,15 @@ impl ViewerState {
     pub fn from_settings(settings: &Settings) -> Self {
         Self {
             session: None,
-            nav: SpreadNavigation::new(settings.spread_mode, settings.cover_mode),
+            nav: SpreadNavigation::new(
+                settings.view_defaults().spread_mode,
+                settings.view_defaults().cover_mode,
+            ),
             cache_config: platform_cache_config(
                 settings.cache_config(),
                 cfg!(target_arch = "wasm32"),
             ),
-            reading_direction: settings.reading_direction,
+            reading_direction: settings.view_defaults().reading_direction,
             last_open_skipped: 0,
             last_open_truncated: false,
             open_book: None,
@@ -230,15 +222,8 @@ impl ViewerState {
         self.session.replace(Self::test_session())
     }
 
-    /// Total page count of the current source (0 when none is open). Used by the
-    /// thumbnail-strip wiring in `app.rs` to size the placeholder model, and by
-    /// the unit tests below.
-    pub fn page_count(&self) -> usize {
-        self.nav.total()
-    }
-
     /// The current source's page count, or `None` for an empty or absent source.
-    pub(crate) fn page_count_opt(&self) -> Option<PageCount> {
+    pub fn page_count(&self) -> Option<PageCount> {
         self.nav.page_count()
     }
 
@@ -272,16 +257,15 @@ impl ViewerState {
     ///
     /// `None` means no source or an empty source. `Some` never decodes on cache
     /// MISS; callers must dispatch missing slots separately.
-    pub(crate) fn classify_spread(&self, backend: &dyn BookBackend) -> Option<SpreadCacheState> {
+    pub(crate) fn classify_spread(
+        &self,
+        backend: &dyn BookBackend,
+    ) -> Option<crate::page_loader::SpreadSlots<Option<Arc<DecodedImage>>>> {
         let session = self.session?;
-        let s = self.nav.spread()?;
-        let leading = (s.leading(), backend.cached_page(session, s.leading()));
-        let trailing = s.trailing().map(|t| (t, backend.cached_page(session, t)));
-        Some(SpreadCacheState {
-            leading,
-            trailing,
-            single: !s.is_double(),
-        })
+        let spread = self.nav.spread()?;
+        Some(crate::page_loader::SpreadSlots::new(spread, |index| {
+            backend.cached_page(session, index)
+        }))
     }
 
     #[cfg(test)]
@@ -371,7 +355,8 @@ impl ViewerState {
         true
     }
 
-    /// Change both spread modes with one normalization of the reading page.
+    /// Set the reading direction, then the spread and cover modes. The anchor
+    /// page stays unchanged, and the visible spread is derived on read.
     pub(crate) fn set_layout_modes(
         &mut self,
         direction: ReadingDirection,
@@ -406,12 +391,16 @@ impl ViewerState {
                 let pages = if let Some(t) = s.trailing() {
                     format!(
                         "{}\u{2013}{} / {}",
-                        s.leading() + 1,
-                        t + 1,
+                        crate::page_index::display_number(s.leading()),
+                        crate::page_index::display_number(t),
                         self.nav.total()
                     )
                 } else {
-                    format!("{} / {}", s.leading() + 1, self.nav.total())
+                    format!(
+                        "{} / {}",
+                        crate::page_index::display_number(s.leading()),
+                        self.nav.total()
+                    )
                 };
                 (pages, StatusKind::Pages)
             }

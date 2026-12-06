@@ -8,7 +8,7 @@ use gashuu_worker::{
     },
     lifecycle::{head_tail_ranges, ContentKey},
     protocol::ImportedMeta,
-    wire_error::{classify, WireError},
+    wire_error::{classify, stored_book, WireError},
 };
 use js_sys::{Promise, Reflect, Uint8Array};
 use std::{
@@ -70,10 +70,8 @@ unsafe impl Sync for OpfsReadAt {}
 compile_error!("OpfsReadAt's Send/Sync impls are only sound without wasm threads");
 
 pub async fn open_book(id: &BookId) -> Result<OpfsReadAt, WireError> {
-    let path = id
-        .stored_book()
-        .ok_or_else(|| WireError::Missing { id: id.to_string() })?;
-    open(path).await.map_err(|error| map_error(id, error))
+    let stored = stored_book(id)?;
+    open(stored).await.map_err(|error| map_error(id, error))
 }
 
 async fn open(path: StoredBook<'_>) -> Result<OpfsReadAt, JsValue> {
@@ -291,12 +289,12 @@ async fn create_dir(
 }
 
 pub async fn delete_book(scope: &DedicatedWorkerGlobalScope, id: &BookId) -> bool {
-    let Some(path) = id.stored_book() else {
+    let Some(stored) = id.stored_book() else {
         return false;
     };
     let result = async {
         let books = books_directory(&scope.navigator().storage(), false).await?;
-        remove_entry(&books, path.uuid()).await
+        remove_entry(&books, stored.uuid()).await
     }
     .await;
     match result {
@@ -493,7 +491,8 @@ async fn write_key(dir: &FileSystemDirectoryHandle, key: &ContentKey) -> Result<
     let handle = create_file(dir, CONTENT_KEY_FILE).await?;
     let result = (|| {
         handle.truncate_with_u32(0)?;
-        if handle.write_with_u8_array(key.as_str().as_bytes())? != key.as_str().len() as f64 {
+        let bytes = key.as_str().as_bytes();
+        if handle.write_with_u8_array(bytes)? != bytes.len() as f64 {
             return Err("short content key write".into());
         }
         handle.flush()

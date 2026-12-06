@@ -192,10 +192,8 @@ mod tests {
         let blobs = Arc::new(MemoryBlobStore::new());
         let settings_store = SettingsStore::with_blob_store(blobs.clone());
         let library_store = LibraryStore::with_blob_store(blobs.clone());
-        let settings = Settings {
-            track_recent_sources: true,
-            ..Settings::default()
-        };
+        let mut settings = Settings::default();
+        settings.set_track_recent_sources(true);
         let mut library = Library::new();
         let book = crate::BookId::new("/manga/a.cbz");
         assert!(library.add(book.clone(), "a".into()).is_some());

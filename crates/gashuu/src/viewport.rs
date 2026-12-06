@@ -41,7 +41,7 @@ impl ViewportState {
     /// (1.0), zero-initialize offset / viewport size / content size / pan origin.
     pub fn from_settings(settings: &Settings) -> Self {
         Self {
-            fit_mode: settings.fit_mode,
+            fit_mode: settings.view_defaults().fit_mode,
             zoom: vp::ZOOM_MIN,
             offset: ViewPoint::default(),
             vp_size: ViewSize::default(),
@@ -212,6 +212,7 @@ impl ViewportState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gashuu_core::ResolvedView;
 
     /// Float comparison tolerance for geometry assertions.
     fn approx(a: f32, b: f32) -> bool {
@@ -222,10 +223,12 @@ mod tests {
     /// 400x300 content into a 200x200 viewport (Whole fit): width ratio 0.5 <
     /// height ratio ~0.667, so the fit baseline is 0.5 and the page fits.
     fn state_with(fit: FitMode) -> ViewportState {
-        let mut s = ViewportState::from_settings(&Settings {
+        let mut settings = Settings::default();
+        settings.set_view_defaults(ResolvedView {
             fit_mode: fit,
             ..Default::default()
         });
+        let mut s = ViewportState::from_settings(&settings);
         s.resize(200.0, 200.0);
         s.set_content(400.0, 300.0);
         s
@@ -238,10 +241,12 @@ mod tests {
     /// This isolates anchor/clamp assertions from the centering branch (which
     /// fires only when a displayed axis is `<=` the viewport).
     fn square_state() -> ViewportState {
-        let mut s = ViewportState::from_settings(&Settings {
+        let mut settings = Settings::default();
+        settings.set_view_defaults(ResolvedView {
             fit_mode: FitMode::Whole,
             ..Default::default()
         });
+        let mut s = ViewportState::from_settings(&settings);
         s.resize(200.0, 200.0);
         s.set_content(600.0, 600.0);
         s
@@ -260,10 +265,12 @@ mod tests {
     fn from_settings_adopts_fit_mode_and_starts_at_zoom_min() {
         // Whole is a NON-default variant (default is Width), so this proves the
         // setting is adopted rather than re-defaulted.
-        let s = ViewportState::from_settings(&Settings {
+        let mut settings = Settings::default();
+        settings.set_view_defaults(ResolvedView {
             fit_mode: FitMode::Whole,
             ..Default::default()
         });
+        let s = ViewportState::from_settings(&settings);
         assert_eq!(s.fit_mode(), FitMode::Whole);
         assert!(approx(s.zoom, vp::ZOOM_MIN));
         assert_eq!(s.offset, ViewPoint::new(0.0, 0.0));
@@ -572,10 +579,12 @@ mod tests {
     /// fits exactly (centered to 0); the y axis overflows by 400 and is pannable
     /// in `[vp - disp, 0] = [-400, 0]`.
     fn tall_width_state() -> ViewportState {
-        let mut s = ViewportState::from_settings(&Settings {
+        let mut settings = Settings::default();
+        settings.set_view_defaults(ResolvedView {
             fit_mode: FitMode::Width,
             ..Default::default()
         });
+        let mut s = ViewportState::from_settings(&settings);
         s.resize(200.0, 200.0);
         s.set_content(200.0, 600.0);
         s

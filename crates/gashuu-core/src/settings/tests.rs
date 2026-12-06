@@ -1,7 +1,9 @@
 use super::*;
 use crate::persist::tests::migrate_document;
 use crate::window_geometry::{Rect, WindowGeometry};
-use crate::{MAX_CACHE_CAPACITY, MAX_PREFETCH_RADIUS};
+use crate::{
+    CoverMode, FitMode, ReadingDirection, SpreadMode, MAX_CACHE_CAPACITY, MAX_PREFETCH_RADIUS,
+};
 use proptest::prelude::*;
 
 fn settings() -> impl Strategy<Value = Settings> {
@@ -67,10 +69,12 @@ fn settings() -> impl Strategy<Value = Settings> {
                 web_guidance_dismissed,
             )| Settings {
                 version,
-                reading_direction,
-                spread_mode,
-                cover_mode,
-                fit_mode,
+                view: ResolvedView {
+                    reading_direction,
+                    spread_mode,
+                    cover_mode,
+                    fit_mode,
+                },
                 cache_capacity,
                 prefetch_radius,
                 key_bindings,
@@ -103,13 +107,13 @@ proptest! {
 
 #[test]
 fn view_defaults_copies_the_four_global_modes() {
-    let settings = Settings {
+    let mut settings = Settings::default();
+    settings.set_view_defaults(ResolvedView {
         reading_direction: ReadingDirection::Ltr,
         spread_mode: SpreadMode::Double,
         cover_mode: CoverMode::Paired,
         fit_mode: FitMode::Actual,
-        ..Settings::default()
-    };
+    });
     assert_eq!(
         settings.view_defaults(),
         ResolvedView {
@@ -144,57 +148,57 @@ fn set_view_defaults_is_the_inverse_of_view_defaults() {
 fn default_settings_have_expected_values() {
     let s = Settings::default();
     assert_eq!(s.version, 1);
-    assert_eq!(s.reading_direction, ReadingDirection::Rtl);
-    assert_eq!(s.spread_mode, SpreadMode::Auto);
-    assert_eq!(s.cover_mode, CoverMode::Standalone);
-    assert_eq!(s.fit_mode, FitMode::Whole);
+    assert_eq!(s.view_defaults().reading_direction, ReadingDirection::Rtl);
+    assert_eq!(s.view_defaults().spread_mode, SpreadMode::Auto);
+    assert_eq!(s.view_defaults().cover_mode, CoverMode::Standalone);
+    assert_eq!(s.view_defaults().fit_mode, FitMode::Whole);
     assert_eq!(s.cache_capacity, 50);
     assert_eq!(s.prefetch_radius, 3);
     assert_eq!(s.key_bindings.next, vec!["right", "space"]);
     assert_eq!(s.key_bindings.prev, vec!["left", "backspace"]);
-    assert!(!s.track_recent_sources);
-    assert!(s.recent_sources.is_empty());
+    assert!(!s.track_recent_sources());
+    assert!(s.recent_sources().is_empty());
     assert!(
-        s.allow_rar_archives,
+        s.archive_policy().allow_rar,
         "allow_rar_archives must default to true"
     );
-    assert_eq!(s.language, Language::En);
+    assert_eq!(s.language(), Language::En);
     assert!(
-        s.auto_update_check,
+        s.auto_update_check(),
         "auto_update_check must default to true"
     );
-    assert_eq!(s.skipped_version, None);
-    assert_eq!(s.last_update_check, None);
+    assert_eq!(s.skipped_version(), None);
+    assert_eq!(s.last_update_check(), None);
 }
 
 fn non_default_settings() -> Settings {
-    Settings {
-        version: SETTINGS_VERSION,
+    let mut settings =
+        Settings::from_json(r#"{"version":1,"key_bindings":{"next":["down"],"prev":["up"]}}"#)
+            .unwrap();
+    settings.set_view_defaults(ResolvedView {
         reading_direction: ReadingDirection::Ltr,
         spread_mode: SpreadMode::Double,
         cover_mode: CoverMode::Paired,
         fit_mode: FitMode::Width,
-        cache_capacity: 99,
-        prefetch_radius: 4,
-        key_bindings: KeyBindings {
-            next: vec!["down".into()],
-            prev: vec!["up".into()],
-        },
-        track_recent_sources: true,
-        recent_sources: vec![PathBuf::from("/a"), PathBuf::from("/b")],
-        language: Language::Ja,
-        allow_rar_archives: false,
-        window: WindowGeometry::new(Rect {
-            width: 1024,
-            height: 768,
-            x: 120,
-            y: -40,
-        }),
-        auto_update_check: false,
-        skipped_version: Some("v9.9.9".to_string()),
-        last_update_check: Some(1_700_000_000),
-        web_guidance_dismissed: ["evicted".to_owned()].into_iter().collect(),
-    }
+    });
+    settings.set_prefetch_radius(4);
+    settings.set_cache_capacity(99);
+    settings.set_track_recent_sources(true);
+    settings.push_recent("/b".into());
+    settings.push_recent("/a".into());
+    settings.set_language(Language::Ja);
+    settings.set_allow_rar_archives(false);
+    settings.set_window(WindowGeometry::new(Rect {
+        width: 1024,
+        height: 768,
+        x: 120,
+        y: -40,
+    }));
+    settings.set_auto_update_check(false);
+    settings.skip_version("v9.9.9".into());
+    settings.record_update_check(1_700_000_000);
+    settings.set_web_guidance_dismissed(["evicted".to_owned()].into_iter().collect());
+    settings
 }
 
 #[test]
@@ -288,7 +292,7 @@ fn from_json_empty_document_uses_serde_defaults() {
 #[test]
 fn fit_mode_defaults_to_whole() {
     assert_eq!(FitMode::default(), FitMode::Whole);
-    assert_eq!(Settings::default().fit_mode, FitMode::Whole);
+    assert_eq!(Settings::default().view_defaults().fit_mode, FitMode::Whole);
 }
 
 #[test]
@@ -302,12 +306,12 @@ fn from_json_missing_fit_mode_defaults_to_whole() {
     })
     .to_string();
     let s = Settings::from_json(&json).unwrap();
-    assert_eq!(s.fit_mode, FitMode::Whole);
+    assert_eq!(s.view_defaults().fit_mode, FitMode::Whole);
     // The explicit keys must parse as written — "ltr"/"single" are NON-default
     // variants, so these also prove explicit values win over the defaults.
-    assert_eq!(s.reading_direction, ReadingDirection::Ltr);
-    assert_eq!(s.spread_mode, SpreadMode::Single);
-    assert_eq!(s.cover_mode, CoverMode::Standalone);
+    assert_eq!(s.view_defaults().reading_direction, ReadingDirection::Ltr);
+    assert_eq!(s.view_defaults().spread_mode, SpreadMode::Single);
+    assert_eq!(s.view_defaults().cover_mode, CoverMode::Standalone);
 }
 
 #[test]
@@ -330,32 +334,33 @@ fn from_json_unknown_fit_mode_value_errors() {
 #[test]
 fn push_recent_disabled_is_noop() {
     let mut s = Settings::default();
-    assert!(!s.track_recent_sources);
+    assert!(!s.track_recent_sources());
     s.push_recent(PathBuf::from("/some/path"));
-    assert!(s.recent_sources.is_empty());
+    assert!(s.recent_sources().is_empty());
 }
 
 #[test]
 fn push_recent_dedups_moves_to_front_and_caps() {
-    let mut s = Settings {
-        track_recent_sources: true,
-        ..Default::default()
-    };
+    let mut s = Settings::default();
+    s.set_track_recent_sources(true);
 
     // Pushing the same path twice dedups to a single entry.
     s.push_recent(PathBuf::from("/dup"));
     s.push_recent(PathBuf::from("/dup"));
-    assert_eq!(s.recent_sources.len(), 1);
+    assert_eq!(s.recent_sources().len(), 1);
 
     // Push more than MAX_RECENT_SOURCES distinct paths; cap is enforced and
     // the most-recent push is at the front.
-    s.recent_sources.clear();
+    s.clear_recent_sources();
     for i in 0..(MAX_RECENT_SOURCES + 5) {
         s.push_recent(PathBuf::from(format!("/path/{i}")));
     }
-    assert_eq!(s.recent_sources.len(), MAX_RECENT_SOURCES);
+    assert_eq!(s.recent_sources().len(), MAX_RECENT_SOURCES);
     let last = MAX_RECENT_SOURCES + 5 - 1;
-    assert_eq!(s.recent_sources[0], PathBuf::from(format!("/path/{last}")));
+    assert_eq!(
+        s.recent_sources()[0],
+        PathBuf::from(format!("/path/{last}"))
+    );
 }
 
 #[test]
@@ -393,7 +398,7 @@ fn from_json_caps_recent_sources_on_load() {
     })
     .to_string();
     let s = Settings::from_json(&json).unwrap();
-    assert_eq!(s.recent_sources.len(), MAX_RECENT_SOURCES);
+    assert_eq!(s.recent_sources().len(), MAX_RECENT_SOURCES);
 }
 
 // ── FIX 3 regression: cache_size=0 normalized to 1; preload_pages=0 kept ──
@@ -402,18 +407,14 @@ fn from_json_caps_recent_sources_on_load() {
 
 #[test]
 fn push_recent_promotes_existing_middle_entry() {
-    let mut s = Settings {
-        track_recent_sources: true,
-        recent_sources: vec![
-            PathBuf::from("/a"),
-            PathBuf::from("/b"),
-            PathBuf::from("/c"),
-        ],
-        ..Default::default()
-    };
+    let mut s = Settings::default();
+    s.set_track_recent_sources(true);
+    for path in ["/c", "/b", "/a"] {
+        s.push_recent(path.into());
+    }
     s.push_recent(PathBuf::from("/b"));
     assert_eq!(
-        s.recent_sources,
+        s.recent_sources(),
         vec![
             PathBuf::from("/b"),
             PathBuf::from("/a"),
@@ -446,19 +447,16 @@ fn migrate_preserves_existing_preload_pages() {
 #[test]
 fn language_defaults_to_en() {
     assert_eq!(Language::default(), Language::En);
-    assert_eq!(Settings::default().language, Language::En);
+    assert_eq!(Settings::default().language(), Language::En);
 }
 
 #[test]
 fn language_serializes_as_ietf_tag() {
     // The snake_case serde tags must stay "en"/"ja" — the presentation layer's
     // Fluent localizer (`langid_for`) consumes them as locale identifiers.
-    let json = Settings {
-        language: Language::Ja,
-        ..Default::default()
-    }
-    .to_json()
-    .unwrap();
+    let mut settings = Settings::default();
+    settings.set_language(Language::Ja);
+    let json = settings.to_json().unwrap();
     assert!(json.contains("\"language\": \"ja\""), "json was {json}");
 }
 
@@ -467,7 +465,7 @@ fn from_json_missing_language_defaults_to_en() {
     // A JSON object that omits `language` must produce `En` via
     // `#[serde(default)]`, identical to how `cover_mode`/`fit_mode` were added.
     let s = Settings::from_json(r#"{"version":1}"#).unwrap();
-    assert_eq!(s.language, Language::En);
+    assert_eq!(s.language(), Language::En);
 }
 
 #[test]
@@ -489,11 +487,9 @@ fn from_json_unknown_language_value_errors() {
 
 #[test]
 fn cache_config_reflects_fields() {
-    let s = Settings {
-        cache_capacity: 30,
-        prefetch_radius: 5,
-        ..Default::default()
-    };
+    let mut s = Settings::default();
+    s.set_prefetch_radius(5);
+    s.set_cache_capacity(30);
     let cfg = s.cache_config();
     assert_eq!(cfg.capacity(), 30);
     assert_eq!(cfg.radius(), 5);
@@ -502,21 +498,16 @@ fn cache_config_reflects_fields() {
 #[test]
 fn cache_config_capacity_is_at_least_the_window_floor() {
     // The value object clamps capacity even if the raw field somehow held 0.
-    let s = Settings {
-        cache_capacity: 0,
-        ..Default::default()
-    };
+    let s: Settings = serde_json::from_str(r#"{"cache_size":0}"#).unwrap();
     assert_eq!(s.cache_config().capacity(), 8);
     assert_eq!(s.cache_config().radius(), s.prefetch_radius);
 }
 
 #[test]
 fn set_prefetch_radius_raises_capacity_to_the_window_floor() {
-    let mut settings = Settings {
-        cache_capacity: 2,
-        prefetch_radius: 0,
-        ..Settings::default()
-    };
+    let mut settings = Settings::default();
+    settings.set_prefetch_radius(0);
+    settings.set_cache_capacity(2);
 
     let cfg = settings.set_prefetch_radius(3);
 
@@ -531,10 +522,10 @@ fn set_prefetch_radius_raises_capacity_to_the_window_floor() {
 fn set_cache_capacity_clamps_and_persists() {
     use crate::cache_config::{MAX_CACHE_CAPACITY, MAX_PREFETCH_RADIUS};
 
-    let mut settings = Settings {
-        prefetch_radius: MAX_PREFETCH_RADIUS + 1,
-        ..Settings::default()
-    };
+    let mut settings: Settings = serde_json::from_value(serde_json::json!({
+        "preload_pages": MAX_PREFETCH_RADIUS + 1,
+    }))
+    .unwrap();
 
     for (requested, expected) in [(0, 12), (MAX_CACHE_CAPACITY + 1, MAX_CACHE_CAPACITY)] {
         let cfg = settings.set_cache_capacity(requested);
@@ -589,7 +580,7 @@ fn from_json_clamps_preload_pages_above_max() {
 
 #[test]
 fn window_defaults_to_none() {
-    assert_eq!(Settings::default().window, None);
+    assert_eq!(Settings::default().window(), None);
 }
 
 #[test]
@@ -605,7 +596,7 @@ fn window_omitted_from_default_json() {
 #[test]
 fn from_json_missing_window_defaults_to_none() {
     let s = Settings::from_json(r#"{"version":1}"#).unwrap();
-    assert_eq!(s.window, None);
+    assert_eq!(s.window(), None);
 }
 
 #[test]
@@ -613,7 +604,7 @@ fn from_json_floors_window_size() {
     let s = Settings::from_json(r#"{"version":1,"window":{"width":100,"height":50,"x":7,"y":9}}"#)
         .unwrap();
     assert_eq!(
-        s.window.unwrap().frame(),
+        s.window().unwrap().frame(),
         Rect {
             width: 480,
             height: 600,
@@ -629,7 +620,7 @@ fn from_json_discards_inflated_window_geometry() {
         r#"{"version":1,"window":{"width":110592,"height":1982,"x":0,"y":66}}"#,
     )
     .unwrap();
-    assert_eq!(s.window, None);
+    assert_eq!(s.window(), None);
 }
 
 #[test]
@@ -639,7 +630,7 @@ fn from_json_keeps_a_sane_window_geometry() {
     )
     .unwrap();
     assert_eq!(
-        s.window.unwrap().frame(),
+        s.window().unwrap().frame(),
         Rect {
             width: 1400,
             height: 900,
@@ -651,15 +642,13 @@ fn from_json_keeps_a_sane_window_geometry() {
 
 #[test]
 fn window_json_shape_is_unchanged() {
-    let settings = Settings {
-        window: WindowGeometry::new(Rect {
-            width: 1024,
-            height: 768,
-            x: 120,
-            y: -40,
-        }),
-        ..Default::default()
-    };
+    let mut settings = Settings::default();
+    settings.set_window(WindowGeometry::new(Rect {
+        width: 1024,
+        height: 768,
+        x: 120,
+        y: -40,
+    }));
     assert!(settings.to_json().unwrap().contains("\"window\": {\n    \"width\": 1024,\n    \"height\": 768,\n    \"x\": 120,\n    \"y\": -40\n  }"));
 }
 
@@ -679,18 +668,19 @@ fn normalize_clamps_out_of_range_fields() {
     use crate::cache_config::{MAX_CACHE_CAPACITY, MAX_PREFETCH_RADIUS};
     // A `Settings` built any way other than `from_json` (e.g. hand-built in memory)
     // must still be brought inside its domain invariants by `normalize`.
-    let mut s = Settings {
-        cache_capacity: MAX_CACHE_CAPACITY + 50,
-        prefetch_radius: MAX_PREFETCH_RADIUS + 10,
-        recent_sources: (0..MAX_RECENT_SOURCES + 5)
-            .map(|i| PathBuf::from(format!("/p{i}")))
-            .collect(),
-        ..Settings::default()
-    };
+    let recent_sources: Vec<_> = (0..MAX_RECENT_SOURCES + 5)
+        .map(|i| PathBuf::from(format!("/p{i}")))
+        .collect();
+    let mut s: Settings = serde_json::from_value(serde_json::json!({
+        "cache_size": MAX_CACHE_CAPACITY + 50,
+        "preload_pages": MAX_PREFETCH_RADIUS + 10,
+        "recent_files": recent_sources,
+    }))
+    .unwrap();
     s.normalize();
     assert_eq!(s.cache_capacity, MAX_CACHE_CAPACITY);
     assert_eq!(s.prefetch_radius, MAX_PREFETCH_RADIUS);
-    assert_eq!(s.recent_sources.len(), MAX_RECENT_SOURCES);
+    assert_eq!(s.recent_sources().len(), MAX_RECENT_SOURCES);
 }
 
 #[test]
@@ -700,7 +690,7 @@ fn allow_rar_archives_missing_field_loads_as_true() {
     let json = serde_json::json!({"version": SETTINGS_VERSION}).to_string();
     let s = Settings::from_json(&json).unwrap();
     assert!(
-        s.allow_rar_archives,
+        s.archive_policy().allow_rar,
         "missing allow_rar_archives must load as true (new default)"
     );
 }
@@ -709,7 +699,7 @@ fn allow_rar_archives_missing_field_loads_as_true() {
 fn missing_auto_update_check_loads_as_true() {
     let s = Settings::from_json(r#"{"version":1}"#).unwrap();
     assert!(
-        s.auto_update_check,
+        s.auto_update_check(),
         "absent auto_update_check must load as true"
     );
 }
@@ -719,4 +709,73 @@ fn none_skipped_and_last_check_are_omitted_from_json() {
     let json = Settings::default().to_json().unwrap();
     assert!(!json.contains("skipped_version"));
     assert!(!json.contains("last_update_check"));
+}
+
+#[test]
+fn settings_json_bytes_are_unchanged() {
+    let settings = non_default_settings();
+    assert_eq!(
+        Settings::from_json(&settings.to_json().unwrap()).unwrap(),
+        settings
+    );
+}
+
+#[test]
+fn view_defaults_are_stored_flat() {
+    let settings =
+        Settings::from_json(r#"{"version":1,"reading_direction":"ltr","fit_mode":"actual"}"#)
+            .unwrap();
+    assert_eq!(
+        settings.view_defaults(),
+        ResolvedView {
+            reading_direction: ReadingDirection::Ltr,
+            spread_mode: SpreadMode::Auto,
+            cover_mode: CoverMode::Standalone,
+            fit_mode: FitMode::Actual,
+        }
+    );
+    assert!(settings.to_json().unwrap().starts_with(
+        r#"{
+  "version": 1,
+  "reading_direction": "ltr",
+  "spread_mode": "auto",
+  "cover_mode": "standalone",
+  "fit_mode": "actual","#
+    ));
+}
+
+#[test]
+fn unknown_keys_still_load() {
+    assert_eq!(
+        Settings::from_json(r#"{"version":1,"future_key":true}"#).unwrap(),
+        Settings::default()
+    );
+}
+
+#[test]
+fn set_language_reports_a_change() {
+    let mut settings = Settings::default();
+    assert!(!settings.set_language(Language::En));
+    assert!(settings.set_language(Language::Ja));
+    assert_eq!(settings.language(), Language::Ja);
+}
+
+#[test]
+fn record_update_check_and_skip_version() {
+    let mut settings = Settings::default();
+    settings.record_update_check(1_700_000_000);
+    assert_eq!(settings.last_update_check(), Some(1_700_000_000));
+    settings.skip_version("v9.9.9".into());
+    assert_eq!(settings.skipped_version(), Some("v9.9.9"));
+}
+
+#[test]
+fn clear_recent_sources_empties_the_list() {
+    let mut settings = Settings::default();
+    settings.set_track_recent_sources(true);
+    settings.push_recent("/a".into());
+    settings.push_recent("/b".into());
+    assert_eq!(settings.recent_sources().len(), 2);
+    settings.clear_recent_sources();
+    assert!(settings.recent_sources().is_empty());
 }

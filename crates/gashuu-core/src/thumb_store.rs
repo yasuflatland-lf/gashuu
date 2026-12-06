@@ -184,7 +184,8 @@ pub trait ThumbStore: Send + Sync {
         img: &DecodedImage,
     ) -> Result<(), CoreError>;
     /// Remove every stored thumbnail (cover and strip, every size, every content stamp)
-    /// of `id`. Returns the number of files this call removed. A store that defers removal returns 0.
+    /// of `id`. Returns the number of files this call removed. A store that defers
+    /// removal returns 0.
     fn purge_book(&self, id: &BookId) -> usize;
     fn clear(&self) -> ClearCacheReport;
     fn prune(&self, max_bytes: u64) -> PruneReport;

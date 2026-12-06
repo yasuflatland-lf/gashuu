@@ -263,10 +263,11 @@ and `anchored_zoom` keeps the point under the cursor fixed during zoom.
 ### Settings
 
 `settings.rs`. The persistent user-settings domain model and its JSON representation.
-`SettingsStore` is an alias for `DocumentStore<Settings>`. The view-mode vocabulary it persists
-(`reading_direction`/`spread_mode`/`cover_mode`/`fit_mode`/`language`/`key_bindings`) now lives in
-`view_modes.rs` (see below); `Settings` is just one consumer. `Settings::view_defaults()`
-projects its four global view modes into a `ResolvedView` for per-book override resolution.
+`SettingsStore` is an alias for `DocumentStore<Settings>`.
+All fields are private. Callers use named operations to change view defaults, cache settings,
+recents, language, archive policy, window geometry, update checks and web guidance.
+`view_defaults()` returns the stored `ResolvedView`. Serde flattens its four fields into the
+existing top-level keys immediately after `version`.
 `recent_sources` is most-recent-first and capped on both write and load by
 `MAX_RECENT_SOURCES = 10`.
 
@@ -362,7 +363,8 @@ See the amendments in [ADR-0005](ADRs/0005-settings-persistence.md).
 ### view-mode vocabulary (`view_modes.rs`)
 
 `view_modes.rs` (extracted from `settings.rs`) defines `ReadingDirection`, `SpreadMode`,
-`CoverMode`, `FitMode`, `Language`, and the `KeyBindings` value object.
+`CoverMode`, `FitMode`, and the `KeyBindings` value object.
+`locale.rs` defines the UI display language, re-exported as `gashuu_core::Language`.
 `SpreadNavigation` calls the crate-private `SpreadMode::resolve(aspect: f32) -> SpreadLayout`.
 The crate-private `SpreadLayout` has only `Single` and `Double` variants and is never persisted.
 `Settings` (in `settings.rs`) is one consumer, and the pure modules
@@ -405,16 +407,17 @@ slint/tracing).
 PERSISTED, partial form `ViewOverride { reading_direction, spread_mode, cover_mode, fit_mode }` —
 each an `Option<Enum>` where `None` means INHERIT the global default (an active choice, NOT
 "unknown"); `Copy`, immutable, `Default`/`none()` == all-`None`, `is_empty()` == all-`None` (the
-serde `skip_serializing_if` predicate on `Book::overrides`). The TRANSIENT, total form
-`ResolvedView` — every field concrete, never persisted, produced by `Settings::view_defaults()`
+serde `skip_serializing_if` predicate on `Book::overrides`). The total form
+`ResolvedView` has four concrete modes, returned by `Settings::view_defaults()`
 or `ViewOverride::resolve(ResolvedView) -> ResolvedView` (the single definition of the per-field
 `unwrap_or(global)` fallback). The public inverse
 `ViewOverride::differences_from(ResolvedView, ResolvedView) -> ViewOverride` produces the minimal
 write-back (`Some` only for fields that differ from global), with the round-trip invariant
 `differences_from(view, global).resolve(global) == view`. Re-exported from the crate root
 (`pub use view_override::{ResolvedView, ViewOverride}`).
-The UI installs this view through `RuntimeView::apply`. See [ADR-0007](ADRs/0007-per-book-view-overrides.md) for the design
-decision and [patterns.md](patterns.md) ("Partial/total override pair") for the value-object flavor.
+The UI installs this view through `RuntimeView::apply`. See
+[ADR-0007](ADRs/0007-per-book-view-overrides.md) for the design decision and
+[patterns.md](patterns.md) ("Partial/total override pair") for the value-object flavor.
 
 ### Library aggregate
 
@@ -514,11 +517,10 @@ readback can round partially transparent RGB values.
 ## crates/gashuu-worker (wasm32 worker)
 
 The portable library carries `BookId` in requests, responses and sweep inventories. Each ID
-serializes as a bare JSON string. The worker dispatches requests using injected decoders.
-The wasm binary installs the
-dedicated worker message handler and posts `Ready` after setup.
-Each message carries JSON text in `m` to preserve exact 64-bit ids. Responses
-with images carry transferable RGBA8 buffers in `b`, in metadata order.
+serializes as a bare JSON string. The worker dispatches requests using injected decoders. The wasm
+binary installs the dedicated worker message handler and posts `Ready` after setup. Each message
+carries JSON text in `m` to preserve exact 64-bit ids. Responses with images carry transferable
+RGBA8 buffers in `b`, in metadata order.
 
 One request runs at a time. The interactive lane handles opens and spreads
 ahead of background thumbnails, covers, page counts, and storage operations.
@@ -854,15 +856,15 @@ save-injection seam used by `OpenBookUseCase` and exit staging; `persist` suppli
 stored `LibraryStoreHandle` for production handler calls.
 
 `LeavePointService::persist(route)` is the ONE leave-point persistence chokepoint. The service owns
-the state, runtime view, dialog session, settings, library, and store handles once; `persist` delegates
-to `persist_with` by injecting `save_library(&library_store, …)`. The transaction stages the
-applicable position write-back, delegates view-mode routing
+the state, runtime view, dialog session, settings, library, and store handles once; `persist`
+delegates to `persist_with` by injecting `save_library(&library_store, …)`. The transaction stages
+the applicable position write-back, delegates view-mode routing
 to `stage_view_modes_to_sink`, and saves the library at most once. `stage_view_modes_to_sink`'s
 `match route` selects the sink: `DialogClosedOnLibrary` → global reconcile;
 `DialogClosedOnViewer` / `LeaveViewer` / `OpenDifferentBook` → per-book write-back; `AppExit` →
-per-book write-back first, then a global reconcile when `RuntimeView::has_open_book` is false. `Suspend` uses the
-same view-mode sinks when no dialog is open. With an active dialog, suspend writes back the reading
-position and preserves the dialog session and its unconfirmed edits
+per-book write-back first, then a global reconcile when `RuntimeView::has_open_book` is false.
+`Suspend` uses the same view-mode sinks when no dialog is open. With an active dialog, suspend
+writes back the reading position and preserves the dialog session and its unconfirmed edits
 ([issue #664](https://github.com/yasuflatland-lf/gashuu/issues/664)).
 The global sink runs on Library-dialog close and when no book is open at exit or dialog-free
 suspend. Both the global sink and a Library-scope `DialogSession::end` use
@@ -873,12 +875,16 @@ the shared `Settings` handle to stage only fields that differ from global. The p
 is `view_override_to_write_back(open_book, view, global, inherit_pending)`; pending inherit keeps
 priority and emits `ViewOverride::none()` outright. The predicate is derived from runtime equality,
 so mode setters do not participate in its maintenance.
+
+See [Per-book view overrides: write-back-at-leave-point + screen-scoped dialog routing](patterns.md#per-book-view-overrides-write-back-at-leave-point--screen-scoped-dialog-routing-per-book-view-overrides).
+
 ### runtime_view
 
 `runtime_view.rs`. `RuntimeView` is the shared read and write path for a complete runtime
 `ResolvedView`. Direction, spread, and cover live in `ViewerState`. Fit lives in `ViewportState`.
-`apply` sets the direction, normalizes the spread once for the new spread and cover modes, and
-sets fit, resetting zoom. `apply_global` reads the defaults from `Settings` and installs them.
+`apply` sets direction, spread, and cover while preserving the anchor page. The visible spread
+is derived on read under the new modes. It then sets fit, resetting zoom.
+`apply_global` reads the defaults from `Settings` and installs them.
 `store_as_global` copies the current view into those defaults. `close_open_book` closes the
 viewer and releases its backend session, restores the global view, and clears the pending reset
 intent. Both empty-book rejection and removal of the open book use this operation.
@@ -1003,7 +1009,7 @@ All four share a private `visible_paths(search, library)` join and are headlessl
 
 ### carousel
 
-`carousel.rs`. UI-thread adapter layer between `library_model` and Slint: `to_carousel_item` (private) maps a `CarouselData` row to a `CarouselItem` (placeholder `slint::Image::default()` cover); `build_carousel_model(library: &Library, indices: &[usize], is_available: &dyn Fn(&Book) -> bool)` (pub(crate)) is a HEADLESS builder — no `ViewerWindow` arg — returning the `Rc<VecModel<CarouselItem>>`; a separate `bind_carousel_model(ui, model)` performs the Slint bind (the build/bind split enables unit tests over visible-index order); `cover_requests(library: &Library, indices: &[usize])` (pub(crate)) derives the per-book `CoverRequest` list with an ID for library updates and a location from `book_path::locate` for source and cache access, re-basing each request's `row` to the enumerated position in the filtered `indices` slice (not the library index), so cover targets stay aligned with the filtered carousel model; `thumb_state_at` (pub(crate)) re-fetches a row's thumbnail state for the scrubber preview.
+`carousel.rs`. UI-thread adapter layer between `library_model` and Slint: `to_carousel_item` (private) maps a `CarouselData` row to a `CarouselItem` (cover in the `ImageSlot::Loading` state); `build_carousel_model(library: &Library, indices: &[usize], is_available: &dyn Fn(&Book) -> bool)` (pub(crate)) is a HEADLESS builder — no `ViewerWindow` arg — returning the `Rc<VecModel<CarouselItem>>`; a separate `bind_carousel_model(ui, model)` performs the Slint bind (the build/bind split enables unit tests over visible-index order); `cover_requests(library: &Library, indices: &[usize])` (pub(crate)) derives the per-book `CoverRequest` list with an ID for library updates and a location from `book_path::locate` for source and cache access, re-basing each request's `row` to the enumerated position in the filtered `indices` slice (not the library index), so cover targets stay aligned with the filtered carousel model.
 
 ### carousel refresh / projection (`carousel_refresh.rs`)
 
@@ -1317,16 +1323,21 @@ vertical-only — over `struct ThumbnailItem { image, page, loaded, failed }`. #
 per-cell markup with the shared `ThumbnailCell` component (border ring / background / radius /
 loaded-loading-failed-highlighted states now live there).
 
-**`ui_marshal.rs`** provides the `EpochCounter` and `EpochGuard` used to drop superseded
-UI completions. `Epoch` fits in a positive Slint `int`, so open and add can pass it
-through their finalize callbacks. Finalize handlers reject nonpositive values and
-drain only a started, current generation.
+**`image_slot.rs`** represents loading, loaded and failed images as `ImageSlot` and maps
+that state to the Slint fields of thumbnail and carousel rows. `patch_row` and
+`patch_vec_row` update rows by position. `image_row_done` uses `ui_done` to guard the
+completion before converting decoded pixels and patching the current model on the UI thread.
+`ImageSlot`, `patch_row` and `image_row_done` supersede the scrubber guidance (`ThumbState`,
+`thumb_state_at`) and loader-failure guidance (`ThumbCell`, `apply_loaded_cover`,
+`set_cover_failed`, `mark_cover_failed`) in [patterns.md](patterns.md) and
+[test-audit-ui.md](test-audit-ui.md) (full documentation update deferred to #865).
 
 **`thumbnail_strip.rs`** owns the strip model on desktop and web. On open it creates one
 placeholder per page and requests the first 16 pages (or the whole book if shorter) via
 `BookBackend::thumbnail`.
 Scrolling or resizing requests fresh pages in the viewport and its three-page margin on either side.
-Each UI-thread completion updates its row to loaded or failed. Closing the session suppresses
+Each UI-thread completion updates its row to loaded or failed. The scrubber preview reads
+the same state from the strip through `thumbnail_slot_at`. Closing the session suppresses
 pending deliveries, and the strip epoch guards against updates to a replacement model.
 Starting without a session clears the strip. On web, the Worker processes thumbnail requests
 in its background lane.
@@ -1464,7 +1475,7 @@ the same asynchronous page decoder as strip thumbnails to decode page zero and
 passes the resulting cover to `CoverContext::store`.
 The OPFS bridge preloads cover bytes before dispatch and applies the writes and removals
 queued by the staged `ThumbStore`. A staged purge reports zero files removed
-because the OPFS bridge performs the deletion later. Reads and writes are best-effort. At startup, the
-worker uses the same `PrunePlan` as desktop to prune covers to a 64 MiB budget.
+because the OPFS bridge performs the deletion later. Reads and writes are
+best-effort. At startup, the worker uses the same `PrunePlan` as desktop to prune covers to a 64 MiB budget.
 Only successful removals count toward that budget. A `DeleteBook` request purges
 the carousel cover at `COVER_MAX_SIDE`, the same size the UI requests.
