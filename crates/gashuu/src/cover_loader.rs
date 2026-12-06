@@ -7,8 +7,10 @@
 use crate::backend::{BackendError, BookBackend};
 use crate::carousel::update_carousel_row;
 use crate::page_count_prefetch::PageCountPrefetch;
+use crate::slint_image::to_slint_image;
+use crate::stores::LibraryStoreHandle;
 use crate::ui_marshal::{ui_done, EpochCounter, EpochGuard};
-use crate::{to_slint_image, CarouselItem, LibraryStoreHandle, ViewerWindow};
+use crate::{CarouselItem, ViewerWindow};
 use gashuu_core::{
     ArchivePolicy, BookId, DecodedImage, Library, Settings, ThumbStore, COVER_MAX_SIDE,
 };

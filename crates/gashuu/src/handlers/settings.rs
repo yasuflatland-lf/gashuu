@@ -7,14 +7,15 @@ use crate::enum_adapters::{
     reading_direction_to_index, spread_mode_to_index,
 };
 use crate::library_model::{LibrarySearchState, LibrarySelectionState};
-use crate::page_loader::PageController;
 use crate::runtime_view::RuntimeView;
+use crate::stores::{save_library, save_settings, LibraryStoreHandle, SettingsStoreHandle};
+use crate::ui_marshal::with_ui;
+use crate::viewer_presenter::ViewerPresenter;
 use crate::viewer_state::ViewerState;
 use crate::viewport::ViewportState;
 use crate::{
-    cover_loader, i18n, push_selection_toolbar_state, refresh, refresh_library_carousel,
-    save_library, save_settings, with_ui, CarouselRefresh, LeavePointService, LibraryStoreHandle,
-    SettingsStoreHandle, ViewModeRoute, ViewerWindow,
+    cover_loader, i18n, push_selection_toolbar_state, refresh_library_carousel, CarouselRefresh,
+    LeavePointService, ViewModeRoute, ViewerWindow,
 };
 use gashuu_core::{Library, Settings, ThumbStore, ViewOverride};
 use slint::ComponentHandle;
@@ -65,6 +66,7 @@ fn clear_storage_after_library_save(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn wire_settings_handlers(
     ui: &ViewerWindow,
+    viewer: &ViewerPresenter,
     state: &Rc<RefCell<ViewerState>>,
     viewport: &Rc<RefCell<ViewportState>>,
     settings: &Rc<RefCell<Settings>>,
@@ -72,7 +74,6 @@ pub(crate) fn wire_settings_handlers(
     library: &Rc<RefCell<Library>>,
     leave_point: &Rc<LeavePointService>,
     covers: &Rc<cover_loader::CoverController>,
-    pages: &Rc<PageController>,
     search: &Rc<RefCell<LibrarySearchState>>,
     selection: &Rc<RefCell<LibrarySelectionState>>,
     localizer: &Rc<i18n::Localizer>,
@@ -89,7 +90,6 @@ pub(crate) fn wire_settings_handlers(
     let library = Rc::clone(library);
     let leave_point = Rc::clone(leave_point);
     let covers = Rc::clone(covers);
-    let pages = Rc::clone(pages);
     let search = Rc::clone(search);
     let selection = Rc::clone(selection);
     let localizer = Rc::clone(localizer);
@@ -256,18 +256,16 @@ pub(crate) fn wire_settings_handlers(
     // Reset-to-global (viewer only): clear THIS book's override to inherit global
     // defaults, apply to the live view, and re-seed the dialog's combos.
     {
+        let viewer = viewer.clone();
         let ui_weak = ui.as_weak();
-        let state = Rc::clone(&state);
         let settings = Rc::clone(&settings);
-        let viewport = Rc::clone(&viewport);
-        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
+        let runtime = RuntimeView::new(Rc::clone(viewer.state()), Rc::clone(viewer.viewport()));
         let dialog_session = Rc::clone(&dialog_session);
         let library = Rc::clone(&library);
-        let localizer = Rc::clone(&localizer);
         let library_store = Rc::clone(&library_store);
         ui.on_reset_overrides(move || {
             with_ui(&ui_weak, |ui| {
-                if let Some(id) = state.borrow().open_book().cloned() {
+                if let Some(id) = viewer.state().borrow().open_book().cloned() {
                     let changed = library
                         .borrow_mut()
                         .set_overrides(&id, ViewOverride::none());
@@ -277,7 +275,7 @@ pub(crate) fn wire_settings_handlers(
                     if let Err(e) = save_library(&library_store, &library.borrow()) {
                         report_save_error(
                             &ui,
-                            localizer.loader(),
+                            viewer.localizer().loader(),
                             super::SaveTarget::Library,
                             &e,
                             "failed to save library on override reset",
@@ -287,14 +285,7 @@ pub(crate) fn wire_settings_handlers(
                 dialog_session
                     .borrow_mut()
                     .reset_to_global(&runtime, &settings);
-                refresh(
-                    &ui,
-                    &state.borrow(),
-                    &viewport,
-                    localizer.loader(),
-                    &pages,
-                    ui.as_weak(),
-                );
+                viewer.refresh(&ui);
                 // Sync the open dialog's combos to the now-global values.
                 let view = runtime.current();
                 ui.set_reading_direction_index(reading_direction_to_index(view.reading_direction));
@@ -402,122 +393,76 @@ pub(crate) fn wire_settings_handlers(
 /// Registers the view-mode and preference setter callbacks (reading direction,
 /// spread, cover, fit, cache size, preload, recents tracking, language) onto `ui`.
 /// Panel constraint (#151): explicit handle list IS the dependency list — no AppState bundle.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn wire_view_mode_handlers(
     ui: &ViewerWindow,
+    viewer: &ViewerPresenter,
     state: &Rc<RefCell<ViewerState>>,
-    viewport: &Rc<RefCell<ViewportState>>,
     settings: &Rc<RefCell<Settings>>,
     library: &Rc<RefCell<Library>>,
-    pages: &Rc<PageController>,
     search: &Rc<RefCell<LibrarySearchState>>,
     selection: &Rc<RefCell<LibrarySelectionState>>,
-    localizer: &Rc<i18n::Localizer>,
 ) {
     let state = Rc::clone(state);
-    let viewport = Rc::clone(viewport);
     let settings = Rc::clone(settings);
     let library = Rc::clone(library);
-    let pages = Rc::clone(pages);
     let search = Rc::clone(search);
     let selection = Rc::clone(selection);
-    let localizer = Rc::clone(localizer);
 
     // Settings setters (one per control). Mode/cover/direction are idempotent via their
     // "changed" bool; fit uses an equality guard. borrow_mut in the `if` drops before refresh.
     {
+        let viewer = viewer.clone();
         let ui_weak = ui.as_weak();
-        let state = Rc::clone(&state);
-        let viewport = Rc::clone(&viewport);
-        let pages = Rc::clone(&pages);
-        let localizer = Rc::clone(&localizer);
         ui.on_set_reading_direction(move |i| {
             with_ui(&ui_weak, |ui| {
                 let dir = index_to_reading_direction(i);
                 // Mutates the runtime view mode only; while a book is open it persists to
                 // the book's per-book override via the leave-point service, not Settings.
-                if state.borrow_mut().set_reading_direction(dir) {
-                    refresh(
-                        &ui,
-                        &state.borrow(),
-                        &viewport,
-                        localizer.loader(),
-                        &pages,
-                        ui.as_weak(),
-                    );
+                if viewer.state().borrow_mut().set_reading_direction(dir) {
+                    viewer.refresh(&ui);
                 }
             })
         });
     }
     {
+        let viewer = viewer.clone();
         let ui_weak = ui.as_weak();
-        let state = Rc::clone(&state);
-        let viewport = Rc::clone(&viewport);
-        let pages = Rc::clone(&pages);
-        let localizer = Rc::clone(&localizer);
         ui.on_set_spread_mode(move |i| {
             with_ui(&ui_weak, |ui| {
                 let mode = index_to_spread_mode(i);
                 // Mutates the runtime view mode only; while a book is open it persists to
                 // the book's per-book override via the leave-point service, not Settings.
-                if state.borrow_mut().set_spread_mode(mode) {
-                    refresh(
-                        &ui,
-                        &state.borrow(),
-                        &viewport,
-                        localizer.loader(),
-                        &pages,
-                        ui.as_weak(),
-                    );
+                if viewer.state().borrow_mut().set_spread_mode(mode) {
+                    viewer.refresh(&ui);
                 }
             })
         });
     }
     {
+        let viewer = viewer.clone();
         let ui_weak = ui.as_weak();
-        let state = Rc::clone(&state);
-        let viewport = Rc::clone(&viewport);
-        let pages = Rc::clone(&pages);
-        let localizer = Rc::clone(&localizer);
         ui.on_set_cover_mode(move |i| {
             with_ui(&ui_weak, |ui| {
                 let mode = index_to_cover_mode(i);
                 // Mutates the runtime view mode only; while a book is open it persists to
                 // the book's per-book override via the leave-point service, not Settings.
-                if state.borrow_mut().set_cover_mode(mode) {
-                    refresh(
-                        &ui,
-                        &state.borrow(),
-                        &viewport,
-                        localizer.loader(),
-                        &pages,
-                        ui.as_weak(),
-                    );
+                if viewer.state().borrow_mut().set_cover_mode(mode) {
+                    viewer.refresh(&ui);
                 }
             })
         });
     }
     {
+        let viewer = viewer.clone();
         let ui_weak = ui.as_weak();
-        let state = Rc::clone(&state);
-        let viewport = Rc::clone(&viewport);
-        let pages = Rc::clone(&pages);
-        let localizer = Rc::clone(&localizer);
         ui.on_set_fit_mode(move |i| {
             with_ui(&ui_weak, |ui| {
                 let mode = index_to_fit_mode(i);
                 // Equality guard (viewport setter isn't idempotent-by-return); the viewport
                 // owns fit_mode, persisted to the book's per-book override, not Settings.
-                if viewport.borrow().fit_mode() != mode {
-                    viewport.borrow_mut().set_fit(mode);
-                    refresh(
-                        &ui,
-                        &state.borrow(),
-                        &viewport,
-                        localizer.loader(),
-                        &pages,
-                        ui.as_weak(),
-                    );
+                if viewer.viewport().borrow().fit_mode() != mode {
+                    viewer.viewport().borrow_mut().set_fit(mode);
+                    viewer.refresh(&ui);
                 }
             })
         });
@@ -559,12 +504,9 @@ pub(crate) fn wire_view_mode_handlers(
         });
     }
     {
+        let viewer = viewer.clone();
         let ui_weak = ui.as_weak();
-        let state = Rc::clone(&state);
         let settings = Rc::clone(&settings);
-        let viewport = Rc::clone(&viewport);
-        let pages = Rc::clone(&pages);
-        let localizer = Rc::clone(&localizer);
         let library = Rc::clone(&library);
         let search = Rc::clone(&search);
         let selection = Rc::clone(&selection);
@@ -578,30 +520,29 @@ pub(crate) fn wire_view_mode_handlers(
                 settings.borrow_mut().language = lang;
                 // Reload the Fluent catalog. Loud-panic policy: embedded catalogs +
                 // exhaustive langid_for make load failure unreachable; a panic surfaces bugs.
-                localizer.switch(lang);
+                viewer.localizer().switch(lang);
                 // Push the loaded catalog into the Strings global so every Fluent label
                 // flips to the new language before the next paint.
-                localizer.push_strings_to_ui(&ui);
+                viewer.localizer().push_strings_to_ui(&ui);
                 #[cfg(target_arch = "wasm32")]
                 ui.invoke_storage_inventory_changed();
                 ui.set_key_bindings_text(
-                    crate::i18n::dynamic::shortcuts_help(localizer.loader()).into(),
+                    crate::i18n::dynamic::shortcuts_help(viewer.localizer().loader()).into(),
                 );
-                refresh(
-                    &ui,
-                    &state.borrow(),
-                    &viewport,
-                    localizer.loader(),
-                    &pages,
-                    ui.as_weak(),
-                );
+                viewer.refresh(&ui);
                 // Recompose the selection-toolbar strings in the new language.
-                push_selection_toolbar_state(&ui, &localizer, &selection, &search, &library);
+                push_selection_toolbar_state(
+                    &ui,
+                    viewer.localizer(),
+                    &selection,
+                    &search,
+                    &library,
+                );
                 // Recompose the library-count label too: the language switch skips
                 // `refresh_library_carousel`, so re-push it from the current book count.
                 ui.set_library_count_text(
                     crate::i18n::dynamic::library_count_text(
-                        localizer.loader(),
+                        viewer.localizer().loader(),
                         library.borrow().books().len(),
                     )
                     .into(),

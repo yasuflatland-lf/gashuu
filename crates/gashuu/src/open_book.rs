@@ -49,12 +49,12 @@ pub(crate) struct NoticesContent {
 }
 
 /// Result of [`OpenBookUseCase::apply_opened`]. Carries enough information for
-/// `main.rs` to finalize the UI without any i18n logic in this module.
+/// the presenter to finalize the UI without any i18n logic in this module.
 #[derive(Debug)]
 pub(crate) enum OpenOutcome {
     /// The presentation layer localizes the failure.
     Error(BackendError),
-    /// The open succeeded. `main.rs`'s `finalize_open` refreshes the viewer,
+    /// The open succeeded. `ViewerPresenter::finalize_open` refreshes the viewer,
     /// launches thumbnails, formats `notices` via `i18n::dynamic::format_notices`,
     /// and — when `count_changed` (the open back-filled a page count) — rebuilds
     /// the library carousel so the shelf reflects the new count.
@@ -64,7 +64,7 @@ pub(crate) enum OpenOutcome {
     },
     /// The source opened cleanly but has zero pages, so the book must NOT be
     /// entered in the viewer. The book has been removed from the library (if it
-    /// was present) and the library re-saved. `main.rs` stays on the Library
+    /// was present) and the library re-saved. the carousel open handler stays on the Library
     /// screen, rebuilds the carousel, and shows a notice built from this data.
     ///
     /// `title` is the removed book's display title (looked up from the stored
@@ -93,7 +93,7 @@ pub(crate) enum SkippedDetail {
 
 /// Coordinates the "open a book" use case. The headless collaborators it
 /// threads are fields, so the open sites call [`OpenBookUseCase::apply_opened`]
-/// with the requested ID and the backend result; `main.rs`'s `finalize_open` applies the UI
+/// with the requested ID and the backend result; `ViewerPresenter::finalize_open` applies the UI
 /// effects (symmetry with `RemoveBooksUseCase`).
 pub(crate) struct OpenBookUseCase {
     state: Rc<RefCell<ViewerState>>,
@@ -696,7 +696,7 @@ mod tests {
 
     #[test]
     fn empty_book_rejected_outcome_constructs_and_matches() {
-        // Pin the variant shape `main.rs`'s finalize_open formats against: the
+        // Pin the variant shape `ViewerPresenter::finalize_open` formats against: the
         // three named fields (title, removed, save_error) destructure as expected.
         let outcome = OpenOutcome::EmptyBookRejected {
             title: "Empty Book".to_string(),

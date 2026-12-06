@@ -2,25 +2,28 @@ use crate::backend::{BackendError, BookBackend, BookImporter, OpenedBook};
 use crate::book_path::{locate, request_id};
 use crate::dialog_session::{DialogScope, DialogSession};
 use crate::picker::{forget_uploads, BookPicker, PickedBook, UploadHandle};
+use crate::screen_nav::go_to_viewer;
+use crate::stores::{save_library, LibraryStoreHandle};
+use crate::ui_marshal::with_ui;
+use crate::viewer_presenter::ViewerPresenter;
 use crate::{
     add_controller,
     carousel::{apply_selection_flags, set_carousel_selected},
     cover_loader, i18n, open_book, remove_books,
 };
 use crate::{
-    apply_add_report, current_book_name, finalize_empty_book_rejected, finalize_open,
-    finalize_remove, go_to_viewer, push_selection_toolbar_state, refresh_library_carousel,
-    save_library, visible_index_to_id, with_ui, CarouselRefresh, LibraryStoreHandle, ViewerWindow,
+    apply_add_report, current_book_name, finalize_empty_book_rejected, finalize_remove,
+    push_selection_toolbar_state, refresh_library_carousel, visible_index_to_id, CarouselRefresh,
+    ViewerWindow,
 };
 use crate::{
     library_model::{LibrarySearchState, LibrarySelectionState},
     navigation::NavState,
     open_controller::OpenController,
-    page_loader::PageController,
     selection_projection,
     thumbnail_strip::ThumbnailController,
 };
-use crate::{runtime_view::RuntimeView, viewer_state::ViewerState, viewport::ViewportState};
+use crate::{runtime_view::RuntimeView, viewer_state::ViewerState};
 use gashuu_core::BookId;
 use gashuu_core::{Library, Settings, ThumbStore};
 use slint::ComponentHandle;
@@ -380,8 +383,8 @@ fn end_session_and_apply_opened(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn wire_carousel_handlers(
     ui: &ViewerWindow,
+    viewer: &ViewerPresenter,
     state: &Rc<RefCell<ViewerState>>,
-    viewport: &Rc<RefCell<ViewportState>>,
     dialog_session: &Rc<RefCell<DialogSession>>,
     library: &Rc<RefCell<Library>>,
     nav: &Rc<RefCell<NavState>>,
@@ -389,7 +392,6 @@ pub(crate) fn wire_carousel_handlers(
     open_book: &Rc<open_book::OpenBookUseCase>,
     open_ctrl: &Rc<OpenController>,
     covers: &Rc<cover_loader::CoverController>,
-    pages: &Rc<PageController>,
     thumbs: &Rc<ThumbnailController>,
     search: &Rc<RefCell<LibrarySearchState>>,
     selection: &Rc<RefCell<LibrarySelectionState>>,
@@ -399,7 +401,6 @@ pub(crate) fn wire_carousel_handlers(
     // Rebind the `&Rc<_>` params to owned `Rc` locals so each closure's `Rc::clone(&handle)`
     // prelude stays byte-identical to its pre-extraction form in `main`.
     let state = Rc::clone(state);
-    let viewport = Rc::clone(viewport);
     let dialog_session = Rc::clone(dialog_session);
     let library = Rc::clone(library);
     let nav = Rc::clone(nav);
@@ -407,7 +408,6 @@ pub(crate) fn wire_carousel_handlers(
     let open_book = Rc::clone(open_book);
     let open_ctrl = Rc::clone(open_ctrl);
     let covers = Rc::clone(covers);
-    let pages = Rc::clone(pages);
     let thumbs = Rc::clone(thumbs);
     let search = Rc::clone(search);
     let selection = Rc::clone(selection);
@@ -426,16 +426,14 @@ pub(crate) fn wire_carousel_handlers(
     // Single-open finalize: drain only the current epoch, then run the complete
     // mutation/persistence/UI tail on the event-loop thread.
     {
+        let viewer = viewer.clone();
         let ui_weak = ui.as_weak();
         let open_ctrl = Rc::clone(&open_ctrl);
         let nav = Rc::clone(&nav);
         let open_book = Rc::clone(&open_book);
-        let state = Rc::clone(&state);
-        let viewport = Rc::clone(&viewport);
-        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
+        let runtime = RuntimeView::new(Rc::clone(viewer.state()), Rc::clone(viewer.viewport()));
         let dialog_session = Rc::clone(&dialog_session);
         let settings = Rc::clone(&settings);
-        let pages = Rc::clone(&pages);
         let thumbs = Rc::clone(&thumbs);
         let carousel = carousel.clone();
         ui.on_open_finalize(move |epoch| {
@@ -459,8 +457,8 @@ pub(crate) fn wire_carousel_handlers(
                 // Enter the Viewer ONLY on a clean open: an empty source was already
                 // removed, and a failed open must keep the user on the Library screen.
                 let enter_viewer = matches!(outcome, open_book::OpenOutcome::Success { .. });
-                finalize_open(&ui, &state, &viewport, &pages, &thumbs, &carousel, outcome);
-                ui.set_current_book_name(current_book_name(&state).into());
+                viewer.finalize_open(&ui, &thumbs, &carousel, outcome);
+                ui.set_current_book_name(current_book_name(viewer.state()).into());
                 if enter_viewer {
                     go_to_viewer(&ui, &nav, &carousel.covers);
                 }
@@ -593,13 +591,12 @@ pub(crate) fn wire_carousel_handlers(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn wire_selection_handlers(
     ui: &ViewerWindow,
+    viewer: &ViewerPresenter,
     state: &Rc<RefCell<ViewerState>>,
-    viewport: &Rc<RefCell<ViewportState>>,
     dialog_session: &Rc<RefCell<DialogSession>>,
     settings: &Rc<RefCell<Settings>>,
     library: &Rc<RefCell<Library>>,
     covers: &Rc<cover_loader::CoverController>,
-    pages: &Rc<PageController>,
     strip: &Rc<ThumbnailController>,
     search: &Rc<RefCell<LibrarySearchState>>,
     selection: &Rc<RefCell<LibrarySelectionState>>,
@@ -792,11 +789,12 @@ pub(crate) fn wire_selection_handlers(
     // Delete confirmed: run the `RemoveBooksUseCase` transaction (mutate + save with
     // rollback, cover purge, close-if-open), then finalize the UI. Modal dismissed always.
     {
+        let viewer = viewer.clone();
         let ui_weak = ui.as_weak();
         let carousel = carousel.clone();
-        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(viewport));
+        let runtime = RuntimeView::new(Rc::clone(viewer.state()), Rc::clone(viewer.viewport()));
         let remove_books = remove_books::RemoveBooksUseCase::new(
-            Rc::clone(&state),
+            Rc::clone(viewer.state()),
             runtime,
             Rc::clone(&dialog_session),
             Rc::clone(settings),
@@ -808,8 +806,6 @@ pub(crate) fn wire_selection_handlers(
             importer.clone(),
             Arc::clone(&thumbs),
         );
-        let viewport = Rc::clone(viewport);
-        let pages = Rc::clone(pages);
         let strip = Rc::clone(strip);
         ui.on_confirm_delete_accepted(move || {
             with_ui(&ui_weak, |ui| {
@@ -818,7 +814,7 @@ pub(crate) fn wire_selection_handlers(
                 // rebuilt on the next open).
                 ui.set_show_confirm_delete(false);
                 finalize_remove(&ui, &carousel, outcome, |ui| {
-                    crate::clear_closed_book_view(ui, &state.borrow(), &viewport, &pages, &strip);
+                    viewer.clear_closed_book_view(ui, &strip);
                 });
             })
         });
@@ -854,6 +850,7 @@ pub(crate) fn wire_selection_handlers(
 mod tests {
     use super::*;
     use crate::open_book::opened;
+    use crate::viewport::ViewportState;
     use gashuu_core::{
         CoverMode, FitMode, ReadingDirection, ResolvedView, SpreadMode, ViewOverride,
     };

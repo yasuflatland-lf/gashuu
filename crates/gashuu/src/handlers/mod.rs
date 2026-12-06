@@ -1,9 +1,5 @@
 //! Callback wiring for the Slint window, grouped by feature (#151).
-//! Each `wire_*` fn takes exactly the handles its closures clone — the
-//! per-closure `Rc::clone` list is that handler's dependency list.
-//! Each wire_* fn rebinds its `&Rc` params to owned locals (`let x = Rc::clone(x);`)
-//! so the per-closure `Rc::clone(&x)` prelude lines stay byte-identical to their
-//! pre-extraction form in `fn main` (and clippy::needless_borrow stays quiet).
+//! Callbacks capture the presenter for viewer rendering and the handles needed for their own work.
 use crate::ViewerWindow;
 use gashuu_core::CoreError;
 
@@ -11,6 +7,8 @@ use gashuu_core::CoreError;
 pub(crate) mod drag_drop;
 pub(crate) mod library;
 pub(crate) mod settings;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod storage;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod update;
 pub(crate) mod viewer;

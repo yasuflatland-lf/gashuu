@@ -6,6 +6,15 @@ use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
+/// Upgrade a window `Weak` and run `f` with the live `ViewerWindow`, or no-op if
+/// the window is gone (teardown race). Replaces the repeated
+/// `let Some(ui) = ui_weak.upgrade() else { return; };` preamble.
+pub(crate) fn with_ui(weak: &slint::Weak<ViewerWindow>, f: impl FnOnce(ViewerWindow)) {
+    if let Some(ui) = weak.upgrade() {
+        f(ui);
+    }
+}
+
 /// One generation of an async stream. Always in `1..=i32::MAX`, so it crosses a
 /// Slint `int` callback losslessly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -251,7 +251,7 @@ impl ViewerState {
     }
 
     /// The current spread's leading page index. Used by the highlight wiring in
-    /// `main.rs` (`refresh` pushes it into `current-index`), and by the unit
+    /// `viewer_presenter.rs` (`refresh` pushes it into `current-index`), and by the unit
     /// tests below.
     pub fn index(&self) -> usize {
         self.nav.index()

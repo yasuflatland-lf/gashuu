@@ -2,11 +2,7 @@
 //! model, (re)start cover loading for the visible rows, and map between visible
 //! carousel rows and library book IDs.
 //!
-//! Extracted from `main.rs` (mirrors the `view_sync.rs` split): these items form
-//! one cohesive unit — the [`CarouselRefresh`] collaborator bundle and every
-//! function that consumes it — driven almost entirely from `handlers::library`
-//! and `handlers::settings`. `go_to_library` / `go_to_viewer` stay in `main.rs`
-//! and route their carousel work through here. UI-thread only.
+//! The library and settings handlers and screen transitions share this UI-thread projection.
 
 use crate::add_books::{apply_outcomes_and_save, select_add_notice, AddNotice, AddReport};
 use crate::add_controller;
@@ -16,12 +12,34 @@ use crate::carousel::{
 use crate::library_model::{LibrarySearchState, LibrarySelectionState};
 use crate::open_book::EmptyBookOutcome;
 use crate::remove_books::RemoveOutcome;
-use crate::{cover_loader, i18n, save_library, LibraryStoreHandle, ViewerWindow};
+use crate::stores::{save_library, LibraryStoreHandle};
+use crate::{cover_loader, i18n, ViewerWindow};
 use gashuu_core::BookId;
 use gashuu_core::Library;
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::rc::Rc;
+
+/// Build the empty-book auto-removal status line: the localized
+/// `empty_book_removed` notice, with the localized library-save-failure detail
+/// appended via the shared `format!("{base} \u{2014} {detail}")` pattern when
+/// `save_error` is `Some`. Shared by the two removal paths (the open-time
+/// `finalize_open` arm and the cover-time `on_empty_book_detected` handler) so
+/// both paths report the same removal notice.
+fn empty_book_removed_status(
+    loader: &i18n_embed::fluent::FluentLanguageLoader,
+    title: &str,
+    save_error: Option<&str>,
+) -> String {
+    let base = crate::i18n::dynamic::empty_book_removed(loader, title);
+    match save_error {
+        Some(e) => {
+            let detail = crate::i18n::dynamic::failed_save_library(loader, &e);
+            format!("{base} \u{2014} {detail}")
+        }
+        None => base,
+    }
+}
 
 /// Resolve a VISIBLE carousel `index` to its underlying book ID,
 /// through the search state's projection — the SAME hop `on_carousel_open` uses
@@ -332,7 +350,7 @@ pub(crate) fn finalize_empty_book_rejected(
     deps.search.borrow_mut().recompute(&deps.library.borrow());
     refresh_library_carousel(ui, deps, CarouselFocus::Keep);
     if removal.removed {
-        let status = crate::empty_book_removed_status(
+        let status = empty_book_removed_status(
             deps.localizer.loader(),
             &removal.title,
             removal.save_error.as_deref(),
