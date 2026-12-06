@@ -149,6 +149,10 @@ proptest! {
         let mut lib = Library::new();
         let ids = ["/m/A/0.cbz", "/m/A 2/1.cbz", "/m/b/2.cbz", "/m/absent.cbz"].map(BookId::new);
         let mut model = [(0, None); 3];
+        // The model's resume read: the recorded index clamped into a known total.
+        let clamp = |recorded: usize, total: Option<usize>| {
+            total.map_or(recorded, |count| recorded.min(count - 1))
+        };
         for id in &ids[..model.len()] {
             assert!(lib.add(id.clone(), title(id)).is_some());
         }
@@ -163,25 +167,27 @@ proptest! {
                 ProgressOp::SetCount(_, count) => lib.set_page_count(&ids[i], NonZeroUsize::new(count).unwrap()),
             };
 
-            if let Some((resume, total)) = model.get_mut(i) {
-                let old = (*resume, *total);
+            if let Some((recorded, total)) = model.get_mut(i) {
+                let old = (*recorded, *total);
                 match op {
                     ProgressOp::SetResume(_, page) => {
-                        *resume = total.map_or(page, |count| page.min(count - 1));
+                        if page != clamp(*recorded, *total) {
+                            *recorded = page;
+                        }
                     }
                     ProgressOp::SetCount(_, count) => {
                         *total = Some(count);
-                        *resume = (*resume).min(count - 1);
                     }
                 }
-                prop_assert_eq!(changed, old != (*resume, *total), "{:?}", op);
+                prop_assert_eq!(changed, old != (*recorded, *total), "{:?}", op);
             } else {
                 prop_assert!(!changed, "{:?}", op);
                 prop_assert_eq!(lib.to_json().unwrap(), before.unwrap());
             }
 
-            for (id, expected) in ids.iter().zip(model) {
+            for (id, (recorded, total)) in ids.iter().zip(model) {
                 let progress = lib.book(id).unwrap().progress();
+                let expected = (clamp(recorded, total), total);
                 prop_assert_eq!((progress.last_viewed(), progress.total().map(NonZeroUsize::get)), expected, "{:?} after {:?}", id, op);
             }
         }
@@ -732,9 +738,7 @@ fn progress_total_is_none_for_fresh_book() {
 }
 
 #[test]
-fn set_page_count_repairs_a_stale_resume_page() {
-    // A book read to page 41 whose archive later shrank to 5 pages: writing the
-    // new count must also pull the stored resume back into the book.
+fn set_page_count_keeps_a_stale_resume_page() {
     let mut lib = Library::new();
     let path = BookId::new("/manga/a.cbz");
     assert!(lib.add(path.clone(), title(&path)).is_some());
@@ -743,22 +747,18 @@ fn set_page_count_repairs_a_stale_resume_page() {
         lib.set_page_count(&path, NonZeroUsize::new(5).unwrap()),
         "the count write changed something, so the caller must save"
     );
-    assert_eq!(
-        lib.book(&path)
-            .map(|b| b.progress().last_viewed())
-            .unwrap_or(0),
-        4,
-        "resume clamped to the last index"
-    );
-    assert_eq!(lib.books()[0].progress().current(), 5);
+    let progress = lib.book(&path).unwrap().progress();
+    assert_eq!(progress.last_viewed(), 4);
+    assert_eq!(progress.current(), 5);
+    assert_eq!(progress.recorded(), 40);
 }
 
 #[test]
-fn stale_pair_in_json_is_clamped_on_load() {
+fn stale_pair_in_json_reads_clamped_and_saves_verbatim() {
     let json = r#"{"path":"a.cbz","title":"a","last_page":40,"page_count":5}"#;
     let book: Book = serde_json::from_str(json).unwrap();
     assert_eq!(book.progress().last_viewed(), 4);
-    assert_eq!(serde_json::to_value(book).unwrap()["last_page"], 4);
+    assert_eq!(serde_json::to_value(book).unwrap()["last_page"], 40);
 }
 
 #[test]
@@ -891,12 +891,25 @@ fn register_opened_resumes_at_recorded_last_page() {
 }
 
 #[test]
+fn transient_smaller_page_count_does_not_lower_resume() {
+    let mut lib = Library::new();
+    let id = BookId::new("/manga/a.cbz");
+    lib.register_opened(&id, "A", NonZeroUsize::new(10));
+    assert!(lib.set_resume_page(&id, 8));
+
+    let shortened = lib.register_opened(&id, "A", NonZeroUsize::new(5));
+    assert_eq!(shortened.resume.last_viewed(), 4);
+    assert!(!lib.set_resume_page(&id, 4));
+
+    let restored = lib.register_opened(&id, "A", NonZeroUsize::new(10));
+    assert_eq!(restored.resume.last_viewed(), 8);
+}
+
+#[test]
 fn register_opened_twice_preserves_recorded_resume_page() {
     // Re-opening a book must NOT reset its resume position: the idempotent
     // add inside register_opened keeps the existing entry (and its resume_page).
-    // The resume is deliberately IN RANGE for the 10-page count — an out-of-range
-    // one is now repaired by `set_page_count`, which would test the clamp rather
-    // than the preservation this case is about.
+    // The resume is within the measured 10-page count.
     let mut lib = Library::new();
     let p = BookId::new("/manga/a.cbz");
     lib.register_opened(&p, &title(&p), NonZeroUsize::new(10));
@@ -1150,6 +1163,36 @@ fn normalize_merges_exact_duplicate_ids() {
 }
 
 #[test]
+fn duplicate_merge_does_not_invent_progress() {
+    let json = r#"{"version":1,"books":[
+        {"path":"/nonexistent/formal/a.cbz","title":"a","last_page":0,"page_count":10},
+        {"path":"/nonexistent/formal/a.cbz","title":"a","last_page":50,"page_count":0}
+    ]}"#;
+    let lib = Library::from_json(json).unwrap();
+
+    assert_eq!(lib.books().len(), 1);
+    let progress = lib.books()[0].progress();
+    assert_eq!(progress.last_viewed(), 0);
+    assert_eq!(progress.total(), NonZeroUsize::new(10));
+    assert_eq!(progress.fraction(), 0.0);
+}
+
+#[test]
+fn duplicate_merge_keeps_position_and_total_from_one_member() {
+    let json = r#"{"version":1,"books":[
+        {"path":"/nonexistent/formal/a.cbz","title":"a","last_page":3,"page_count":10},
+        {"path":"/nonexistent/formal/a.cbz","title":"a","last_page":7,"page_count":20}
+    ]}"#;
+    let lib = Library::from_json(json).unwrap();
+
+    assert_eq!(lib.books().len(), 1);
+    let progress = lib.books()[0].progress();
+    assert_eq!(progress.last_viewed(), 7);
+    assert_eq!(progress.total(), NonZeroUsize::new(20));
+    assert_eq!(progress.fraction(), 7.0 / 19.0);
+}
+
+#[test]
 fn normalize_dedup_keeps_set_resume_page_on_the_only_copy() {
     let mut lib = library_with_exact_duplicate_ids();
     lib.normalize();
@@ -1224,7 +1267,7 @@ fn recanonicalize_merges_two_spellings_of_same_file() {
     );
 
     // Two entries naming the SAME file, fields set so the merge policy is non-vacuous:
-    // max resume_page + first Some page_count from member[1]; override + title from member[0].
+    // Progress comes from member[1], while overrides and title come from member[0].
     let json = serde_json::json!({
         "version": 1,
         "books": [
@@ -1252,12 +1295,12 @@ fn recanonicalize_merges_two_spellings_of_same_file() {
     assert_eq!(
         book.progress().last_viewed(),
         7,
-        "resume_page is the max across members"
+        "resume comes from the member with a known total"
     );
     assert_eq!(
         book.progress().total(),
         NonZeroUsize::new(20),
-        "page_count is the first Some in vec order"
+        "count comes from the same member as the resume"
     );
     assert_eq!(
         book.title(),
@@ -1272,10 +1315,7 @@ fn recanonicalize_merges_two_spellings_of_same_file() {
 }
 
 #[test]
-fn merge_group_clamps_the_survivor_position() {
-    // The merge takes `resume_page` as the MAX and `page_count` as the first
-    // `Some`, so the two fields can come from DIFFERENT members and pair a large
-    // position with a small total. The survivor must be repaired.
+fn merge_group_prefers_the_member_with_a_known_total() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("Book.cbz");
     std::fs::write(&file, []).unwrap();
@@ -1298,14 +1338,8 @@ fn merge_group_clamps_the_survivor_position() {
     assert_eq!(lib.books().len(), 1, "the two spellings merge");
     let book = &lib.books()[0];
     assert_eq!(
-        book.progress().total(),
-        NonZeroUsize::new(5),
-        "count is the first Some"
-    );
-    assert_eq!(
-        book.progress().last_viewed(),
-        4,
-        "the max resume is clamped into the surviving page count"
+        book.progress(),
+        ReadingProgress::new(0, NonZeroUsize::new(5))
     );
 }
 

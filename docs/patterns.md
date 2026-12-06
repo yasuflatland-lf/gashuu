@@ -1088,10 +1088,14 @@ later re-added once its canonical form is reachable, the aggregate's exact-path 
 earlier verbatim entry, and a SECOND `Book` is inserted — a duplicate carrying its own separate
 `last_page` / `page_count` / `overrides`. On the NEXT load, `library_store::from_json` calls
 `Library::recanonicalize_and_merge()` before the pure `normalize()` pass. It canonicalizes each
-stored path, groups entries by the resolved key, and uses `merge_group` to keep the maximum resume
-page, the first `Some` page count, and the first non-empty overrides in stored-vector order; the
-first member supplies the title, and `last_opened` is repointed to the survivor. The I/O remains
-outside the aggregate's pure `normalize()` hook. Session scope still matters: a duplicate created
+stored path, groups entries by the resolved key, and uses `merge_group` to keep the progress
+pair selected by `ReadingProgress::merged` and the first non-empty overrides in stored-vector
+order; the first member supplies the title, and `last_opened` is repointed to the survivor.
+`ReadingProgress::merged` takes the known-total member with the largest clamped resume index,
+choosing the first member on ties. If all totals are unknown, it keeps the largest recorded
+index with an unknown total. See the [Library aggregate](architecture.md#library-aggregate) and
+the clamp-on-read amendment in [ADR-0006](ADRs/0006-reading-position-value-object.md#amendment-clamp-on-read-issue-1445).
+The I/O remains outside the aggregate's pure `normalize()` hook. Session scope still matters: a duplicate created
 after startup is not healed immediately; it converges on the next load. Related: the
 canonical-keying discipline below ("Key `Library` by the CANONICAL path") and the
 `add`-returns-stored-value entry (#82) above; the emptiness rule that runs at the SAME add boundary

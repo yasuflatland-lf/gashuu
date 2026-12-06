@@ -150,19 +150,26 @@ whole Update (#65) type-system lift, are unaffected.
 | Section (original text kept intact) | Superseded claim | Current truth |
 | --- | --- | --- |
 | Decision 1 | `ReadingProgress { reached, total }` | fields are `{ last_viewed, total }` |
-| Decision 1 | `fraction()` … `total == 0 -> 0.0` | `total` is `None` or `Some(t) with t <= 1` -> `0.0` |
+| Decision 1 | `fraction()` … `total == 0 -> 0.0` | Unknown totals yield `0.0` and one-page totals yield `1.0`. |
 | Decision 1 | `is_unread()` | never shipped; `is_at_start()` is the shipped predicate |
 | Alternatives (C) | "Rejected for THIS decision" | ADOPTED (issue #454); see this Amendment |
-| Positive, bullet 1 | "the `total == 0` guard" | the `total <= 1` guard |
-| Costs, bullet 2 | "permits `reached > total`" | the constructor clamps `last_viewed` to `total - 1` when the total is known; an unknown total leaves it verbatim |
+| Positive, bullet 1 | "the `total == 0` guard" | `fraction()` handles unknown and one-page totals explicitly. |
+| Costs, bullet 2 | "permits `reached > total`" | The recorded index may exceed the final page index. `last_viewed()` bounds the resume page when the total is known. |
 | Costs, bullet 3 | "Persisted semantics remain mode-dependent … deferral" | resolved (final-page exception) |
 | Update (#65), bullet 1 | "`total` is now `Option<usize>`" | the field and `total()` both use `Option<NonZeroUsize>` |
-| Update (#65), bullet 1 | "`fraction()` returns `0.0` … defensively for `Some(0)`" | `Some(0)` is unrepresentable (`NonZeroUsize`); the real guard is `t <= 1` |
-| Amendment, Accepted side effects, bullet 2 | "tolerated at read time, never rejected at construction" | construction clamps a known-total position |
+| Update (#65), bullet 1 | "`fraction()` returns `0.0` … defensively for `Some(0)`" | `NonZeroUsize` makes `Some(0)` unrepresentable. |
+| Amendment, Accepted side effects, bullet 1 | A one-page book has fraction `0.0` and is never finished. | A known one-page total yields fraction `1.0`. |
+| Amendment, Accepted side effects, bullet 2 | Construction clamps a known-total position. | `last_viewed()` clamps the position on read. |
 | Decision 2 | "It is TRANSIENT" | Each `Book` stores a `ReadingProgress` and serializes its two components through `BookRecord`. |
-| Amendment, Accepted side effects, bullet 2 | "`Library::set_page_count` and `merge_group` also repair the persisted pair" | The constructor clamps on load, on mutation, and when combining progress from merged books. The next ordinary save persists the correction. |
+| Amendment, Accepted side effects, bullet 2 | "`Library::set_page_count` and `merge_group` also repair the persisted pair" | A count update keeps the recorded index. A merge keeps a single member's progress pair. |
+| Amendment, Shipped formulas | `current() = last_viewed.saturating_add(1)` | `current()` uses the clamped read, `last_viewed().saturating_add(1)`. For example, `ReadingProgress::new(40, nz(5)).current() == 5`. See "Amendment: clamp on read". |
+| Amendment, Shipped formulas | `fraction()` uses the raw `last_viewed` and returns `0.0` for a known one-page total. | Unknown totals yield `0.0`. Known one-page totals yield `1.0`. Other known totals use the clamped `last_viewed() / (total - 1)`. See "Amendment: clamp on read". |
+| Amendment, note after this table | Architecture is "already consistent with the formulas above". | The architecture entry reflects "Amendment: clamp on read". |
 | Update (#65), bullet 2 | `Book::page_count_opt()` is the public accessor | Callers use `book.progress().total()`. |
 | Previous amendment, after this table | The book accessor remained unchanged. | Issue [2/45] removed the forwarding accessor. |
+| Amendment: `Book` stores `ReadingProgress`, first paragraph | The constructor and setters clamp the stored index. | Construction stores the index verbatim. A count update keeps it. Recording the displayed resume page also keeps it. |
+| Amendment: `Book` stores `ReadingProgress`, first paragraph | A merge combines the maximum stored index and the first known count. | A merge selects one member's pair using the clamp-on-read merge rule below. |
+| Amendment: `Book` stores `ReadingProgress`, second paragraph | A stale index is corrected on load and saved at the new value. | Loading and saving preserve the recorded index. |
 
 `Book::page_count_opt() -> Option<usize>` (Update #65, bullet 2) is UNCHANGED and still correct
 (`crates/gashuu-core/src/library.rs:120`).
@@ -190,3 +197,25 @@ index on the next ordinary save.
 `ReadingProgress::total()` returns `Option<NonZeroUsize>` and is the only page-count
 accessor. Issue #833 removed `Book::page_count_opt()` and `ReadingProgress::total_count()`
 and made the `with_total` and `with_last_viewed` builders crate-private.
+
+## Amendment: clamp on read (issue [14/45])
+
+Only reader navigation moves the bookmark. A page-count measurement updates the total
+and preserves the recorded page. `last_viewed()` clamps the index to `total - 1`
+when the total is known. `current()` and `fraction()` derive their values from that
+resume index. Writing back the displayed resume page preserves the recorded page,
+so a temporarily shorter archive can reopen at the original bookmark once its full
+page count returns.
+
+Version 1 JSON stores the recorded index verbatim. `last_page` can exceed
+`page_count - 1` for a known count. Older builds can read such records and clamp
+the pair on load.
+
+A duplicate merge keeps one member's progress pair. Among members with a known
+total, it takes the highest clamped resume index, choosing the first member in
+iteration order on ties. If all totals are unknown, it keeps the highest recorded
+index with an unknown total.
+
+A known one-page total yields `fraction() == 1.0`. The add flow and cover-count
+prefetch can measure totals before a book is opened, so an added one-page book can
+show as complete before its first open. An unknown total yields `0.0`.
