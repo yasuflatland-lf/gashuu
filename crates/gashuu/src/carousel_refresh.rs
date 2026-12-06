@@ -75,25 +75,6 @@ fn entry_focus_index(lib: &Library, visible_indices: &[usize]) -> i32 {
         .unwrap_or(0)
 }
 
-/// Snap the carousel's `focused-index` to the last-read book ("continue reading")
-/// when ENTERING the Library screen. A plain set at the entry moment — NOT a
-/// binding — so user navigation owns focus afterwards. This OVERRIDES the
-/// refresh's reset-to-0: a caller that just ran `refresh_library_carousel` with
-/// `reset_focus = true` calls this immediately after, and the snap always wins.
-/// Resolved through the CURRENT visible set (`entry_focus_index`); the borrow is
-/// confined to the snap computation and drops before the UI set.
-pub(crate) fn snap_carousel_focus_to_last_opened(
-    ui: &ViewerWindow,
-    library: &RefCell<Library>,
-    search: &RefCell<LibrarySearchState>,
-) {
-    let focus = {
-        let lib = library.borrow();
-        entry_focus_index(&lib, search.borrow().visible_indices())
-    };
-    ui.set_carousel_focused_index(focus);
-}
-
 /// Clamp a carousel focused index into the valid range for a projection of
 /// `visible_count` rows: `[0, visible_count - 1]`, or `0` when the projection is
 /// empty. Pure so the destructive-delete refresh can pin the focused index to a
@@ -178,12 +159,24 @@ pub(crate) struct CarouselRefresh {
     pub(crate) localizer: Rc<i18n::Localizer>,
 }
 
+/// Focus to apply to the new visible rows before dispatching covers.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum CarouselFocus<'a> {
+    /// Keep the current carousel row.
+    Keep,
+    /// Focus row zero after a query change or history clear.
+    First,
+    /// Focus the last-opened book, falling back to row zero.
+    LastOpened,
+    /// Focus this book if visible, otherwise keep the current row.
+    Book(&'a BookId),
+}
+
 /// Project the CURRENT (already-recomputed) search state into the carousel:
-/// rebuild + bind the filtered carousel model, optionally reset carousel focus
-/// to row 0, and (re)start cover loading for the visible rows. The SINGLE place
-/// the carousel + cover stream are refreshed from the shared search state, shared
-/// by the initial boot build, the debounced query callback, and book additions
-/// and removals.
+/// rebuild + bind the filtered carousel model, apply the requested focus, and
+/// (re)start cover loading for the visible rows. The SINGLE place the carousel +
+/// cover stream are refreshed from the shared search state, shared by the initial
+/// boot build, the debounced query callback, and book additions and removals.
 ///
 /// This function only READS `visible_indices()`; it does NOT recompute. Every
 /// caller mutates the search state through a recomputing entry point first —
@@ -196,18 +189,31 @@ pub(crate) struct CarouselRefresh {
 pub(crate) fn refresh_library_carousel(
     ui: &ViewerWindow,
     deps: &CarouselRefresh,
-    reset_focus: bool,
+    focus: CarouselFocus<'_>,
 ) {
     // Read everything the refresh needs under a single borrow, then drop it
     // before the UI mutations and `covers.start`.
-    let (book_count, model, cover_reqs, indices) = {
+    let (book_count, model, cover_reqs, indices, focused_index) = {
         let lib = deps.library.borrow();
         let indices = deps.search.borrow().visible_indices().to_vec();
+        let focused_index = match focus {
+            CarouselFocus::Keep => None,
+            CarouselFocus::First => Some(0),
+            CarouselFocus::LastOpened => Some(entry_focus_index(&lib, &indices)),
+            CarouselFocus::Book(id) => {
+                let row = visible_focus_index_for_id(&lib, &indices, id);
+                if row.is_none() {
+                    tracing::warn!(%id, "requested carousel focus book is not visible");
+                }
+                row.map(|row| row as i32)
+            }
+        };
         (
             lib.books().len() as i32,
             build_carousel_model(&lib, &indices, &crate::book_availability::is_available),
             cover_requests(&lib, &indices),
             indices,
+            focused_index,
         )
     };
 
@@ -253,8 +259,8 @@ pub(crate) fn refresh_library_carousel(
             }
         });
     }
-    if reset_focus {
-        ui.set_carousel_focused_index(0);
+    if let Some(row) = focused_index {
+        ui.set_carousel_focused_index(row);
     }
     // Re-apply bulk selection over the freshly built (unselected) rows so a selection
     // survives a query change / add (keyed by ID, not index). Refs drop before covers.start.
@@ -273,7 +279,7 @@ pub(crate) fn refresh_library_carousel(
         &deps.library,
     );
     // Dispatch covers nearest the focused row first so a large library streams the visible
-    // neighbourhood immediately. Read focus AFTER the reset above so reset-focus starts at row 0.
+    // neighbourhood immediately.
     let focus_row = ui.get_carousel_focused_index().max(0) as usize;
     deps.covers.start(
         ui.as_weak(),
@@ -324,7 +330,7 @@ pub(crate) fn finalize_empty_book_rejected(
         prune_selection_to_shelf(&deps.selection, &deps.library);
     }
     deps.search.borrow_mut().recompute(&deps.library.borrow());
-    refresh_library_carousel(ui, deps, false);
+    refresh_library_carousel(ui, deps, CarouselFocus::Keep);
     if removal.removed {
         let status = crate::empty_book_removed_status(
             deps.localizer.loader(),
@@ -365,8 +371,8 @@ pub(crate) fn finalize_remove(
                 close_viewer(ui);
             }
             // `run` already recomputed the projection and cleared the selection. Rebuild from
-            // the fresh visible set (no focus reset — the focused index is clamped below).
-            refresh_library_carousel(ui, deps, false);
+            // the fresh visible set (`Keep` — the focused index is clamped below).
+            refresh_library_carousel(ui, deps, CarouselFocus::Keep);
             #[cfg(target_arch = "wasm32")]
             ui.invoke_storage_inventory_changed();
             // Clamp the focused index into the NEW visible row count BEFORE Slint can
@@ -462,13 +468,19 @@ pub(crate) fn apply_add_report(
         return;
     }
     // Rebuild from in-memory state even if the save fails, so the added books are visible
-    // (the save error is surfaced below). Focus is set explicitly later, so don't reset to 0.
+    // (the save error is surfaced below).
     // `search` and `library` are distinct RefCells, so this mut+shared borrow can't conflict.
     // `force_visible` recomputes internally, so the visible set is consistent before refresh.
     deps.search
         .borrow_mut()
         .force_visible(added_ids.clone(), &deps.library.borrow());
-    refresh_library_carousel(ui, deps, false);
+    refresh_library_carousel(
+        ui,
+        deps,
+        added_ids
+            .first()
+            .map_or(CarouselFocus::Keep, CarouselFocus::Book),
+    );
     #[cfg(target_arch = "wasm32")]
     ui.invoke_storage_inventory_changed();
     match save_result {
@@ -504,58 +516,163 @@ pub(crate) fn apply_add_report(
             }
         }
     }
-    // Focus the first newly added book by its VISIBLE row (the carousel renders
-    // the filtered slice), not its full-library index.
-    if let Some(first_id) = added_ids.first() {
-        let index = {
-            let lib = deps.library.borrow();
-            let search = deps.search.borrow();
-            visible_focus_index_for_id(&lib, search.visible_indices(), first_id)
-        };
-        if let Some(index) = index {
-            ui.set_carousel_focused_index(index as i32);
-        } else {
-            // force_visible + recompute guarantees the just-added book is a visible row, so
-            // this is unreachable; fail loudly in dev/test, log and fall through in release.
-            debug_assert!(
-                false,
-                "add: forced-visible book {} not found in visible rows",
-                first_id
-            );
-            tracing::warn!(
-                id = %first_id,
-                "add: forced-visible book not found in visible rows; focus not restored"
-            );
-        }
-    }
     ui.invoke_focus_carousel();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::fake::{Call, FakeBackend};
     use slint::Model;
 
-    fn refresh_deps(library: Library, query: &str) -> CarouselRefresh {
+    fn refresh_deps(library: Library, query: &str) -> (CarouselRefresh, Rc<FakeBackend>) {
         let mut search = LibrarySearchState::default();
         search.set_query(query.into(), &library);
-        CarouselRefresh {
+        let backend = FakeBackend::new();
+        let deps = CarouselRefresh {
             library: Rc::new(RefCell::new(library)),
             library_store: Rc::new(None),
             covers: Rc::new(cover_loader::CoverController::new(
-                crate::backend::fake::FakeBackend::new(),
+                backend.clone(),
                 Rc::new(RefCell::new(gashuu_core::Settings::default())),
             )),
             search: Rc::new(RefCell::new(search)),
             selection: Rc::new(RefCell::new(LibrarySelectionState::default())),
             localizer: Rc::new(i18n::Localizer::new(gashuu_core::Language::En)),
+        };
+        (deps, backend)
+    }
+
+    fn numbered_library() -> Library {
+        let mut library = Library::new();
+        for index in 0..30 {
+            let id = BookId::new(format!("/manga/{index:02}.cbz"));
+            assert!(library.add(id, format!("Book {index:02}")).is_some());
         }
+        library
+    }
+
+    fn first_cover_after_last_cancel(backend: &FakeBackend) -> BookId {
+        let calls = backend.calls();
+        let cancel = calls
+            .iter()
+            .rposition(|call| *call == Call::CancelCovers)
+            .unwrap();
+        calls[cancel + 1..]
+            .iter()
+            .find_map(|call| match call {
+                Call::Cover { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .expect("expected a cover request after cancellation")
+    }
+
+    #[test]
+    fn add_dispatches_the_added_book_first() {
+        use add_controller::{ProbeKind, ProbeOutcome, ProbeSubject};
+        use std::num::NonZeroUsize;
+
+        let ui = cover_loader::test_window();
+        let (deps, backend) = refresh_deps(numbered_library(), "");
+        refresh_library_carousel(&ui, &deps, CarouselFocus::First);
+        let id = BookId::new("/manga/zz.cbz");
+        let outcome = ProbeOutcome {
+            index: 0,
+            subject: ProbeSubject::Upload("zz.cbz".into()),
+            kind: ProbeKind::Imported {
+                duplicate: false,
+                id: id.clone(),
+                title: "Book zz".into(),
+                count: NonZeroUsize::new(5).unwrap(),
+            },
+        };
+        apply_add_report(&ui, &deps, vec![outcome], "add", deps.localizer.loader());
+        let row = visible_focus_index_for_id(
+            &deps.library.borrow(),
+            deps.search.borrow().visible_indices(),
+            &id,
+        )
+        .unwrap();
+        assert!(row > 10);
+        assert_eq!(ui.get_carousel_focused_index(), row as i32);
+        assert_eq!(first_cover_after_last_cancel(&backend), id);
+    }
+
+    #[test]
+    fn last_opened_entry_dispatches_the_bookmarked_book_first() {
+        let ui = cover_loader::test_window();
+        let (deps, backend) = refresh_deps(numbered_library(), "");
+        deps.library
+            .borrow_mut()
+            .register_opened(&BookId::new("/manga/25.cbz"), "", None);
+        refresh_library_carousel(&ui, &deps, CarouselFocus::LastOpened);
+        assert_eq!(ui.get_carousel_focused_index(), 25);
+        assert_eq!(
+            first_cover_after_last_cancel(&backend),
+            BookId::new("/manga/25.cbz")
+        );
+    }
+
+    #[test]
+    fn last_opened_entry_without_bookmark_starts_at_row_zero() {
+        let ui = cover_loader::test_window();
+        let (deps, backend) = refresh_deps(numbered_library(), "");
+        ui.set_carousel_focused_index(7);
+        refresh_library_carousel(&ui, &deps, CarouselFocus::LastOpened);
+        assert_eq!(ui.get_carousel_focused_index(), 0);
+        assert_eq!(
+            first_cover_after_last_cancel(&backend),
+            BookId::new("/manga/00.cbz")
+        );
+    }
+
+    #[test]
+    fn keep_focus_dispatches_from_the_current_focus() {
+        let ui = cover_loader::test_window();
+        let (deps, backend) = refresh_deps(numbered_library(), "");
+        ui.set_carousel_focused_index(7);
+        refresh_library_carousel(&ui, &deps, CarouselFocus::Keep);
+        assert_eq!(ui.get_carousel_focused_index(), 7);
+        assert_eq!(
+            first_cover_after_last_cancel(&backend),
+            BookId::new("/manga/07.cbz")
+        );
+    }
+
+    #[test]
+    fn first_focus_dispatches_from_row_zero() {
+        let ui = cover_loader::test_window();
+        let (deps, backend) = refresh_deps(numbered_library(), "");
+        ui.set_carousel_focused_index(12);
+        refresh_library_carousel(&ui, &deps, CarouselFocus::First);
+        assert_eq!(ui.get_carousel_focused_index(), 0);
+        assert_eq!(
+            first_cover_after_last_cancel(&backend),
+            BookId::new("/manga/00.cbz")
+        );
+    }
+
+    #[test]
+    fn book_focus_not_visible_keeps_the_current_focus() {
+        let ui = cover_loader::test_window();
+        let (deps, backend) = refresh_deps(numbered_library(), "");
+        ui.set_carousel_focused_index(3);
+        refresh_library_carousel(
+            &ui,
+            &deps,
+            CarouselFocus::Book(&BookId::new("/manga/missing.cbz")),
+        );
+        assert_eq!(ui.get_carousel_focused_index(), 3);
+        assert_eq!(
+            first_cover_after_last_cancel(&backend),
+            BookId::new("/manga/03.cbz")
+        );
     }
 
     #[test]
     fn finalize_remove_closes_the_viewer_when_the_open_book_was_removed() {
         let ui = cover_loader::test_window();
-        let deps = refresh_deps(Library::new(), "");
+        let (deps, _) = refresh_deps(Library::new(), "");
         let mut closed = 0;
         finalize_remove(
             &ui,
@@ -579,7 +696,7 @@ mod tests {
     #[test]
     fn finalize_remove_keeps_the_viewer_otherwise() {
         let ui = cover_loader::test_window();
-        let deps = refresh_deps(Library::new(), "");
+        let (deps, _) = refresh_deps(Library::new(), "");
         for outcome in [
             RemoveOutcome::Removed {
                 n: 1,
@@ -659,7 +776,7 @@ mod tests {
         let mut library = Library::new();
         assert!(library.add(empty.clone(), "E".into()).is_some());
         assert!(library.add(BookId::new("X"), "X".into()).is_some());
-        let deps = refresh_deps(library, "");
+        let (deps, _) = refresh_deps(library, "");
         deps.selection.borrow_mut().insert(empty.clone());
         ui.set_carousel_selection_mode(true);
         ui.set_carousel_has_selection(true);
@@ -687,7 +804,7 @@ mod tests {
         let remaining = BookId::new("X");
         let mut library = Library::new();
         assert!(library.add(remaining.clone(), "X".into()).is_some());
-        let deps = refresh_deps(library, "");
+        let (deps, _) = refresh_deps(library, "");
         deps.selection.borrow_mut().insert(stale.clone());
         deps.selection.borrow_mut().insert(remaining.clone());
 
@@ -710,13 +827,13 @@ mod tests {
 
     #[test]
     fn empty_book_removal_under_a_filter_shows_only_matching_books() {
-        let deps = refresh_deps(removal_library(), "x");
+        let (deps, _) = refresh_deps(removal_library(), "x");
         assert_eq!(titles_after_empty_book_removal(&deps), ["one-x", "three-x"]);
     }
 
     #[test]
     fn empty_book_removal_keeps_forced_visible_books() {
-        let deps = refresh_deps(removal_library(), "x");
+        let (deps, _) = refresh_deps(removal_library(), "x");
         deps.search
             .borrow_mut()
             .force_visible([BookId::new("two")], &deps.library.borrow());
@@ -728,7 +845,7 @@ mod tests {
 
     #[test]
     fn empty_book_removal_without_a_filter_lists_every_remaining_book() {
-        let deps = refresh_deps(removal_library(), "");
+        let (deps, _) = refresh_deps(removal_library(), "");
         assert_eq!(
             titles_after_empty_book_removal(&deps),
             ["one-x", "three-x", "two"]

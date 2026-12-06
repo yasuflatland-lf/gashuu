@@ -371,7 +371,7 @@ pub(crate) fn wire_settings_handlers(
                 refresh_library_carousel(
                     &ui,
                     &carousel,
-                    true,
+                    crate::CarouselFocus::First,
                 );
                 // Show failure status if either save failed; success only when both
                 // persisted cleanly.

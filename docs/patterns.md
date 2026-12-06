@@ -602,6 +602,8 @@ status line so the deletion or empty-book notice remains visible.
 
 ### Cover generations and cache hits
 
+A carousel rebuild resolves focus against the new visible rows before dispatching covers, so the focused book is requested first.
+
 `CoverController` calls `backend.cancel_covers()` before dispatching each generation.
 Its `ui_done` callbacks also check the epoch for cover and count results. The controller
 fetches the model and builds the `slint::Image` on the UI thread.
@@ -1400,11 +1402,11 @@ A flag derived at carousel-model BUILD time (e.g. `CarouselData.bookmarked` — 
 
 **The fix:** `go_to_library` always calls `refresh_library_carousel` (the single rebuild chokepoint) before restoring focus, so the rows are derived from the CURRENT library state on every entry. Rebuilding re-derives `bookmarked` per row, re-applies cover-loading from the warm cache, and re-applies the path-keyed selection — no separate surgical row write is needed.
 
-**Companion micro-pattern — reset-then-snap double write:** `refresh_library_carousel(…, reset_focus: true)` sets `focused-index` to 0, and the immediately following `snap_carousel_focus_to_last_opened` sets it to the real target. The second write always wins. Keeping `reset_focus = true` is intentional: it documents that ENTRY owns the focus reset, not the residual viewer focus left over from the previous screen.
+**Companion micro-pattern — focus resolved before the rebuild:** `go_to_library` (and startup) pass `CarouselFocus::LastOpened`, so `refresh_library_carousel` resolves the last-read book's visible row and writes `focused-index` once, before covers are dispatched. This documents that ENTRY owns the focus, not the residual viewer focus left over from the previous screen.
 
 **General rule:** any flag or display-property derived from core state and projected into a long-lived bound model goes stale on screen re-entry. Route every entry transition through the one refresh chokepoint instead of adding Slint-side bindings or surgical per-row writes. A Slint-side binding on `Library.last_opened` would re-derive automatically but would require making `last_opened` observable from Slint — a boundary violation, and a live binding that re-evaluates for every frame.
 
-Anchor: `crates/gashuu/src/carousel_refresh.rs` `snap_carousel_focus_to_last_opened`, `entry_focus_index`; `go_to_library` (the caller) remains in `crates/gashuu/src/main.rs`.
+Anchor: `crates/gashuu/src/carousel_refresh.rs` `CarouselFocus::LastOpened`, `entry_focus_index`; `go_to_library` (the caller) remains in `crates/gashuu/src/main.rs`.
 
 ### First modifier-key arm (Cmd/Ctrl+A): verify Slint key delivery in the vendored source, don't assume (#128)
 

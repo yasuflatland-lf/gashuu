@@ -479,7 +479,7 @@ pub(crate) fn wire_carousel_handlers(
                     .set_query(query.to_string(), &library.borrow());
                 // The selection (keyed by path) is ORTHOGONAL to the query: the rebuild
                 // re-applies it over the new visible rows, so a query change never drops a book.
-                refresh_library_carousel(&ui, &carousel, true);
+                refresh_library_carousel(&ui, &carousel, crate::CarouselFocus::First);
             })
         });
     }
