@@ -390,6 +390,7 @@ mod tests {
             0,
             std::sync::Arc::new(DecodedImage::new(vec![0; 32], 4, 2).unwrap()),
         );
+        ui.set_leading_loading(true);
         viewer.refresh(&ui);
         assert!(!ui.get_leading_loading());
         assert_eq!(ui.get_leading_page().size().to_array(), [4, 2]);

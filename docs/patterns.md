@@ -366,7 +366,7 @@ core exposes the pieces separately (no combined helper); `ViewportState` has a p
 
 ### Two-statement RefCell borrow in Slint zoom/pan callbacks
 
-Mutate via `borrow_mut()` in ONE statement (the temp borrow drops at the `;`), THEN take a fresh `borrow()` to pass `&ViewportState` into `apply_viewport` — never hold `borrow_mut` across the apply call (the borrow is at the call site). Avoids a double-borrow panic.
+Mutate the viewport via `viewer.viewport().borrow_mut()` in one statement, then call `viewer.apply_viewport(&ui)`. The presenter borrows the viewport internally, so holding the mutable borrow across that call would panic.
 
 ### Image-bomb guard is defense-in-depth
 

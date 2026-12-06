@@ -1031,10 +1031,9 @@ a clone of `ViewerPresenter`.
 The persistence store handles are part of that explicit list: a `wire_*` fn whose closures save
 takes `library_store: &LibraryStoreHandle` and/or `settings_store: &SettingsStoreHandle` as its own
 named trailing parameter(s) and clones them per closure like any other handle — never a bundle.
-The `CarouselRefresh` bundle (see the carousel refresh section) does not change this: it is never a
-`wire_*` parameter. A `wire_*` fn whose callbacks rebuild the carousel still receives the six
-handles individually and assembles the bundle in its own body; a callback keeps its own
-`Rc::clone` line for any of those handles it also uses outside the bundle.
+Handlers that assemble their own `CarouselRefresh` bundle receive the six handles individually.
+A callback keeps its own `Rc::clone` line for any handle it also uses outside the bundle.
+On wasm, `run_app` passes `&CarouselRefresh` directly to `wire_storage_status` and `wire_startup_sweep`.
 
 - **`handlers/library.rs`**: `wire_open_handlers` (add-books,
   add-folder), `wire_carousel_handlers` (carousel search/open/continue-reading/move/back),
