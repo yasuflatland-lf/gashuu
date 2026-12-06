@@ -15,9 +15,9 @@ use crate::book_path;
 use crate::cover_loader::purge_thumbnails;
 use crate::dialog_session::DialogSession;
 
+use crate::runtime_view::RuntimeView;
 use crate::view_sync::LeavePointService;
 use crate::viewer_state::ViewerState;
-use crate::viewport::ViewportState;
 use crate::ViewModeRoute;
 
 #[cfg(test)]
@@ -98,7 +98,7 @@ pub(crate) enum SkippedDetail {
 pub(crate) struct OpenBookUseCase {
     state: Rc<RefCell<ViewerState>>,
     settings: Rc<RefCell<Settings>>,
-    viewport: Rc<RefCell<ViewportState>>,
+    runtime: RuntimeView,
     dialog_session: Rc<RefCell<DialogSession>>,
     library: Rc<RefCell<Library>>,
     leave_point: Rc<LeavePointService>,
@@ -119,7 +119,7 @@ impl OpenBookUseCase {
     pub(crate) fn new(
         state: Rc<RefCell<ViewerState>>,
         settings: Rc<RefCell<Settings>>,
-        viewport: Rc<RefCell<ViewportState>>,
+        runtime: RuntimeView,
         dialog_session: Rc<RefCell<DialogSession>>,
         library: Rc<RefCell<Library>>,
         leave_point: Rc<LeavePointService>,
@@ -132,7 +132,7 @@ impl OpenBookUseCase {
         Self {
             state,
             settings,
-            viewport,
+            runtime,
             dialog_session,
             library,
             leave_point,
@@ -273,10 +273,8 @@ impl OpenBookUseCase {
     /// saved the outgoing book's position and view override.
     fn reject_empty(&self, id: &BookId) -> OpenOutcome {
         let fallback = self.state.borrow().open_title().map(str::to_owned);
-        if let Some(session) = self.state.borrow_mut().close() {
-            self.backend.close(session);
-        }
-        crate::view_sync::apply_global_view_to_runtime(&self.settings, &self.state, &self.viewport);
+        self.runtime
+            .close_open_book(self.backend.as_ref(), &self.settings, &self.dialog_session);
         let removal = remove_empty_book(
             &self.library,
             id,
@@ -355,9 +353,7 @@ impl OpenBookUseCase {
                 .unwrap_or_default();
             overrides.resolve(self.settings.borrow().view_defaults())
         };
-        self.state
-            .borrow_mut()
-            .apply_resolved_view(resolved, &mut self.viewport.borrow_mut());
+        self.runtime.apply(resolved);
         // Resume at the recorded position, now that this book's own spread/cover modes
         // are installed, so `jump_to` normalises under the correct pairing. For a
         // never-read book `last_viewed` is 0 and this is a no-op.
@@ -498,7 +494,8 @@ fn remove_empty_book_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::view_sync::current_runtime_view;
+    use crate::viewport::ViewportState;
+
     use gashuu_core::{
         CoverMode, FitMode, LibraryStore, ReadingDirection, SettingsStore, SpreadMode, ViewOverride,
     };
@@ -782,11 +779,11 @@ mod tests {
 
     /// Every collaborator the use case was built over, for the tests that assert
     /// on more than the viewer state (the pending-inherit intent needs the
-    /// viewport, the shared settings, and the session itself).
+    /// runtime view, the shared settings, and the session itself).
     struct UseCaseParts {
         use_case: OpenBookUseCase,
         state: Rc<RefCell<ViewerState>>,
-        viewport: Rc<RefCell<ViewportState>>,
+        runtime: RuntimeView,
         settings: Rc<RefCell<Settings>>,
         dialog_session: Rc<RefCell<DialogSession>>,
     }
@@ -799,11 +796,12 @@ mod tests {
     ) -> UseCaseParts {
         let state = Rc::new(RefCell::new(ViewerState::from_settings(&settings)));
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(&settings)));
+        let runtime = RuntimeView::new(Rc::clone(&state), viewport);
         let dialog_session = Rc::new(RefCell::new(DialogSession::new()));
         let settings = Rc::new(RefCell::new(settings));
         let leave_point = Rc::new(LeavePointService::new(
             Rc::clone(&state),
-            Rc::clone(&viewport),
+            runtime.clone(),
             Rc::clone(&dialog_session),
             Rc::clone(&settings),
             Rc::clone(&library),
@@ -812,7 +810,7 @@ mod tests {
         let use_case = OpenBookUseCase::new(
             Rc::clone(&state),
             Rc::clone(&settings),
-            Rc::clone(&viewport),
+            runtime.clone(),
             Rc::clone(&dialog_session),
             library,
             leave_point,
@@ -825,7 +823,7 @@ mod tests {
         UseCaseParts {
             use_case,
             state,
-            viewport,
+            runtime,
             settings,
             dialog_session,
         }
@@ -1411,7 +1409,7 @@ mod tests {
     fn empty_book_rejection_resets_runtime_to_global_view() {
         let parts = reject_empty_book_with_outgoing_view_override();
         assert_eq!(
-            current_runtime_view(&parts.state, &parts.viewport),
+            parts.runtime.current(),
             parts.settings.borrow().view_defaults()
         );
     }
@@ -1462,15 +1460,12 @@ mod tests {
             parts.use_case.apply_opened(&request, probe),
             OpenOutcome::Success { .. }
         ));
-        parts.state.borrow_mut().apply_resolved_view(
-            gashuu_core::ResolvedView {
-                reading_direction: ReadingDirection::Rtl,
-                spread_mode: SpreadMode::Double,
-                cover_mode: CoverMode::Paired,
-                fit_mode: FitMode::Actual,
-            },
-            &mut parts.viewport.borrow_mut(),
-        );
+        parts.runtime.apply(gashuu_core::ResolvedView {
+            reading_direction: ReadingDirection::Rtl,
+            spread_mode: SpreadMode::Double,
+            cover_mode: CoverMode::Paired,
+            fit_mode: FitMode::Actual,
+        });
 
         let (request, probe) = opened(&empty);
         assert!(matches!(
@@ -1871,12 +1866,7 @@ mod tests {
             |_| Ok(()),
             |_| panic!("settings save must not be attempted"),
         );
-        let (state, viewport, settings, session) = (
-            parts.state,
-            parts.viewport,
-            parts.settings,
-            parts.dialog_session,
-        );
+        let (runtime, settings, session) = (parts.runtime, parts.settings, parts.dialog_session);
 
         // Open A, then reset it to global — the runtime moves off A's override and
         // the session records the installed (global) view as the pending intent.
@@ -1885,13 +1875,9 @@ mod tests {
             parts.use_case.apply_opened(&request, result),
             OpenOutcome::Success { .. }
         ));
-        session
-            .borrow_mut()
-            .reset_to_global(&state, &viewport, &settings);
+        session.borrow_mut().reset_to_global(&runtime, &settings);
         assert!(
-            session
-                .borrow()
-                .inherit_pending(current_runtime_view(&state, &viewport)),
+            session.borrow().inherit_pending(runtime.current()),
             "fixture must arm the pending intent before opening the next book"
         );
 
@@ -1911,14 +1897,12 @@ mod tests {
         // The trap is live: B has no override, so its runtime equals the very view
         // the reset recorded. Only the explicit discard separates the two.
         assert_eq!(
-            current_runtime_view(&state, &viewport),
+            runtime.current(),
             global_view,
             "book B must resolve to the globals, or the equality trap is not exercised"
         );
         assert!(
-            !session
-                .borrow()
-                .inherit_pending(current_runtime_view(&state, &viewport)),
+            !session.borrow().inherit_pending(runtime.current()),
             "opening a book must discard the outgoing book's pending reset intent"
         );
 

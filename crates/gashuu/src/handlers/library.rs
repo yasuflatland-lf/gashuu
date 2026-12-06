@@ -20,7 +20,7 @@ use crate::{
     selection_projection,
     thumbnail_strip::ThumbnailController,
 };
-use crate::{viewer_state::ViewerState, viewport::ViewportState};
+use crate::{runtime_view::RuntimeView, viewer_state::ViewerState, viewport::ViewportState};
 use gashuu_core::BookId;
 use gashuu_core::{Library, Settings, ThumbStore};
 use slint::ComponentHandle;
@@ -362,14 +362,13 @@ fn close_settings_dialog_if_active(
 /// without a live window; the borrow stays confined to the one statement.
 fn end_session_and_apply_opened(
     dialog_session: &RefCell<DialogSession>,
-    state: &RefCell<ViewerState>,
-    viewport: &RefCell<ViewportState>,
+    runtime: &RuntimeView,
     settings: &RefCell<Settings>,
     open_book: &open_book::OpenBookUseCase,
     request: &BookId,
     result: Result<OpenedBook, BackendError>,
 ) -> open_book::OpenOutcome {
-    dialog_session.borrow_mut().end(state, viewport, settings);
+    dialog_session.borrow_mut().end(runtime, settings);
     open_book.apply_opened(request, result)
 }
 
@@ -430,6 +429,7 @@ pub(crate) fn wire_carousel_handlers(
         let open_book = Rc::clone(&open_book);
         let state = Rc::clone(&state);
         let viewport = Rc::clone(&viewport);
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
         let dialog_session = Rc::clone(&dialog_session);
         let settings = Rc::clone(&settings);
         let pages = Rc::clone(&pages);
@@ -444,8 +444,7 @@ pub(crate) fn wire_carousel_handlers(
                 let (request, result) = pending.into_result();
                 let outcome = end_session_and_apply_opened(
                     &dialog_session,
-                    &state,
-                    &viewport,
+                    &runtime,
                     &settings,
                     &open_book,
                     &request,
@@ -789,9 +788,10 @@ pub(crate) fn wire_selection_handlers(
     {
         let ui_weak = ui.as_weak();
         let carousel = carousel.clone();
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(viewport));
         let remove_books = remove_books::RemoveBooksUseCase::new(
             Rc::clone(&state),
-            Rc::clone(viewport),
+            runtime,
             Rc::clone(&dialog_session),
             Rc::clone(settings),
             Rc::clone(&library),
@@ -884,21 +884,22 @@ mod tests {
         let ui = crate::cover_loader::test_window();
         ui.set_show_settings(true);
         let settings = RefCell::new(Settings::default());
-        let state = RefCell::new(ViewerState::new());
-        let viewport = RefCell::new(ViewportState::from_settings(&settings.borrow()));
+        let state = Rc::new(RefCell::new(ViewerState::new()));
+        let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
+            &settings.borrow(),
+        )));
+        let runtime = RuntimeView::new(Rc::clone(&state), viewport);
         let dialog_session = Rc::new(RefCell::new(DialogSession::new()));
         dialog_session
             .borrow_mut()
-            .open(DialogScope::Library, &state, &viewport, &settings);
+            .open(DialogScope::Library, &runtime, &settings);
         let calls = Rc::new(Cell::new(0));
         ui.on_close_settings({
             let calls = Rc::clone(&calls);
             let dialog_session = Rc::clone(&dialog_session);
             move || {
                 calls.set(calls.get() + 1);
-                dialog_session
-                    .borrow_mut()
-                    .end(&state, &viewport, &settings);
+                dialog_session.borrow_mut().end(&runtime, &settings);
             }
         });
 
@@ -949,9 +950,8 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
-        state
-            .borrow_mut()
-            .apply_resolved_view(book_view, &mut viewport.borrow_mut());
+        let runtime = RuntimeView::new(Rc::clone(&state), viewport);
+        runtime.apply(book_view);
         let mut library_value = Library::new();
         assert!(library_value.add(first_id.clone(), first_title).is_some());
         assert!(library_value.add(second_id.clone(), second_title).is_some());
@@ -960,7 +960,7 @@ mod tests {
         let dialog_session = Rc::new(RefCell::new(DialogSession::new()));
         let leave_point = Rc::new(crate::LeavePointService::new(
             Rc::clone(&state),
-            Rc::clone(&viewport),
+            runtime.clone(),
             Rc::clone(&dialog_session),
             Rc::clone(&settings),
             Rc::clone(&library),
@@ -969,7 +969,7 @@ mod tests {
         let open_book = open_book::OpenBookUseCase::new(
             Rc::clone(&state),
             Rc::clone(&settings),
-            Rc::clone(&viewport),
+            runtime.clone(),
             Rc::clone(&dialog_session),
             Rc::clone(&library),
             Rc::clone(&leave_point),
@@ -982,22 +982,17 @@ mod tests {
 
         dialog_session
             .borrow_mut()
-            .open(DialogScope::Library, &state, &viewport, &settings);
-        state
-            .borrow_mut()
-            .apply_resolved_view(edited_global, &mut viewport.borrow_mut());
+            .open(DialogScope::Library, &runtime, &settings);
+        runtime.apply(edited_global);
         leave_point
             .persist_with(ViewModeRoute::DialogClosedOnLibrary, |_| Ok(()))
             .expect("persist Library dialog close");
-        dialog_session
-            .borrow_mut()
-            .end(&state, &viewport, &settings);
+        dialog_session.borrow_mut().end(&runtime, &settings);
 
         let (request, probe) = opened(&second);
         let outcome = end_session_and_apply_opened(
             &dialog_session,
-            &state,
-            &viewport,
+            &runtime,
             &settings,
             &open_book,
             &request,
@@ -1010,10 +1005,7 @@ mod tests {
             library.borrow().overrides_for(&first_id),
             ViewOverride::differences_from(book_view, edited_global)
         );
-        assert_eq!(
-            crate::view_sync::current_runtime_view(&state, &viewport),
-            incoming_view
-        );
+        assert_eq!(runtime.current(), incoming_view);
         assert_eq!(
             library.borrow().overrides_for(&second_id),
             incoming_override
@@ -1068,15 +1060,13 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
-        state.borrow_mut().apply_resolved_view(
-            ResolvedView {
-                reading_direction: ReadingDirection::Ltr,
-                spread_mode: SpreadMode::Single,
-                cover_mode: CoverMode::Standalone,
-                fit_mode: FitMode::Whole,
-            },
-            &mut viewport.borrow_mut(),
-        );
+        let runtime = RuntimeView::new(Rc::clone(&state), viewport);
+        runtime.apply(ResolvedView {
+            reading_direction: ReadingDirection::Ltr,
+            spread_mode: SpreadMode::Single,
+            cover_mode: CoverMode::Standalone,
+            fit_mode: FitMode::Whole,
+        });
         let mut library_value = Library::new();
         assert!(library_value
             .add(canonical.clone(), "book".into())
@@ -1085,7 +1075,7 @@ mod tests {
         let dialog_session = Rc::new(RefCell::new(DialogSession::new()));
         let leave_point = Rc::new(crate::LeavePointService::new(
             Rc::clone(&state),
-            Rc::clone(&viewport),
+            runtime.clone(),
             Rc::clone(&dialog_session),
             Rc::clone(&settings),
             Rc::clone(&library),
@@ -1096,7 +1086,7 @@ mod tests {
         let open_book = open_book::OpenBookUseCase::new(
             Rc::clone(&state),
             Rc::clone(&settings),
-            Rc::clone(&viewport),
+            runtime.clone(),
             Rc::clone(&dialog_session),
             Rc::clone(&library),
             leave_point,
@@ -1110,12 +1100,11 @@ mod tests {
         // open of the SECOND book lands.
         dialog_session
             .borrow_mut()
-            .open(DialogScope::Library, &state, &viewport, &settings);
+            .open(DialogScope::Library, &runtime, &settings);
         let (request, probe) = opened(&second);
         let outcome = end_session_and_apply_opened(
             &dialog_session,
-            &state,
-            &viewport,
+            &runtime,
             &settings,
             &open_book,
             &request,
@@ -1179,9 +1168,8 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
-        state
-            .borrow_mut()
-            .apply_resolved_view(book_view, &mut viewport.borrow_mut());
+        let runtime = RuntimeView::new(Rc::clone(&state), viewport);
+        runtime.apply(book_view);
         let mut library_value = Library::new();
         assert!(library_value
             .add(first_canonical.clone(), first_title)
@@ -1202,7 +1190,7 @@ mod tests {
         let dialog_session = Rc::new(RefCell::new(DialogSession::new()));
         let leave_point = Rc::new(crate::LeavePointService::new(
             Rc::clone(&state),
-            Rc::clone(&viewport),
+            runtime.clone(),
             Rc::clone(&dialog_session),
             Rc::clone(&settings),
             Rc::clone(&library),
@@ -1211,7 +1199,7 @@ mod tests {
         let open_book = open_book::OpenBookUseCase::new(
             Rc::clone(&state),
             Rc::clone(&settings),
-            Rc::clone(&viewport),
+            runtime.clone(),
             Rc::clone(&dialog_session),
             Rc::clone(&library),
             leave_point,
@@ -1224,15 +1212,12 @@ mod tests {
 
         dialog_session
             .borrow_mut()
-            .open(DialogScope::Library, &state, &viewport, &settings);
-        state
-            .borrow_mut()
-            .apply_resolved_view(edited_global, &mut viewport.borrow_mut());
+            .open(DialogScope::Library, &runtime, &settings);
+        runtime.apply(edited_global);
         let (request, probe) = opened(&second);
         let outcome = end_session_and_apply_opened(
             &dialog_session,
-            &state,
-            &viewport,
+            &runtime,
             &settings,
             &open_book,
             &request,
@@ -1251,7 +1236,7 @@ mod tests {
             "the outgoing book keeps its own view"
         );
         assert_eq!(
-            crate::view_sync::current_runtime_view(&state, &viewport),
+            runtime.current(),
             incoming_view,
             "the incoming book resolves its own override"
         );

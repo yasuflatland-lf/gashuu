@@ -29,6 +29,7 @@ mod picker;
 #[cfg(test)]
 mod recording_thumb_store;
 mod remove_books;
+mod runtime_view;
 mod selection_projection;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod storage_status;
@@ -72,6 +73,7 @@ use library_model::{LibrarySearchState, LibrarySelectionState};
 use navigation::{screen_to_index, NavState};
 use page_loader::PageController;
 use page_loader::{PageSlot, SpreadDecodeRequest};
+use runtime_view::RuntimeView;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -421,9 +423,10 @@ fn run_app(
     // projection — a query change never drops a selection.
     let selection = Rc::new(RefCell::new(LibrarySelectionState::default()));
 
+    let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
     let leave_point = Rc::new(LeavePointService::new(
         Rc::clone(&state),
-        Rc::clone(&viewport),
+        runtime.clone(),
         Rc::clone(&dialog_session),
         Rc::clone(&settings),
         Rc::clone(&library),
@@ -436,7 +439,7 @@ fn run_app(
     let open_book = Rc::new(open_book::OpenBookUseCase::new(
         Rc::clone(&state),
         Rc::clone(&settings),
-        Rc::clone(&viewport),
+        runtime.clone(),
         Rc::clone(&dialog_session),
         Rc::clone(&library),
         Rc::clone(&leave_point),
@@ -616,8 +619,7 @@ fn run_app(
         wire_relaunch_persistence(
             &ui,
             &covers,
-            &state,
-            &viewport,
+            &runtime,
             &dialog_session,
             &settings,
             &library,
@@ -670,8 +672,7 @@ fn run_app(
         run_exit_persistence(
             &ui,
             &covers,
-            &state,
-            &viewport,
+            &runtime,
             &dialog_session,
             &settings,
             &library,
@@ -819,8 +820,7 @@ fn wire_startup_sweep(
 fn run_exit_persistence(
     ui: &ViewerWindow,
     covers: &cover_loader::CoverController,
-    state: &RefCell<ViewerState>,
-    viewport: &RefCell<ViewportState>,
+    runtime: &RuntimeView,
     dialog_session: &RefCell<DialogSession>,
     settings: &RefCell<Settings>,
     library: &RefCell<Library>,
@@ -831,8 +831,7 @@ fn run_exit_persistence(
     stage_exit_state(
         dialog_session,
         covers,
-        state,
-        viewport,
+        runtime,
         settings,
         library,
         library_store,
@@ -866,15 +865,14 @@ fn run_exit_persistence(
 fn stage_exit_state(
     dialog_session: &RefCell<DialogSession>,
     covers: &cover_loader::CoverController,
-    state: &RefCell<ViewerState>,
-    viewport: &RefCell<ViewportState>,
+    runtime: &RuntimeView,
     settings: &RefCell<Settings>,
     library: &RefCell<Library>,
     library_store: &LibraryStoreHandle,
     leave_point: &LeavePointService,
     save: impl FnOnce(&Library) -> Result<(), CoreError>,
 ) {
-    dialog_session.borrow_mut().end(state, viewport, settings);
+    dialog_session.borrow_mut().end(runtime, settings);
     // Persist page counts the cover prefetch resolved after the last refresh, so a book
     // counted this session isn't re-counted next launch.
     covers.flush_counts(library, library_store);
@@ -911,15 +909,14 @@ fn stage_suspend_state(
 }
 
 /// Wire the self-update relaunch's persistence bridge. Lives here, not in
-/// `handlers/update.rs`, because it is the only place all five state cells are in
-/// scope — and the relaunch closure itself is `Send` and cannot hold them.
+/// `handlers/update.rs`, where the relaunch closure is `Send` and cannot own the
+/// UI-thread handles.
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(clippy::too_many_arguments)]
 fn wire_relaunch_persistence(
     ui: &ViewerWindow,
     covers: &Rc<cover_loader::CoverController>,
-    state: &Rc<RefCell<ViewerState>>,
-    viewport: &Rc<RefCell<ViewportState>>,
+    runtime: &RuntimeView,
     dialog_session: &Rc<RefCell<DialogSession>>,
     settings: &Rc<RefCell<Settings>>,
     library: &Rc<RefCell<Library>>,
@@ -929,8 +926,7 @@ fn wire_relaunch_persistence(
 ) {
     let ui_weak = ui.as_weak();
     let covers = Rc::clone(covers);
-    let state = Rc::clone(state);
-    let viewport = Rc::clone(viewport);
+    let runtime = runtime.clone();
     let dialog_session = Rc::clone(dialog_session);
     let settings = Rc::clone(settings);
     let library = Rc::clone(library);
@@ -942,8 +938,7 @@ fn wire_relaunch_persistence(
             run_exit_persistence(
                 &ui,
                 &covers,
-                &state,
-                &viewport,
+                &runtime,
                 &dialog_session,
                 &settings,
                 &library,
@@ -1412,6 +1407,7 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
+        let runtime = RuntimeView::new(Rc::clone(&state), viewport);
         let session = Rc::new(RefCell::new(DialogSession::new()));
         let library = Rc::new(RefCell::new(Library::new()));
         let store = Rc::new(None);
@@ -1421,7 +1417,7 @@ mod tests {
         );
         let leave_point = LeavePointService::new(
             Rc::clone(&state),
-            Rc::clone(&viewport),
+            runtime.clone(),
             Rc::clone(&session),
             Rc::clone(&settings),
             Rc::clone(&library),
@@ -1429,7 +1425,7 @@ mod tests {
         );
         session
             .borrow_mut()
-            .open(DialogScope::Library, &state, &viewport, &settings);
+            .open(DialogScope::Library, &runtime, &settings);
         let mut library_saves = 0;
         let mut settings_saves = 0;
         stage_suspend_state(
@@ -1481,15 +1477,13 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
-        state.borrow_mut().apply_resolved_view(
-            ResolvedView {
-                reading_direction: ReadingDirection::Ltr,
-                spread_mode: SpreadMode::Single,
-                cover_mode: CoverMode::Standalone,
-                fit_mode: FitMode::Whole,
-            },
-            &mut viewport.borrow_mut(),
-        );
+        let runtime = RuntimeView::new(Rc::clone(&state), viewport);
+        runtime.apply(ResolvedView {
+            reading_direction: ReadingDirection::Ltr,
+            spread_mode: SpreadMode::Single,
+            cover_mode: CoverMode::Standalone,
+            fit_mode: FitMode::Whole,
+        });
         let mut library_value = Library::new();
         assert!(library_value
             .add(canonical.clone(), "book".into())
@@ -1503,7 +1497,7 @@ mod tests {
         let library_store = Rc::new(Some(LibraryStore::new(root.path().join("library.json"))));
         let leave_point = Rc::new(LeavePointService::new(
             Rc::clone(&state),
-            Rc::clone(&viewport),
+            runtime.clone(),
             Rc::clone(&dialog_session),
             Rc::clone(&settings),
             Rc::clone(&library),
@@ -1513,12 +1507,11 @@ mod tests {
         // The Library-screen dialog seeds the runtime with G, then the user quits.
         dialog_session
             .borrow_mut()
-            .open(DialogScope::Library, &state, &viewport, &settings);
+            .open(DialogScope::Library, &runtime, &settings);
         stage_exit_state(
             &dialog_session,
             &covers,
-            &state,
-            &viewport,
+            &runtime,
             &settings,
             &library,
             &library_store,
@@ -1573,15 +1566,14 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
+        let runtime = RuntimeView::new(Rc::clone(&state), viewport);
         let book_view = ResolvedView {
             reading_direction: ReadingDirection::Ltr,
             spread_mode: SpreadMode::Single,
             cover_mode: CoverMode::Standalone,
             fit_mode: FitMode::Whole,
         };
-        state
-            .borrow_mut()
-            .apply_resolved_view(book_view, &mut viewport.borrow_mut());
+        runtime.apply(book_view);
         let mut library_value = Library::new();
         assert!(library_value
             .add(canonical.clone(), "book".into())
@@ -1595,7 +1587,7 @@ mod tests {
         let library_store = Rc::new(Some(LibraryStore::new(root.path().join("library.json"))));
         let leave_point = Rc::new(LeavePointService::new(
             Rc::clone(&state),
-            Rc::clone(&viewport),
+            runtime.clone(),
             Rc::clone(&dialog_session),
             Rc::clone(&settings),
             Rc::clone(&library),
@@ -1606,21 +1598,18 @@ mod tests {
         // axes to G' (differing from BOTH G and B) and quits with the dialog still up.
         dialog_session
             .borrow_mut()
-            .open(DialogScope::Library, &state, &viewport, &settings);
+            .open(DialogScope::Library, &runtime, &settings);
         let edited_global_view = ResolvedView {
             reading_direction: ReadingDirection::Rtl,
             spread_mode: SpreadMode::Auto,
             cover_mode: CoverMode::Paired,
             fit_mode: FitMode::Width,
         };
-        state
-            .borrow_mut()
-            .apply_resolved_view(edited_global_view, &mut viewport.borrow_mut());
+        runtime.apply(edited_global_view);
         stage_exit_state(
             &dialog_session,
             &covers,
-            &state,
-            &viewport,
+            &runtime,
             &settings,
             &library,
             &library_store,

@@ -8,6 +8,7 @@ use crate::enum_adapters::{
 };
 use crate::library_model::{LibrarySearchState, LibrarySelectionState};
 use crate::page_loader::PageController;
+use crate::runtime_view::RuntimeView;
 use crate::viewer_state::ViewerState;
 use crate::viewport::ViewportState;
 use crate::{
@@ -105,12 +106,11 @@ pub(crate) fn wire_settings_handlers(
     };
 
     // Open the settings dialog. Display modes are read from the RUNTIME source of truth
-    // (state/viewport) so it never shows a stale value; cache/preload/track from Settings.
+    // so it never shows a stale value. Cache, preload and tracking come from Settings.
     {
         let ui_weak = ui.as_weak();
-        let state = Rc::clone(&state);
         let settings = Rc::clone(&settings);
-        let viewport = Rc::clone(&viewport);
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
         let localizer = Rc::clone(&localizer);
         let dialog_session = Rc::clone(&dialog_session);
         ui.on_open_settings(move || {
@@ -122,16 +122,13 @@ pub(crate) fn wire_settings_handlers(
                     DialogScope::Library
                 };
                 let per_book = scope == DialogScope::Viewer;
-                dialog_session
-                    .borrow_mut()
-                    .open(scope, &state, &viewport, &settings);
+                dialog_session.borrow_mut().open(scope, &runtime, &settings);
                 let s = settings.borrow();
-                let st = state.borrow();
-                ui.set_reading_direction_index(reading_direction_to_index(st.reading_direction()));
-                ui.set_spread_mode_index(spread_mode_to_index(st.spread_mode()));
-                ui.set_cover_mode_index(cover_mode_to_index(st.cover_mode()));
-                // Fit mode is owned by the viewport at runtime.
-                ui.set_fit_mode_index(fit_mode_to_index(viewport.borrow().fit_mode()));
+                let view = runtime.current();
+                ui.set_reading_direction_index(reading_direction_to_index(view.reading_direction));
+                ui.set_spread_mode_index(spread_mode_to_index(view.spread_mode));
+                ui.set_cover_mode_index(cover_mode_to_index(view.cover_mode));
+                ui.set_fit_mode_index(fit_mode_to_index(view.fit_mode));
                 ui.set_cache_size(s.cache_capacity as i32);
                 ui.set_preload_pages(s.prefetch_radius as i32);
                 ui.set_track_recent(s.track_recent_sources);
@@ -156,9 +153,8 @@ pub(crate) fn wire_settings_handlers(
     // restore focus to the matching FocusScope (screen 0 Library, 1 Viewer) or keys die.
     {
         let ui_weak = ui.as_weak();
-        let state = Rc::clone(&state);
         let settings = Rc::clone(&settings);
-        let viewport = Rc::clone(&viewport);
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
         let leave_point = Rc::clone(&leave_point);
         let localizer = Rc::clone(&localizer);
         let dialog_session = Rc::clone(&dialog_session);
@@ -194,14 +190,10 @@ pub(crate) fn wire_settings_handlers(
                                 "failed to save settings from dialog",
                             );
                         }
-                        dialog_session
-                            .borrow_mut()
-                            .end(&state, &viewport, &settings);
+                        dialog_session.borrow_mut().end(&runtime, &settings);
                     }
                     DialogScope::Viewer => {
-                        dialog_session
-                            .borrow_mut()
-                            .end(&state, &viewport, &settings);
+                        dialog_session.borrow_mut().end(&runtime, &settings);
                         // Persist the four view modes to this book's override.
                         // cache/preload/track are global, so save Settings too.
                         if let Err(e) = leave_point.persist(ViewModeRoute::DialogClosedOnViewer) {
@@ -268,6 +260,7 @@ pub(crate) fn wire_settings_handlers(
         let state = Rc::clone(&state);
         let settings = Rc::clone(&settings);
         let viewport = Rc::clone(&viewport);
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
         let dialog_session = Rc::clone(&dialog_session);
         let library = Rc::clone(&library);
         let localizer = Rc::clone(&localizer);
@@ -293,7 +286,7 @@ pub(crate) fn wire_settings_handlers(
                 }
                 dialog_session
                     .borrow_mut()
-                    .reset_to_global(&state, &viewport, &settings);
+                    .reset_to_global(&runtime, &settings);
                 refresh(
                     &ui,
                     &state.borrow(),
@@ -303,11 +296,11 @@ pub(crate) fn wire_settings_handlers(
                     ui.as_weak(),
                 );
                 // Sync the open dialog's combos to the now-global values.
-                let st = state.borrow();
-                ui.set_reading_direction_index(reading_direction_to_index(st.reading_direction()));
-                ui.set_spread_mode_index(spread_mode_to_index(st.spread_mode()));
-                ui.set_cover_mode_index(cover_mode_to_index(st.cover_mode()));
-                ui.set_fit_mode_index(fit_mode_to_index(viewport.borrow().fit_mode()));
+                let view = runtime.current();
+                ui.set_reading_direction_index(reading_direction_to_index(view.reading_direction));
+                ui.set_spread_mode_index(spread_mode_to_index(view.spread_mode));
+                ui.set_cover_mode_index(cover_mode_to_index(view.cover_mode));
+                ui.set_fit_mode_index(fit_mode_to_index(view.fit_mode));
             })
         });
     }

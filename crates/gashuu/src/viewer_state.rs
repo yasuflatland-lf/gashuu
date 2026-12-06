@@ -3,10 +3,9 @@
 //! indices in reading order, and the UI places them using the reading direction.
 use crate::backend::{BookBackend, OpenedBook, SessionId};
 use crate::keymap::NavAction;
-use crate::viewport::ViewportState;
 use gashuu_core::{
-    BookId, CacheConfig, CoverMode, DecodedImage, ReadingDirection, ResolvedView, Settings, Spread,
-    SpreadMode, SpreadNavigation,
+    BookId, CacheConfig, CoverMode, DecodedImage, ReadingDirection, Settings, Spread, SpreadMode,
+    SpreadNavigation,
 };
 use std::num::NonZeroUsize;
 use std::path::Path;
@@ -380,13 +379,15 @@ impl ViewerState {
         true
     }
 
-    /// Apply a fully resolved per-book view to the runtime: the three
-    /// ViewerState-owned modes AND the viewport-owned fit. Fit stays owned by
-    /// ViewportState; this method is the one place the pairing happens.
-    pub fn apply_resolved_view(&mut self, view: ResolvedView, viewport: &mut ViewportState) {
-        self.set_reading_direction(view.reading_direction);
-        self.nav.set_modes(view.spread_mode, view.cover_mode);
-        viewport.set_fit(view.fit_mode);
+    /// Change both spread modes with one normalization of the reading page.
+    pub(crate) fn set_layout_modes(
+        &mut self,
+        direction: ReadingDirection,
+        spread: SpreadMode,
+        cover: CoverMode,
+    ) {
+        self.set_reading_direction(direction);
+        self.nav.set_modes(spread, cover);
     }
 
     pub fn reading_direction(&self) -> ReadingDirection {
