@@ -4,10 +4,9 @@
 use crate::backend::{BookBackend, OpenedBook, SessionId};
 use crate::keymap::NavAction;
 use gashuu_core::{
-    BookId, CacheConfig, CoverMode, DecodedImage, ReadingDirection, Settings, Spread, SpreadMode,
-    SpreadNavigation,
+    BookId, CacheConfig, CoverMode, DecodedImage, PageCount, ReadingDirection, Settings, Spread,
+    SpreadMode, SpreadNavigation,
 };
-use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -169,8 +168,7 @@ impl ViewerState {
     pub(crate) fn install_opened(&mut self, opened: &OpenedBook) -> Option<SessionId> {
         self.last_open_skipped = opened.skipped;
         self.last_open_truncated = opened.listing_truncated;
-        self.nav
-            .set_page_count(NonZeroUsize::new(opened.page_count));
+        self.nav.set_page_count(opened.page_count);
         self.open_book = Some(opened.id.clone());
         self.open_title = Some(gashuu_core::display_title(
             Path::new(opened.id.as_str()),
@@ -210,7 +208,7 @@ impl ViewerState {
         let _ = self.install_opened(&OpenedBook {
             session: Self::test_session(),
             id,
-            page_count: source.list_pages().len(),
+            page_count: PageCount::new(source.list_pages().len()),
             skipped: source.skipped_count(),
             listing_truncated: source.listing_truncated(),
             is_dir: path.is_dir(),
@@ -227,7 +225,7 @@ impl ViewerState {
 
     #[cfg(test)]
     pub(crate) fn install_test_book(&mut self, page_count: usize) -> Option<SessionId> {
-        self.nav.set_page_count(NonZeroUsize::new(page_count));
+        self.nav.set_page_count(PageCount::new(page_count));
         self.open_book = None;
         self.open_title = None;
         self.session.replace(Self::test_session())
@@ -240,14 +238,9 @@ impl ViewerState {
         self.nav.total()
     }
 
-    /// The current source's page count as a domain-typed `Option`, mirroring the
-    /// core's `ReadingProgress::total` convention: the `0` "no book / no pages"
-    /// sentinel maps to `None`, any positive count to `Some(NonZeroUsize)`. This
-    /// types the rule the methods below guard on so callers never re-interpret the
-    /// raw `0`. (`page_count()` is kept for the Slint boundary, which needs the
-    /// plain count.)
-    pub(crate) fn page_count_opt(&self) -> Option<NonZeroUsize> {
-        self.nav.total_nonzero()
+    /// The current source's page count, or `None` for an empty or absent source.
+    pub(crate) fn page_count_opt(&self) -> Option<PageCount> {
+        self.nav.page_count()
     }
 
     /// The current spread's leading page index. Used by the highlight wiring in

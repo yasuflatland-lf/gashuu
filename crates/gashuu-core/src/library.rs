@@ -5,10 +5,9 @@
 
 use crate::reading_progress::ReadingProgress;
 use crate::view_override::ViewOverride;
-use crate::BookId;
+use crate::{BookId, PageCount};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
-use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 /// One book in the shelf, with a caller-supplied title and stored reading state.
@@ -29,7 +28,7 @@ struct BookRecord {
     #[serde(default)]
     last_page: usize,
     #[serde(default, with = "page_count_serde")]
-    page_count: Option<NonZeroUsize>,
+    page_count: Option<PageCount>,
     #[serde(default, skip_serializing_if = "ViewOverride::is_empty")]
     overrides: ViewOverride,
 }
@@ -57,29 +56,27 @@ impl From<Book> for BookRecord {
     }
 }
 
-/// Serde shim for [`BookRecord::page_count`]: the in-memory `Option<NonZeroUsize>` is
+/// Serde shim for [`BookRecord::page_count`]: the in-memory `Option<PageCount>` is
 /// persisted as a bare `usize` (the historical on-disk shape), with `0` standing
 /// for the unknown state (`None`) and any positive `n` for `Some(n)`. This keeps
 /// `library.json` byte-compatible while the domain type forbids the out-of-band
 /// `0`. `None` is always emitted (as `0`), never skipped, so the object keeps its
 /// fixed key set.
 mod page_count_serde {
+    use crate::PageCount;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
-    use std::num::NonZeroUsize;
 
     pub(super) fn serialize<S: Serializer>(
-        value: &Option<NonZeroUsize>,
+        value: &Option<PageCount>,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
-        value
-            .map_or(0usize, NonZeroUsize::get)
-            .serialize(serializer)
+        value.map_or(0usize, PageCount::get).serialize(serializer)
     }
 
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
-    ) -> Result<Option<NonZeroUsize>, D::Error> {
-        Ok(NonZeroUsize::new(usize::deserialize(deserializer)?))
+    ) -> Result<Option<PageCount>, D::Error> {
+        Ok(PageCount::new(usize::deserialize(deserializer)?))
     }
 }
 
@@ -416,7 +413,7 @@ impl Library {
 
     /// Record a measured total and keep the stored resume index.
     /// Returns true only when the book exists and its stored progress changes.
-    pub fn set_page_count(&mut self, id: &BookId, count: NonZeroUsize) -> bool {
+    pub fn set_page_count(&mut self, id: &BookId, count: PageCount) -> bool {
         let Some(book) = self.book_mut(id) else {
             return false;
         };
@@ -452,7 +449,7 @@ impl Library {
         &mut self,
         id: &BookId,
         title: &str,
-        page_count: Option<NonZeroUsize>,
+        page_count: Option<PageCount>,
     ) -> OpenRegistration {
         if self.book(id).is_none() {
             self.add(id.clone(), title.to_owned());

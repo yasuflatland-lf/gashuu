@@ -457,7 +457,7 @@ fn failed_open_keeps_the_previously_displayed_book() {
     let opened = OpenedBook {
         session: SessionId::for_test(1),
         id: BookId::new("/manga/already-open.cbz"),
-        page_count: 6,
+        page_count: PageCount::new(6),
         skipped: 2,
         listing_truncated: true,
         is_dir: false,
@@ -473,7 +473,7 @@ fn failed_open_keeps_the_previously_displayed_book() {
 
     assert_eq!(viewer.session(), Some(opened.session));
     assert_eq!(viewer.open_book(), Some(&opened.id));
-    assert_eq!(viewer.page_count(), opened.page_count);
+    assert_eq!(viewer.page_count_opt(), opened.page_count);
     assert_eq!(viewer.index(), index);
     assert_eq!(viewer.current_spread(), Some(spread));
     assert_eq!(viewer.last_open_skipped(), opened.skipped);
@@ -659,7 +659,7 @@ proptest! {
         ),
     ) {
         let mut viewer = ViewerState::new();
-        prop_assert_eq!(viewer.page_count_opt(), NonZeroUsize::new(viewer.page_count()));
+        prop_assert_eq!(viewer.page_count_opt(), PageCount::new(viewer.page_count()));
         for op in ops {
             match op {
                 ViewerOp::Open(count) => { viewer.install_test_book(count); }
@@ -670,7 +670,7 @@ proptest! {
                 ViewerOp::ToggleCover => { viewer.toggle_cover(); }
                 ViewerOp::ToggleDirection => { viewer.toggle_reading_direction(); }
             }
-            prop_assert_eq!(viewer.page_count_opt(), NonZeroUsize::new(viewer.page_count()));
+            prop_assert_eq!(viewer.page_count_opt(), PageCount::new(viewer.page_count()));
         }
     }
 }
@@ -681,7 +681,7 @@ fn install_opened_returns_superseded_session() {
     let mut opened = OpenedBook {
         session: SessionId::for_test(1),
         id: BookId::new("first"),
-        page_count: 3,
+        page_count: PageCount::new(3),
         skipped: 0,
         listing_truncated: false,
         is_dir: true,

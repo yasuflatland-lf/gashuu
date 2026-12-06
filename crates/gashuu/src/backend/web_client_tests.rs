@@ -82,7 +82,7 @@ fn opened(client: &mut WebClient, cache: CacheConfig) -> OpenedBook {
         .expect("zero-page Opened succeeds");
     assert_eq!(book.session, SessionId::new(session));
     assert_eq!(book.id, book_id());
-    assert_eq!(book.page_count, 0);
+    assert_eq!(book.page_count.map_or(0, PageCount::get), 0);
     assert_eq!(book.skipped, 2);
     assert!(book.listing_truncated);
     assert!(!book.is_dir);

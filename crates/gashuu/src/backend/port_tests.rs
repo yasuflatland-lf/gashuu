@@ -86,7 +86,7 @@ fn deliver_cover_drops_both_callbacks_when_not_current() {
         on_cover,
         Some(on_count),
         Ok(image),
-        Some(Ok(NonZeroUsize::MIN)),
+        Some(Ok(PageCount::ONE)),
     );
     assert_eq!(cover.try_recv(), Err(TryRecvError::Disconnected));
     assert_eq!(count.try_recv(), Err(TryRecvError::Disconnected));
@@ -107,7 +107,7 @@ fn deliver_cover_rechecks_current_after_on_cover() {
         }),
         Some(on_count),
         Ok(image),
-        Some(Ok(NonZeroUsize::MIN)),
+        Some(Ok(PageCount::ONE)),
     );
     assert!(cover.try_recv().unwrap().is_ok());
     assert_eq!(count.try_recv(), Err(TryRecvError::Disconnected));

@@ -228,3 +228,5 @@ show as complete before its first open. An unknown total yields `0.0`.
 ## Amendment 2026-12-06: predicates removed
 
 The superseded rows above correct the predicate formulas and their references in Decision 1 and the accepted side effects. Both predicates were deleted in b94f19b because no production code called them.
+
+**Amendment ([27/45]).** `ReadingProgress::total()` returns `Option<PageCount>`, with `None` for an unknown total.

@@ -566,7 +566,7 @@ mod tests {
     #[test]
     fn add_dispatches_the_added_book_first() {
         use add_controller::{ProbeKind, ProbeOutcome, ProbeSubject};
-        use std::num::NonZeroUsize;
+        use gashuu_core::PageCount;
 
         let ui = cover_loader::test_window();
         let (deps, backend) = refresh_deps(numbered_library(), "");
@@ -579,7 +579,7 @@ mod tests {
                 duplicate: false,
                 id: id.clone(),
                 title: "Book zz".into(),
-                count: NonZeroUsize::new(5).unwrap(),
+                count: PageCount::new(5).unwrap(),
             },
         };
         apply_add_report(&ui, &deps, vec![outcome], "add", deps.localizer.loader());

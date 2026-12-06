@@ -662,14 +662,14 @@ mod props {
 #[test]
 fn set_page_count_none_is_the_empty_book() {
     let mut nav = SpreadNavigation::new(SpreadMode::Double, CoverMode::Paired);
-    nav.set_page_count(NonZeroUsize::new(5));
+    nav.set_page_count(PageCount::new(5));
     assert!(nav.jump_to(3));
     assert_eq!(nav.index(), 2);
 
     nav.set_page_count(None);
 
     assert_eq!(nav.total(), 0);
-    assert_eq!(nav.total_nonzero(), None);
+    assert_eq!(nav.page_count(), None);
     assert_eq!(nav.index(), 0);
     assert_eq!(nav.spread(), None);
     assert_eq!(nav.preview_spread(0), None);
@@ -689,7 +689,7 @@ fn index_is_always_a_valid_leading() {
                 let label = format!("total={total}, {spread_mode:?}/{cover_mode:?}");
                 let mut nav = SpreadNavigation::new(spread_mode, cover_mode);
 
-                nav.set_page_count(NonZeroUsize::new(total));
+                nav.set_page_count(PageCount::new(total));
                 if nav.context().unwrap().normalize(nav.index()) != nav.index() {
                     failures.push(format!("set_page_count left an invalid index: {label}"));
                 }
@@ -820,7 +820,7 @@ fn mode_change_then_jump_lands_on_the_containing_spread() {
 
     for (before_spread, before_cover, book_spread, book_cover, total, resume, expected) in cases {
         let mut nav = SpreadNavigation::new(before_spread, before_cover);
-        nav.set_page_count(NonZeroUsize::new(total));
+        nav.set_page_count(PageCount::new(total));
         nav.set_spread_mode(book_spread);
         nav.set_cover_mode(book_cover);
         nav.jump_to(resume);
@@ -894,10 +894,10 @@ fn set_viewport_size_returns_true_only_when_the_effective_layout_flips() {
 #[test]
 fn set_page_count_resets_the_index() {
     let mut nav = SpreadNavigation::new(SpreadMode::Single, CoverMode::Standalone);
-    nav.set_page_count(NonZeroUsize::new(5));
+    nav.set_page_count(PageCount::new(5));
     assert!(nav.jump_to(3));
 
-    nav.set_page_count(NonZeroUsize::new(7));
+    nav.set_page_count(PageCount::new(7));
 
     assert_eq!(nav.total(), 7);
     assert_eq!(nav.index(), 0);
@@ -919,7 +919,7 @@ fn navigation_with(
     cover_mode: CoverMode,
 ) -> SpreadNavigation {
     let mut nav = SpreadNavigation::new(spread_mode, cover_mode);
-    nav.set_page_count(NonZeroUsize::new(total));
+    nav.set_page_count(PageCount::new(total));
     nav
 }
 

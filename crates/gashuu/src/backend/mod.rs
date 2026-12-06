@@ -1,10 +1,9 @@
 //! Asynchronous access to books from the UI thread.
 
 use gashuu_core::{
-    ArchiveKind, ArchivePolicy, BookId, CacheConfig, CoreError, DecodedImage, ThumbStore,
+    ArchiveKind, ArchivePolicy, BookId, CacheConfig, CoreError, DecodedImage, PageCount, ThumbStore,
 };
 use std::fmt;
-use std::num::NonZeroUsize;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 use std::rc::Rc;
@@ -47,7 +46,7 @@ pub(crate) struct BookServices {
 pub(crate) type Done<T> = Box<dyn FnOnce(T) + Send + 'static>;
 
 type ImageResult = Result<Arc<DecodedImage>, BackendError>;
-type CountResult = Result<NonZeroUsize, BackendError>;
+type CountResult = Result<PageCount, BackendError>;
 
 /// Backend-issued handle for one opened book. Never reused within a process.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -158,7 +157,7 @@ pub(crate) struct OpenedBook {
     pub(crate) session: SessionId,
     /// Canonical identity resolved by the backend.
     pub(crate) id: BookId,
-    pub(crate) page_count: usize,
+    pub(crate) page_count: Option<PageCount>,
     pub(crate) skipped: usize,
     pub(crate) listing_truncated: bool,
     /// Folder source. Always false on web.
@@ -231,17 +230,17 @@ pub(crate) use importer::SweepReport;
 pub(crate) use importer::{BookImporter, CancelPending, DiscardUpload, ImportedBook};
 
 mod importer {
-    use super::{BackendError, Done};
+    use super::{BackendError, Done, PageCount};
     use crate::picker::UploadHandle;
     use gashuu_core::{ArchivePolicy, BookId};
-    use std::{num::NonZeroUsize, rc::Rc, sync::Arc};
+    use std::{rc::Rc, sync::Arc};
 
     #[derive(Debug)]
     pub(crate) struct ImportedBook {
         pub duplicate: bool,
         pub id: BookId,
         pub title: String,
-        pub page_count: NonZeroUsize,
+        pub page_count: PageCount,
     }
 
     #[cfg_attr(not(any(test, target_arch = "wasm32")), allow(dead_code))]

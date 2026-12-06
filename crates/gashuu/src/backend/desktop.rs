@@ -6,11 +6,10 @@ use super::{
 use crate::book_path::locate;
 use gashuu_core::{
     canonical_identity, generate_cover, generate_one_thumbnail, ArchiveLoader, ArchivePolicy,
-    BookId, CacheConfig, CoverContext, DecodedImage, ImageCache, OpenedSource, PageSource,
-    PageThumbContext, ThumbStore,
+    BookId, CacheConfig, CoverContext, DecodedImage, ImageCache, OpenedSource, PageCount,
+    PageSource, PageThumbContext, ThumbStore,
 };
 use std::collections::HashMap;
-use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -130,7 +129,7 @@ impl Inner {
         let opened = OpenedBook {
             session,
             id: id.clone(),
-            page_count: source.list_pages().len(),
+            page_count: PageCount::new(source.list_pages().len()),
             skipped,
             listing_truncated,
             is_dir: path.is_dir(),
@@ -183,7 +182,7 @@ impl Inner {
         policy: ArchivePolicy,
         ctx: CoverContext<'_>,
         key: String,
-    ) -> Result<(Arc<DecodedImage>, NonZeroUsize), BackendError> {
+    ) -> Result<(Arc<DecodedImage>, PageCount), BackendError> {
         let book = cover_open(path, policy)?;
         let image = generate_cover(&book, ctx.max_side())
             .inspect_err(|error| {

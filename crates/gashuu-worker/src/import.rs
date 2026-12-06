@@ -46,7 +46,7 @@ pub fn upload_title(sanitised: &str) -> String {
 pub fn probe_upload(
     name: &str,
     reader: std::sync::Arc<dyn gashuu_core::ReadAt>,
-) -> Result<std::num::NonZeroUsize, crate::wire_error::WireError> {
+) -> Result<gashuu_core::PageCount, crate::wire_error::WireError> {
     use gashuu_core::{ArchiveKind, ArchiveLoader, CoreError};
     let mut head = [0; 6];
     let bytes = reader.read_at(0, &mut head).map_err(CoreError::from)?;

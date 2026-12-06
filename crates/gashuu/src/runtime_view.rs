@@ -235,7 +235,7 @@ mod tests {
         let _ = runtime.state.borrow_mut().install_opened(&OpenedBook {
             session,
             id: BookId::new("book.cbz"),
-            page_count: 6,
+            page_count: gashuu_core::PageCount::new(6),
             skipped: 0,
             listing_truncated: false,
             is_dir: false,

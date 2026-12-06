@@ -264,8 +264,7 @@ mod tests {
     use super::*;
     use crate::view_sync::{LeavePointService, ViewModeRoute};
     use crate::viewport::ViewportState;
-    use gashuu_core::{CoverMode, FitMode, ReadingDirection, ResolvedView, SpreadMode};
-    use std::num::NonZeroUsize;
+    use gashuu_core::{CoverMode, FitMode, PageCount, ReadingDirection, ResolvedView, SpreadMode};
 
     /// Build a real failing `CoreError` for the save-result arguments. Uses the
     /// `Io` variant (the simplest existing variant; `CoreError: From<io::Error>`),
@@ -290,7 +289,7 @@ mod tests {
                 .is_some());
         }
         assert!(lib.set_resume_page(&BookId::new("/manga/b.cbz"), 17));
-        assert!(lib.set_page_count(&BookId::new("/manga/b.cbz"), NonZeroUsize::new(80).unwrap()));
+        assert!(lib.set_page_count(&BookId::new("/manga/b.cbz"), PageCount::new(80).unwrap()));
         lib
     }
 
@@ -570,7 +569,7 @@ mod tests {
         );
         assert_eq!(
             library.book(&b).and_then(|bk| bk.progress().total()),
-            NonZeroUsize::new(80),
+            PageCount::new(80),
             "book B should have a recorded page count of 80"
         );
         let mut selection = LibrarySelectionState::default();
@@ -857,7 +856,7 @@ mod tests {
             let _ = state.borrow_mut().install_opened(&OpenedBook {
                 session: backend.new_session(),
                 id: open_id.clone(),
-                page_count: 3,
+                page_count: PageCount::new(3),
                 skipped: 0,
                 listing_truncated: false,
                 is_dir: false,
@@ -924,7 +923,7 @@ mod tests {
                         Ok(OpenedBook {
                             session: backend.new_session(),
                             id: empty_id.clone(),
-                            page_count: 0,
+                            page_count: None,
                             skipped: 0,
                             listing_truncated: false,
                             is_dir: false,

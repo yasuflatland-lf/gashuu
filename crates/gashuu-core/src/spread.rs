@@ -11,7 +11,7 @@
 //! raw page index. Pairing and `SpreadNavigation` are independent of direction.
 
 use crate::view_modes::{CoverMode, ReadingDirection, SpreadLayout, SpreadMode};
-use std::num::NonZeroUsize;
+use crate::PageCount;
 
 /// One displayed unit: 1–2 page indices in reading order (`leading` first).
 ///
@@ -293,7 +293,7 @@ impl SpreadContext {
 /// Changing the layout or cover mode preserves the anchor.
 #[derive(Debug, Clone)]
 pub struct SpreadNavigation {
-    total: Option<NonZeroUsize>,
+    total: Option<PageCount>,
     spread_mode: SpreadMode,
     cover_mode: CoverMode,
     viewport_aspect: f32,
@@ -314,16 +314,16 @@ impl SpreadNavigation {
     }
 
     /// Install a book of `total` pages (or none) and reset to the first page.
-    pub fn set_page_count(&mut self, total: Option<NonZeroUsize>) {
+    pub fn set_page_count(&mut self, total: Option<PageCount>) {
         self.total = total;
         self.anchor = 0;
     }
 
     pub fn total(&self) -> usize {
-        self.total.map_or(0, NonZeroUsize::get)
+        self.total.map_or(0, PageCount::get)
     }
 
-    pub fn total_nonzero(&self) -> Option<NonZeroUsize> {
+    pub fn page_count(&self) -> Option<PageCount> {
         self.total
     }
 
@@ -335,12 +335,15 @@ impl SpreadNavigation {
 
     /// The pairing context, or `None` when there are no pages.
     pub(crate) fn context(&self) -> Option<SpreadContext> {
-        let total = self.total?;
-        Some(SpreadContext::new(
+        self.total.map(|count| self.context_for(count))
+    }
+
+    fn context_for(&self, total: PageCount) -> SpreadContext {
+        SpreadContext::new(
             total.get(),
             self.spread_mode.resolve(self.viewport_aspect),
             self.cover_mode,
-        ))
+        )
     }
 
     /// Return the current spread, or `None` when there are no pages.
@@ -437,11 +440,12 @@ impl SpreadNavigation {
     /// When the current spread contains the final page, persist that final page
     /// so a finished book reaches 100%; otherwise persist the spread leading.
     pub fn resume_index_to_persist(&self) -> usize {
-        let Some(context) = self.context() else {
+        let Some(count) = self.total else {
             return 0;
         };
+        let context = self.context_for(count);
         let index = context.normalize(self.anchor);
-        let final_index = context.total - 1;
+        let final_index = count.last_index();
         let spread = context.spread_at(index);
         if spread.contains(final_index) {
             final_index

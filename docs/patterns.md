@@ -1177,7 +1177,7 @@ key and calls `atomic_write::write_atomic`.
 
 ### `0 = unknown` for a `usize` count — keep it in STORAGE, surface it as `Option`/`NonZeroUsize`, and still beware the legit-zero-pages trap (#65)
 
-`Book` holds `progress: ReadingProgress`. Its private persistence record, `BookRecord`, contains `path`, `title`, `last_page`, `page_count: Option<NonZeroUsize>`, and `overrides`. A zero or missing count on disk means unknown. Readers use `book.progress().total()` to obtain the optional nonzero count.
+`Book` holds `progress: ReadingProgress`. Its private persistence record, `BookRecord`, contains `path`, `title`, `last_page`, `page_count: Option<PageCount>`, and `overrides`. A zero or missing count on disk means unknown. Readers use `book.progress().total()` to obtain the optional nonzero count.
 
 The open and probe paths reject a source with zero image pages. A book loaded from an older library can still have an unknown total. Its progress fraction is zero until a page count becomes available. A stored `last_page` of zero is a valid resume position on the first page.
 
@@ -1200,7 +1200,7 @@ A report of "I select a book and the Viewer shows 0 pages" together with "the ca
 
 "page count > 0" was originally enforced as a two-layer RUNTIME pattern: in core (no `tracing` — core stays logging-free) `Library::set_page_count` carried `debug_assert!(count > 0)`; at the UI call site the caller short-circuited with `if page_count > 0 { library.set_page_count(…) }` so a legit zero-page open never reached the assert; and an "unreachable" UI branch got a `tracing::warn!` (UI-only, since `tracing` is forbidden in core) to make a future invariant break debuggable rather than silently wrong.
 
-#65 LIFTED that invariant into the TYPE SYSTEM and thereby DISSOLVED all three pieces. `set_page_count(_, NonZeroUsize)` and `register_opened(_, Option<NonZeroUsize>)` make `0` unrepresentable at the write boundary, so the `debug_assert` is gone from core, the `if page_count > 0` short-circuit is gone from the UI, and the `tracing::warn!` that guarded the unreachable branch is gone with it. (The `open_file == None` warn in `app::OpenBookUseCase::run` is UNRELATED — it covers a different condition and remains.)
+#65 LIFTED that invariant into the TYPE SYSTEM and thereby DISSOLVED all three pieces. `set_page_count(_, PageCount)` and `register_opened(_, Option<PageCount>)` make `0` unrepresentable at the write boundary, so the `debug_assert` is gone from core, the `if page_count > 0` short-circuit is gone from the UI, and the `tracing::warn!` that guarded the unreachable branch is gone with it. (The `open_file == None` warn in `app::OpenBookUseCase::run` is UNRELATED — it covers a different condition and remains.)
 
 GENERAL PRINCIPLE: when an invariant is expressible as a type (`NonZeroUsize`, `Option`, a small enum), prefer the type — it makes the bad state unrepresentable at COMPILE time and removes the scattered runtime guards entirely. Fall back to the two-layer runtime pattern (core `debug_assert!` + UI precondition + warn) ONLY when the invariant is NOT type-expressible.
 
@@ -1234,7 +1234,7 @@ The fan-out approach proven on move-only refactors (checklist above) also works 
 
 ### Preserve the nonzero page count in the accessor
 
-`ReadingProgress::total()` returns `Option<NonZeroUsize>`. Callers use `.get()` on a known count when they need a plain `usize` for display or arithmetic.
+`ReadingProgress::total()` returns `Option<PageCount>`. Callers use `.get()` on a known count when they need a plain `usize` for display or arithmetic.
 
 ### std-widgets render light unless the build sets a dark style (#70)
 

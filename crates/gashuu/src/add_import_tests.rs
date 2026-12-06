@@ -68,7 +68,7 @@ fn imported(key: u32) -> ImportedBook {
     ImportedBook {
         id: BookId::new(format!("books/{key}/book.cbz")),
         title: format!("Book {key}"),
-        page_count: NonZeroUsize::MIN,
+        page_count: PageCount::ONE,
         duplicate: false,
     }
 }

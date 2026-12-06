@@ -4,10 +4,8 @@
 //! that the Worker resolves asynchronously.
 
 #[cfg(test)]
-use gashuu_core::{ArchiveLoader, ArchivePolicy, PageSource};
+use gashuu_core::{ArchiveLoader, ArchivePolicy, PageCount, PageSource};
 use gashuu_core::{BookId, CoreError};
-#[cfg(test)]
-use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 #[cfg(test)]
 use std::sync::Arc;
@@ -18,10 +16,7 @@ pub(crate) fn open(path: &Path, policy: ArchivePolicy) -> Result<Arc<dyn PageSou
 }
 
 #[cfg(test)]
-pub(crate) fn probe_page_count(
-    path: &Path,
-    policy: ArchivePolicy,
-) -> Result<NonZeroUsize, CoreError> {
+pub(crate) fn probe_page_count(path: &Path, policy: ArchivePolicy) -> Result<PageCount, CoreError> {
     ArchiveLoader::probe_page_count_with_policy(path, policy)
 }
 

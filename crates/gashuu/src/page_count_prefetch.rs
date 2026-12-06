@@ -6,16 +6,15 @@ use crate::carousel::update_carousel_row;
 use crate::library_model::clamp_to_i32;
 use crate::stores::{save_library, LibraryStoreHandle};
 use crate::ViewerWindow;
-use gashuu_core::{BookId, Library};
+use gashuu_core::{BookId, Library, PageCount};
 use std::cell::RefCell;
-use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 
 /// A backend count awaiting persistence in the library.
 pub(crate) struct ResolvedCount {
     /// The book's ID — the `Library::set_page_count` lookup key.
     id: BookId,
-    count: NonZeroUsize,
+    count: PageCount,
 }
 
 /// Set the displayed `total` of carousel row `row`, on the UI thread. The cover
@@ -52,13 +51,13 @@ impl PageCountPrefetch {
         ui: &ViewerWindow,
         row: usize,
         id: BookId,
-        count: NonZeroUsize,
+        count: PageCount,
     ) {
         Self::queue_count(pending, id, count);
         set_carousel_total(ui, row, clamp_to_i32(count.get()));
     }
 
-    fn queue_count(pending: &Mutex<Vec<ResolvedCount>>, id: BookId, count: NonZeroUsize) {
+    fn queue_count(pending: &Mutex<Vec<ResolvedCount>>, id: BookId, count: PageCount) {
         pending
             .lock()
             .expect("cover pending_counts mutex poisoned")
@@ -105,7 +104,7 @@ mod tests {
     fn record_count_queues_nonzero_count() {
         let pending = PageCountPrefetch::new().queue();
         let id = BookId::new("book.cbz");
-        let count = NonZeroUsize::new(7).unwrap();
+        let count = PageCount::new(7).unwrap();
         PageCountPrefetch::queue_count(&pending, id.clone(), count);
         let records = pending.lock().unwrap();
         assert_eq!(records.len(), 1);

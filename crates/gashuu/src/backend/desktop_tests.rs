@@ -139,7 +139,7 @@ fn open_folder_reports_count_skipped_is_dir_and_canonical_id() {
         opened.id,
         request_id(&path.canonicalize().unwrap()).unwrap()
     );
-    assert_eq!(opened.page_count, 2);
+    assert_eq!(opened.page_count.map_or(0, PageCount::get), 2);
     assert_eq!(opened.skipped, 1);
     assert!(opened.is_dir);
     assert!(!opened.listing_truncated);
@@ -171,7 +171,8 @@ fn open_empty_folder_is_ok_with_zero_pages() {
     assert_eq!(
         h.open(&h.book(0), ArchivePolicy::default())
             .unwrap()
-            .page_count,
+            .page_count
+            .map_or(0, PageCount::get),
         0
     );
 }

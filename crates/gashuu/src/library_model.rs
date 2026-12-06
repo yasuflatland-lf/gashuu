@@ -264,10 +264,9 @@ impl LibrarySelectionState {
 mod tests {
     use super::*;
     use crate::book_availability::book_path_exists;
-    use gashuu_core::Library;
+    use gashuu_core::{Library, PageCount};
     use proptest::{prop_assert_eq, prop_oneof, proptest, strategy::Strategy};
     use std::collections::BTreeSet;
-    use std::num::NonZeroUsize;
     use std::path::PathBuf;
 
     /// Test helper: derive carousel rows for the WHOLE library in natural
@@ -428,7 +427,7 @@ mod tests {
         assert!(lib.add(id, title).is_some());
         let path = lib.books()[0].id().clone();
         assert!(lib.set_resume_page(&path, 4));
-        assert!(lib.set_page_count(&path, NonZeroUsize::new(10).unwrap()));
+        assert!(lib.set_page_count(&path, PageCount::new(10).unwrap()));
         let rows = carousel_data(&lib);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].total, 10); // real persisted count
@@ -491,7 +490,7 @@ mod tests {
         let (id, title) = crate::book_path::identify(dir.path(), true).unwrap();
         assert!(lib.add(id, title).is_some());
         let path = lib.books()[0].id().clone();
-        assert!(lib.set_page_count(&path, NonZeroUsize::new(5).unwrap()));
+        assert!(lib.set_page_count(&path, PageCount::new(5).unwrap()));
         assert!(lib.set_resume_page(&path, 40));
         let rows = carousel_data(&lib);
         assert_eq!(rows[0].total, 5);

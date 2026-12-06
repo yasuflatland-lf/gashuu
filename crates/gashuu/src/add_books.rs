@@ -10,9 +10,8 @@
 
 use crate::add_controller;
 use crate::book_path;
-use gashuu_core::{BookId, CoreError, Library};
+use gashuu_core::{BookId, CoreError, Library, PageCount};
 use std::collections::HashMap;
-use std::num::NonZeroUsize;
 
 /// Outcome of an add batch: the book IDs actually inserted (new books
 /// only, in INPUT order) and the count of paths REJECTED because they could not
@@ -52,7 +51,7 @@ pub(crate) fn apply_outcomes(
 ) -> AddReport {
     use add_controller::{ProbeKind, ProbeSubject};
     let mut books = Vec::new();
-    let mut counts: HashMap<BookId, NonZeroUsize> = HashMap::new();
+    let mut counts: HashMap<BookId, PageCount> = HashMap::new();
     let mut skipped = 0usize;
     for add_controller::ProbeOutcome { subject, kind, .. } in outcomes {
         let (id, title, count) = match kind {
@@ -107,7 +106,7 @@ pub(crate) fn apply_outcomes(
 /// order in which `Library::add_many` returns newly added books. An identity
 /// without a probed count keeps the library's unknown-count state rather than
 /// turning a recoverable omission into a UI-thread panic.
-fn record_page_counts(lib: &mut Library, added: &[BookId], counts: &HashMap<BookId, NonZeroUsize>) {
+fn record_page_counts(lib: &mut Library, added: &[BookId], counts: &HashMap<BookId, PageCount>) {
     for id in added {
         if let Some(count) = counts.get(id) {
             lib.set_page_count(id, *count);
@@ -413,7 +412,7 @@ mod tests {
             .expect("added book present");
         assert_eq!(
             book.progress().total(),
-            NonZeroUsize::new(3),
+            PageCount::new(3),
             "the probed page count is recorded on add"
         );
     }
@@ -429,16 +428,12 @@ mod tests {
             add_controller::ProbeOutcome {
                 index: 0,
                 subject: add_controller::ProbeSubject::Path(book.clone()),
-                kind: add_controller::ProbeKind::Counted(
-                    std::num::NonZeroUsize::new(3).expect("nonzero"),
-                ),
+                kind: add_controller::ProbeKind::Counted(PageCount::new(3).expect("nonzero")),
             },
             add_controller::ProbeOutcome {
                 index: 1,
                 subject: add_controller::ProbeSubject::Path(book.clone()),
-                kind: add_controller::ProbeKind::Counted(
-                    std::num::NonZeroUsize::new(7).expect("nonzero"),
-                ),
+                kind: add_controller::ProbeKind::Counted(PageCount::new(7).expect("nonzero")),
             },
         ];
 
@@ -449,7 +444,7 @@ mod tests {
         assert_eq!(lib.books().len(), 1);
         assert_eq!(
             lib.books()[0].progress().total(),
-            NonZeroUsize::new(3),
+            PageCount::new(3),
             "the FIRST probed count wins for a repeated path"
         );
     }
@@ -472,9 +467,7 @@ mod tests {
         let counted = |index: usize, id: &BookId, pages: usize| add_controller::ProbeOutcome {
             index,
             subject: add_controller::ProbeSubject::Path(book_path::locate(id)),
-            kind: add_controller::ProbeKind::Counted(
-                std::num::NonZeroUsize::new(pages).expect("nonzero"),
-            ),
+            kind: add_controller::ProbeKind::Counted(PageCount::new(pages).expect("nonzero")),
         };
         let report = apply_outcomes(
             &mut lib,
@@ -490,7 +483,7 @@ mod tests {
         let page_count = |id: &BookId| lib.book(id).expect("book on the shelf").progress().total();
         assert_eq!(
             page_count(&fresh_b),
-            NonZeroUsize::new(5),
+            PageCount::new(5),
             "the new book gets its count"
         );
         assert_eq!(
@@ -517,8 +510,8 @@ mod tests {
             for (index, (order, is_added, previous, probed)) in books.into_iter().enumerate() {
                 let id = BookId::new(format!("/manga/{index}.cbz"));
                 assert!(library.add(id.clone(), format!("Book {index}")).is_some());
-                let previous = previous.and_then(NonZeroUsize::new);
-                let probed = probed.and_then(NonZeroUsize::new);
+                let previous = previous.and_then(PageCount::new);
+                let probed = probed.and_then(PageCount::new);
                 if let Some(count) = previous {
                     assert!(library.set_page_count(&id, count));
                 }
@@ -656,7 +649,7 @@ fn imported_outcomes_preserve_metadata_and_share_batch_accounting() {
             duplicate: true,
             id: id.clone(),
             title: "Worker supplied title".into(),
-            count: NonZeroUsize::new(5).unwrap(),
+            count: PageCount::new(5).unwrap(),
         },
     };
     let empty = ProbeOutcome {
@@ -688,5 +681,5 @@ fn imported_outcomes_preserve_metadata_and_share_batch_accounting() {
         .find(|book| book.id() == &id)
         .unwrap();
     assert_eq!(book.title(), "Worker supplied title");
-    assert_eq!(book.progress().total(), NonZeroUsize::new(5));
+    assert_eq!(book.progress().total(), PageCount::new(5));
 }

@@ -277,8 +277,8 @@ pub(crate) fn thumb_state_at(model: &slint::ModelRc<ThumbnailItem>, page: usize)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gashuu_core::PageCount;
     use slint::{ModelRc, VecModel};
-    use std::num::NonZeroUsize;
 
     fn cover_rows() -> VecModel<CarouselItem> {
         // A real image also gives the unloaded rows a comparable image identity.
@@ -462,7 +462,7 @@ mod tests {
                 let id = BookId::new(format!("/manga/{index}.cbz"));
                 assert!(library.add(id.clone(), format!("Book {index}")).is_some());
                 if known {
-                    assert!(library.set_page_count(&id, NonZeroUsize::new(10).unwrap()));
+                    assert!(library.set_page_count(&id, PageCount::new(10).unwrap()));
                 }
             }
             // A guaranteed invalid index between two valid ones catches gaps in rebased rows.

@@ -79,10 +79,7 @@ fn populated_library(
     for (n, book) in books.iter().enumerate() {
         let id = BookId::new(format!("{root}/{}/{n}.cbz", book.dir));
         assert!(lib.add(id.clone(), book.title.to_owned()).is_some());
-        assert!(lib.set_page_count(
-            &id,
-            NonZeroUsize::new(book.resume + book.remaining).unwrap()
-        ));
+        assert!(lib.set_page_count(&id, PageCount::new(book.resume + book.remaining).unwrap()));
         assert!(lib.set_resume_page(&id, book.resume));
         assert!(lib.set_overrides(&id, book.overrides));
         ids.push(id);
@@ -164,7 +161,7 @@ proptest! {
             let before = (i >= model.len()).then(|| lib.to_json().unwrap());
             let changed = match op {
                 ProgressOp::SetResume(_, page) => lib.set_resume_page(&ids[i], page),
-                ProgressOp::SetCount(_, count) => lib.set_page_count(&ids[i], NonZeroUsize::new(count).unwrap()),
+                ProgressOp::SetCount(_, count) => lib.set_page_count(&ids[i], PageCount::new(count).unwrap()),
             };
 
             if let Some((recorded, total)) = model.get_mut(i) {
@@ -188,7 +185,7 @@ proptest! {
             for (id, (recorded, total)) in ids.iter().zip(model) {
                 let progress = lib.book(id).unwrap().progress();
                 let expected = (clamp(recorded, total), total);
-                prop_assert_eq!((progress.last_viewed(), progress.total().map(NonZeroUsize::get)), expected, "{:?} after {:?}", id, op);
+                prop_assert_eq!((progress.last_viewed(), progress.total().map(PageCount::get)), expected, "{:?} after {:?}", id, op);
             }
         }
     }
@@ -399,7 +396,7 @@ fn clear_non_empty_library_removes_books_and_last_opened() {
     let second = BookId::new("/manga/b.cbz");
     assert!(lib.add(first.clone(), title(&first)).is_some());
     assert!(lib.add(second.clone(), title(&second)).is_some());
-    lib.register_opened(&second, &title(&second), NonZeroUsize::new(24));
+    lib.register_opened(&second, &title(&second), PageCount::new(24));
 
     assert!(
         lib.clear(),
@@ -744,7 +741,7 @@ fn set_page_count_keeps_a_stale_resume_page() {
     assert!(lib.add(path.clone(), title(&path)).is_some());
     assert!(lib.set_resume_page(&path, 40));
     assert!(
-        lib.set_page_count(&path, NonZeroUsize::new(5).unwrap()),
+        lib.set_page_count(&path, PageCount::new(5).unwrap()),
         "the count write changed something, so the caller must save"
     );
     let progress = lib.book(&path).unwrap().progress();
@@ -759,6 +756,28 @@ fn stale_pair_in_json_reads_clamped_and_saves_verbatim() {
     let book: Book = serde_json::from_str(json).unwrap();
     assert_eq!(book.progress().last_viewed(), 4);
     assert_eq!(serde_json::to_value(book).unwrap()["last_page"], 40);
+}
+
+#[test]
+fn book_record_page_count_round_trips_unchanged() {
+    for count in [0, 12] {
+        let fixture = format!(
+            r#"{{
+  "version": 1,
+  "books": [
+    {{
+      "path": "/m/a.cbz",
+      "title": "a",
+      "last_page": 3,
+      "page_count": {count}
+    }}
+  ]
+}}"#
+        );
+        let lib = Library::from_json(&fixture).unwrap();
+        assert_eq!(lib.books()[0].progress().total(), PageCount::new(count));
+        assert_eq!(lib.to_json().unwrap(), fixture);
+    }
 }
 
 #[test]
@@ -779,7 +798,7 @@ fn book_json_shape_is_byte_identical() {
   ]
 }"#;
     assert_eq!(lib.to_json().unwrap(), unknown);
-    assert!(lib.set_page_count(&path, NonZeroUsize::new(10).unwrap()));
+    assert!(lib.set_page_count(&path, PageCount::new(10).unwrap()));
     let known = unknown.replace(r#""page_count": 0"#, r#""page_count": 10"#);
     assert_eq!(lib.to_json().unwrap(), known);
 }
@@ -819,10 +838,10 @@ fn progress_reflects_last_page_and_page_count() {
     let path = BookId::new("/manga/a.cbz");
     assert!(lib.add(path.clone(), title(&path)).is_some());
     assert!(lib.set_resume_page(&path, 3));
-    assert!(lib.set_page_count(&path, NonZeroUsize::new(10).unwrap()));
+    assert!(lib.set_page_count(&path, PageCount::new(10).unwrap()));
     let p = lib.books()[0].progress();
     assert_eq!(p.last_viewed(), 3);
-    assert_eq!(p.total(), NonZeroUsize::new(10));
+    assert_eq!(p.total(), PageCount::new(10));
     assert_eq!(p.current(), 4);
     let expected: f32 = 3.0 / 9.0;
     assert!(
@@ -836,7 +855,7 @@ fn progress_reflects_last_page_and_page_count() {
 fn register_opened_adds_fresh_book_and_back_fills_count() {
     let mut lib = Library::new();
     let path = BookId::new("/manga/a.cbz");
-    let reg = lib.register_opened(&path, &title(&path), NonZeroUsize::new(10));
+    let reg = lib.register_opened(&path, &title(&path), PageCount::new(10));
     assert_eq!(lib.books().len(), 1, "fresh open must add the book");
     assert!(reg.count_changed, "0 -> 10 must report a count change");
     assert_eq!(
@@ -844,15 +863,15 @@ fn register_opened_adds_fresh_book_and_back_fills_count() {
         0,
         "fresh book resumes at the start"
     );
-    assert_eq!(reg.resume.total(), NonZeroUsize::new(10));
+    assert_eq!(reg.resume.total(), PageCount::new(10));
 }
 
 #[test]
 fn register_opened_is_idempotent_and_reports_no_change_when_count_unchanged() {
     let mut lib = Library::new();
     let path = BookId::new("/manga/a.cbz");
-    lib.register_opened(&path, &title(&path), NonZeroUsize::new(10));
-    let reg = lib.register_opened(&path, &title(&path), NonZeroUsize::new(10));
+    lib.register_opened(&path, &title(&path), PageCount::new(10));
+    let reg = lib.register_opened(&path, &title(&path), PageCount::new(10));
     assert_eq!(lib.books().len(), 1, "re-opening must not duplicate");
     assert!(
         !reg.count_changed,
@@ -881,7 +900,7 @@ fn register_opened_resumes_at_recorded_last_page() {
     let path = BookId::new("/manga/a.cbz");
     assert!(lib.add(path.clone(), title(&path)).is_some());
     assert!(lib.set_resume_page(&path, 5));
-    let reg = lib.register_opened(&path, &title(&path), NonZeroUsize::new(10));
+    let reg = lib.register_opened(&path, &title(&path), PageCount::new(10));
     assert_eq!(
         reg.resume.last_viewed(),
         5,
@@ -894,14 +913,14 @@ fn register_opened_resumes_at_recorded_last_page() {
 fn transient_smaller_page_count_does_not_lower_resume() {
     let mut lib = Library::new();
     let id = BookId::new("/manga/a.cbz");
-    lib.register_opened(&id, "A", NonZeroUsize::new(10));
+    lib.register_opened(&id, "A", PageCount::new(10));
     assert!(lib.set_resume_page(&id, 8));
 
-    let shortened = lib.register_opened(&id, "A", NonZeroUsize::new(5));
+    let shortened = lib.register_opened(&id, "A", PageCount::new(5));
     assert_eq!(shortened.resume.last_viewed(), 4);
     assert!(!lib.set_resume_page(&id, 4));
 
-    let restored = lib.register_opened(&id, "A", NonZeroUsize::new(10));
+    let restored = lib.register_opened(&id, "A", PageCount::new(10));
     assert_eq!(restored.resume.last_viewed(), 8);
 }
 
@@ -912,9 +931,9 @@ fn register_opened_twice_preserves_recorded_resume_page() {
     // The resume is within the measured 10-page count.
     let mut lib = Library::new();
     let p = BookId::new("/manga/a.cbz");
-    lib.register_opened(&p, &title(&p), NonZeroUsize::new(10));
+    lib.register_opened(&p, &title(&p), PageCount::new(10));
     assert!(lib.set_resume_page(&p, 4));
-    let reg = lib.register_opened(&p, &title(&p), NonZeroUsize::new(10));
+    let reg = lib.register_opened(&p, &title(&p), PageCount::new(10));
     assert_eq!(lib.books().len(), 1, "re-open must not duplicate the book");
     assert_eq!(
         reg.resume.last_viewed(),
@@ -931,12 +950,12 @@ fn register_opened_reports_count_change_on_new_nonzero_count() {
     let mut lib = Library::new();
     let p = BookId::new("/manga/a.cbz");
     assert!(
-        lib.register_opened(&p, &title(&p), NonZeroUsize::new(10))
+        lib.register_opened(&p, &title(&p), PageCount::new(10))
             .count_changed
     );
-    let reg = lib.register_opened(&p, &title(&p), NonZeroUsize::new(12));
+    let reg = lib.register_opened(&p, &title(&p), PageCount::new(12));
     assert!(reg.count_changed, "10 -> 12 is a real change");
-    assert_eq!(reg.resume.total(), NonZeroUsize::new(12));
+    assert_eq!(reg.resume.total(), PageCount::new(12));
 }
 
 #[test]
@@ -1152,7 +1171,7 @@ fn normalize_merges_exact_duplicate_ids() {
     let book = lib.book(&BookId::new("books/u1/a.cbz")).unwrap();
     assert_eq!(book.title(), "Original");
     assert_eq!(book.progress().last_viewed(), 7);
-    assert_eq!(book.progress().total(), NonZeroUsize::new(20));
+    assert_eq!(book.progress().total(), PageCount::new(20));
     assert_eq!(
         book.overrides(),
         ViewOverride {
@@ -1173,7 +1192,7 @@ fn duplicate_merge_does_not_invent_progress() {
     assert_eq!(lib.books().len(), 1);
     let progress = lib.books()[0].progress();
     assert_eq!(progress.last_viewed(), 0);
-    assert_eq!(progress.total(), NonZeroUsize::new(10));
+    assert_eq!(progress.total(), PageCount::new(10));
     assert_eq!(progress.fraction(), 0.0);
 }
 
@@ -1188,7 +1207,7 @@ fn duplicate_merge_keeps_position_and_total_from_one_member() {
     assert_eq!(lib.books().len(), 1);
     let progress = lib.books()[0].progress();
     assert_eq!(progress.last_viewed(), 7);
-    assert_eq!(progress.total(), NonZeroUsize::new(20));
+    assert_eq!(progress.total(), PageCount::new(20));
     assert_eq!(progress.fraction(), 7.0 / 19.0);
 }
 
@@ -1299,7 +1318,7 @@ fn recanonicalize_merges_two_spellings_of_same_file() {
     );
     assert_eq!(
         book.progress().total(),
-        NonZeroUsize::new(20),
+        PageCount::new(20),
         "count comes from the same member as the resume"
     );
     assert_eq!(
@@ -1337,10 +1356,7 @@ fn merge_group_prefers_the_member_with_a_known_total() {
 
     assert_eq!(lib.books().len(), 1, "the two spellings merge");
     let book = &lib.books()[0];
-    assert_eq!(
-        book.progress(),
-        ReadingProgress::new(0, NonZeroUsize::new(5))
-    );
+    assert_eq!(book.progress(), ReadingProgress::new(0, PageCount::new(5)));
 }
 
 #[test]

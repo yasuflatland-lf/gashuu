@@ -238,8 +238,7 @@ mod tests {
     fn clearing_history_discards_an_in_flight_import_batch() {
         use crate::backend::{fake::Call as BackendCall, ImportedBook, SweepReport};
         use crate::picker::UploadHandle;
-        use gashuu_core::ArchivePolicy;
-        use std::num::NonZeroUsize;
+        use gashuu_core::{ArchivePolicy, PageCount};
 
         let ui = crate::cover_loader::test_window();
         let importer = FakeBackend::new();
@@ -276,7 +275,7 @@ mod tests {
             duplicate: false,
             id: BookId::new(format!("books/upload-{number}/{number}.cbz")),
             title: format!("Book {number}"),
-            page_count: NonZeroUsize::MIN,
+            page_count: PageCount::ONE,
         };
         importer.complete_import(Ok(imported(1)));
         assert!(inventory.contains(&imported(1).id));
