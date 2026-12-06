@@ -211,7 +211,7 @@ pub(crate) fn wire_viewer_input_handlers(ui: &ViewerWindow, viewer: &ViewerPrese
 /// Wiring dependencies follow the Wiring contexts section in docs/conventions.md.
 pub(crate) fn wire_viewport_handlers(ui: &ViewerWindow, viewer: &ViewerPresenter) {
     // Zoom/pan callbacks from PageView: update ViewportState, then re-push geometry.
-    // Borrow rule: never hold `borrow_mut()` while building `&viewport.borrow()` for apply.
+    // Borrow rule: release `borrow_mut()` before `apply_viewport`, which borrows the viewport itself.
     {
         let viewer = viewer.clone();
         let ui_weak = ui.as_weak();

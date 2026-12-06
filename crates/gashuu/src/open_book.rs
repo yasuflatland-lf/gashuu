@@ -64,7 +64,7 @@ pub(crate) enum OpenOutcome {
     },
     /// The source opened cleanly but has zero pages, so the book must NOT be
     /// entered in the viewer. The book has been removed from the library (if it
-    /// was present) and the library re-saved. the carousel open handler stays on the Library
+    /// was present) and the library re-saved. The carousel open handler stays on the Library
     /// screen, rebuilds the carousel, and shows a notice built from this data.
     ///
     /// `title` is the removed book's display title (looked up from the stored
@@ -414,7 +414,6 @@ fn book_display_title(lib: &Library, id: &BookId) -> String {
 mod tests {
     use super::*;
     use crate::viewport::ViewportState;
-
     use gashuu_core::{
         CoverMode, FitMode, LibraryStore, ReadingDirection, SettingsStore, SpreadMode, ViewOverride,
     };

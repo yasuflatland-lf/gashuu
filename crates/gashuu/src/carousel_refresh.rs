@@ -155,8 +155,8 @@ pub(crate) fn push_selection_toolbar_state(ui: &ViewerWindow, carousel: &Carouse
 /// `refresh_library_carousel` / `apply_add_report` under the argument-count
 /// limit and documents that they are one collaboration unit.
 ///
-/// Constructed once in run_app and borrowed by wiring functions. It owns its
-/// Rc handles so Slint callbacks can capture a clone for their static lifetime.
+/// Constructed once in `run_app` and borrowed by wiring functions. It owns its
+/// `Rc` handles so Slint callbacks can capture a clone for their `'static` lifetime.
 #[derive(Clone)]
 pub(crate) struct CarouselRefresh {
     pub(crate) library: Rc<RefCell<Library>>,

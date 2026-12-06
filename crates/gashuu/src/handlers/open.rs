@@ -9,7 +9,7 @@ use crate::{
     runtime_view::RuntimeView,
     screen_nav::ScreenNav,
     stores::PersistenceContext,
-    ui_marshal::with_ui,
+    ui_marshal::{with_ui, Epoch},
     viewer_presenter::ViewerPresenter,
     viewer_state::ViewerState,
     CarouselRefresh, ViewerWindow,
@@ -114,7 +114,7 @@ pub(crate) fn wire_open_book_handlers(
         let runtime = RuntimeView::new(Rc::clone(viewer.state()), Rc::clone(viewer.viewport()));
         let carousel = carousel.clone();
         ui.on_open_finalize(move |epoch| {
-            let Some(epoch) = crate::ui_marshal::Epoch::from_slint(epoch) else {
+            let Some(epoch) = Epoch::from_slint(epoch) else {
                 return;
             };
             with_ui(&ui_weak, |ui| {

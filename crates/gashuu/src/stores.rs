@@ -11,6 +11,7 @@ pub(crate) type SettingsStoreHandle = Rc<Option<SettingsStore>>;
 /// with `CoreError::NoDataDir`.
 pub(crate) type LibraryStoreHandle = Rc<Option<LibraryStore>>;
 
+/// Settings, both stores, and the leave-point service shared by UI wiring.
 #[derive(Clone)]
 pub(crate) struct PersistenceContext {
     pub(crate) settings: Rc<RefCell<Settings>>,
@@ -20,10 +21,12 @@ pub(crate) struct PersistenceContext {
 }
 
 impl PersistenceContext {
+    /// Save the shared settings through [`save_settings`].
     pub(crate) fn save_settings(&self) -> Result<(), CoreError> {
         save_settings(&self.settings_store, &self.settings.borrow())
     }
 
+    /// Save `library` through [`save_library`].
     pub(crate) fn save_library(&self, library: &Library) -> Result<(), CoreError> {
         save_library(&self.library_store, library)
     }
@@ -47,15 +50,16 @@ pub(crate) fn save_library(store: &LibraryStoreHandle, library: &Library) -> Res
         None => Err(CoreError::NoDataDir),
     }
 }
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use crate::book_path;
+    use crate::{dialog_session::DialogSession, runtime_view::RuntimeView};
+    use crate::{viewer_state::ViewerState, viewport::ViewportState};
+
     #[test]
     fn persistence_context_reports_directory_errors_for_unresolved_stores() {
-        use crate::{dialog_session::DialogSession, runtime_view::RuntimeView};
-        use crate::{viewer_state::ViewerState, viewport::ViewportState};
-
         let settings = Rc::new(RefCell::new(Settings::default()));
         let library_store = Rc::new(None);
         let state = Rc::new(RefCell::new(ViewerState::new()));
