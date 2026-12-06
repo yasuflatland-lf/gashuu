@@ -75,6 +75,8 @@ pub struct FsBlobStore {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl FsBlobStore {
+    /// Used by `persist.rs` in production. The `testing` feature exposes this constructor
+    /// to the UI test in `gashuu/src/reset_overrides.rs`.
     #[cfg(not(feature = "testing"))]
     pub(crate) fn new(dir: PathBuf) -> Self {
         Self { dir }
