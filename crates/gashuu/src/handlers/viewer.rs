@@ -1,23 +1,18 @@
 use super::report_save_error;
 use crate::carousel::{thumb_state_at, ThumbState};
 use crate::keymap::{map_key, KeyCommand};
-use crate::library_model::{LibrarySearchState, LibrarySelectionState};
-use crate::navigation::NavState;
 use crate::page_jump::parse_page_jump;
-use crate::screen_nav::go_to_library;
-use crate::stores::LibraryStoreHandle;
+use crate::screen_nav::ScreenNav;
+use crate::stores::PersistenceContext;
 use crate::ui_marshal::with_ui;
 use crate::viewer_presenter::ViewerPresenter;
 use crate::viewer_state::scrub_fraction_to_page;
-use crate::{cover_loader, i18n};
-use crate::{CarouselRefresh, LeavePointService, ViewModeRoute, ViewerWindow};
-use gashuu_core::{FitMode, Library};
+use crate::{ViewModeRoute, ViewerWindow};
+use gashuu_core::FitMode;
 use slint::ComponentHandle;
-use std::cell::RefCell;
-use std::rc::Rc;
 
 /// Registers the viewer input callbacks (thumbnails, page jump, chrome reveal, scrubber, thumbnail-strip toggle) onto `ui`.
-/// Panel constraint (#151): explicit handle list IS the dependency list — no AppState bundle.
+/// Wiring dependencies follow the Wiring contexts section in docs/conventions.md.
 pub(crate) fn wire_viewer_input_handlers(ui: &ViewerWindow, viewer: &ViewerPresenter) {
     // Async page-decode bridge: `page_loader` applies images on the event loop, then
     // invokes this scalar callback so the UI-thread viewport/localizer update geometry.
@@ -213,7 +208,7 @@ pub(crate) fn wire_viewer_input_handlers(ui: &ViewerWindow, viewer: &ViewerPrese
 }
 
 /// Registers the viewport geometry callbacks (resize, zoom, pan) onto `ui`.
-/// Panel constraint (#151): explicit handle list IS the dependency list — no AppState bundle.
+/// Wiring dependencies follow the Wiring contexts section in docs/conventions.md.
 pub(crate) fn wire_viewport_handlers(ui: &ViewerWindow, viewer: &ViewerPresenter) {
     // Zoom/pan callbacks from PageView: update ViewportState, then re-push geometry.
     // Borrow rule: release `borrow_mut()` before `apply_viewport`, which borrows the viewport itself.
@@ -279,47 +274,19 @@ pub(crate) fn wire_viewport_handlers(ui: &ViewerWindow, viewer: &ViewerPresenter
 }
 
 /// Registers the keyboard navigation hub and window-resize callbacks onto `ui`.
-/// Panel constraint (#151): explicit handle list IS the dependency list — no AppState bundle.
-#[allow(clippy::too_many_arguments)]
+/// Wiring dependencies follow the Wiring contexts section in docs/conventions.md.
 pub(crate) fn wire_nav_handlers(
     ui: &ViewerWindow,
     viewer: &ViewerPresenter,
-    library: &Rc<RefCell<Library>>,
-    leave_point: &Rc<LeavePointService>,
-    nav: &Rc<RefCell<NavState>>,
-    covers: &Rc<cover_loader::CoverController>,
-    search: &Rc<RefCell<LibrarySearchState>>,
-    selection: &Rc<RefCell<LibrarySelectionState>>,
-    localizer: &Rc<i18n::Localizer>,
-    library_store: &LibraryStoreHandle,
+    screens: &ScreenNav,
+    persistence: &PersistenceContext,
 ) {
-    let library = Rc::clone(library);
-    let leave_point = Rc::clone(leave_point);
-    let nav = Rc::clone(nav);
-    let covers = Rc::clone(covers);
-    let search = Rc::clone(search);
-    let selection = Rc::clone(selection);
-    let localizer = Rc::clone(localizer);
-    let library_store = Rc::clone(library_store);
-    // One carousel-refresh bundle for this fn's callbacks; each callback captures a clone.
-    let carousel = CarouselRefresh {
-        library,
-        library_store,
-        covers,
-        search,
-        selection,
-        localizer,
-    };
-
     // Keyboard navigation forwarded from the FocusScope.
     {
         let viewer = viewer.clone();
         let ui_weak = ui.as_weak();
-        let nav = Rc::clone(&nav);
-        let leave_point = Rc::clone(&leave_point);
-        // The carousel-refresh bundle is captured because the GoToLibrary arm
-        // rebuilds the carousel on entry via `go_to_library` / `refresh_library_carousel`.
-        let carousel = carousel.clone();
+        let screens = screens.clone();
+        let persistence = persistence.clone();
         ui.on_nav(move |token| {
             with_ui(&ui_weak, |ui| {
                 let dir = viewer.state().borrow().reading_direction();
@@ -394,10 +361,11 @@ pub(crate) fn wire_nav_handlers(
                     KeyCommand::GoToLibrary => {
                         // Stage position AND view modes, then save exactly once before
                         // leaving. A D/R/C/fit toggle persists without opening settings.
-                        let leave_save = leave_point.persist(ViewModeRoute::LeaveViewer);
-                        // `go_to_library` rebuilds the carousel on entry so the continue-reading
+                        let leave_save =
+                            persistence.leave_point.persist(ViewModeRoute::LeaveViewer);
+                        // Screen navigation rebuilds the carousel on entry so the continue-reading
                         // ribbon reflects the `last_opened` just persisted, and snaps focus to it.
-                        go_to_library(&ui, &nav, &carousel);
+                        screens.to_library(&ui);
                         if let Err(e) = leave_save {
                             report_save_error(
                                 &ui,
@@ -431,9 +399,10 @@ pub(crate) fn wire_nav_handlers(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::fake::FakeBackend;
+    use crate::{backend::fake::FakeBackend, i18n};
     use crate::{page_loader::PageController, viewer_state::ViewerState, viewport::ViewportState};
     use gashuu_core::{Language, Settings};
+    use std::{cell::RefCell, rc::Rc};
 
     fn wired_viewer() -> (ViewerWindow, Rc<PageController>, Rc<i18n::Localizer>) {
         let ui = crate::cover_loader::test_window();

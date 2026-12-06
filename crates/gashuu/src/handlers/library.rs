@@ -1,15 +1,16 @@
-use crate::backend::{BackendError, BookBackend, BookImporter, OpenedBook};
+use super::OpenFlow;
+use crate::backend::{BackendError, BookServices, OpenedBook};
 use crate::book_path::{locate, request_id};
 use crate::dialog_session::{DialogScope, DialogSession};
 use crate::picker::{forget_uploads, BookPicker, PickedBook, UploadHandle};
-use crate::screen_nav::go_to_viewer;
-use crate::stores::{save_library, LibraryStoreHandle};
+use crate::screen_nav::ScreenNav;
+use crate::stores::PersistenceContext;
 use crate::ui_marshal::{with_ui, Epoch};
 use crate::viewer_presenter::ViewerPresenter;
 use crate::{
     add_controller,
     carousel::{apply_selection_flags, set_carousel_selected},
-    cover_loader, i18n, open_book, remove_books,
+    i18n, open_book, remove_books,
 };
 use crate::{
     apply_add_report, current_book_name, finalize_empty_book_rejected, finalize_remove,
@@ -17,15 +18,11 @@ use crate::{
     ViewerWindow,
 };
 use crate::{
-    library_model::{LibrarySearchState, LibrarySelectionState},
-    navigation::NavState,
-    open_controller::OpenController,
-    selection_projection,
-    thumbnail_strip::ThumbnailController,
+    open_controller::OpenController, selection_projection, thumbnail_strip::ThumbnailController,
 };
 use crate::{runtime_view::RuntimeView, viewer_state::ViewerState};
 use gashuu_core::BookId;
-use gashuu_core::{Library, Settings, ThumbStore};
+use gashuu_core::Settings;
 use slint::ComponentHandle;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -78,41 +75,15 @@ fn partition_picks(picks: Vec<PickedBook>) -> (Vec<PathBuf>, Vec<UploadHandle>) 
 }
 
 /// Registers the add-books/add-folder callbacks onto `ui`.
-/// Panel constraint (#151): explicit handle list IS the dependency list — no AppState bundle.
-#[allow(clippy::too_many_arguments)]
+/// Wiring dependencies follow the Wiring contexts section in docs/conventions.md.
 pub(crate) fn wire_open_handlers(
     ui: &ViewerWindow,
     picker: &Rc<dyn BookPicker>,
-    importer: Option<Rc<dyn BookImporter>>,
-    settings: &Rc<RefCell<Settings>>,
-    library: &Rc<RefCell<Library>>,
-    covers: &Rc<cover_loader::CoverController>,
     adder: &Rc<add_controller::AddController>,
-    search: &Rc<RefCell<LibrarySearchState>>,
-    selection: &Rc<RefCell<LibrarySelectionState>>,
-    localizer: &Rc<i18n::Localizer>,
-    library_store: &LibraryStoreHandle,
+    carousel: &CarouselRefresh,
+    persistence: &PersistenceContext,
+    services: &BookServices,
 ) {
-    // Rebind the `&Rc<_>` params to owned `Rc` locals so each closure's `Rc::clone(&handle)`
-    // prelude stays byte-identical to its pre-extraction form in `main`.
-    let settings = Rc::clone(settings);
-    let library = Rc::clone(library);
-    let covers = Rc::clone(covers);
-    let adder = Rc::clone(adder);
-    let search = Rc::clone(search);
-    let selection = Rc::clone(selection);
-    let localizer = Rc::clone(localizer);
-    let library_store = Rc::clone(library_store);
-    // One carousel-refresh bundle for this fn's callbacks; each callback captures a clone.
-    let carousel = CarouselRefresh {
-        library,
-        library_store,
-        covers,
-        search,
-        selection,
-        localizer: Rc::clone(&localizer),
-    };
-
     let picked_slot = PickedSlot::default();
     let pending_folder = Rc::new(Cell::new(None));
     {
@@ -141,17 +112,19 @@ pub(crate) fn wire_open_handlers(
     }
     {
         let weak = ui.as_weak();
-        let adder = adder.clone();
+        let adder = Rc::clone(adder);
         let picked_slot = picked_slot.clone();
         let pending_folder = pending_folder.clone();
         #[cfg(target_arch = "wasm32")]
-        let localizer = localizer.clone();
+        let carousel = carousel.clone();
+        let persistence = persistence.clone();
+        let services = services.clone();
         ui.on_add_picked(move |folder| {
             pending_folder.take();
             let picks = std::mem::take(&mut *lock_picks(&picked_slot));
             let (paths, uploads) = partition_picks(picks);
             let op = if folder { "add-folder" } else { "add-books" };
-            let policy = settings.borrow().archive_policy();
+            let policy = persistence.settings.borrow().archive_policy();
             if !paths.is_empty() {
                 if !uploads.is_empty() {
                     // A mixed selection is impossible for platform pickers. In release,
@@ -164,12 +137,12 @@ pub(crate) fn wire_open_handlers(
                 return;
             }
             #[cfg(target_arch = "wasm32")]
-            let notice = crate::picker::web::take_notice(&localizer);
+            let notice = crate::picker::web::take_notice(&carousel.localizer);
             #[cfg(not(target_arch = "wasm32"))]
             let notice: Option<String> = None;
 
             if !uploads.is_empty() {
-                if let Some(importer) = importer.as_deref() {
+                if let Some(importer) = services.importer.as_deref() {
                     adder.start_import(weak.clone(), uploads, policy, op, notice, importer);
                     return;
                 }
@@ -177,7 +150,8 @@ pub(crate) fn wire_open_handlers(
                 if let Some(ui) = weak.upgrade() {
                     #[cfg(target_arch = "wasm32")]
                     if let Err(error) = crate::backend::web::shared() {
-                        let message = i18n::dynamic::backend_error_text(localizer.loader(), &error);
+                        let message =
+                            i18n::dynamic::backend_error_text(carousel.localizer.loader(), &error);
                         ui.set_add_toast_text(append_notice(message, notice).into());
                     }
                     ui.invoke_focus_carousel();
@@ -194,7 +168,7 @@ pub(crate) fn wire_open_handlers(
     // "Adding… (done/total)". Epoch-guarded, so superseded ticks are already dropped.
     {
         let ui_weak = ui.as_weak();
-        let localizer = Rc::clone(&localizer);
+        let carousel = carousel.clone();
         ui.on_add_progress(move |done, total| {
             with_ui(&ui_weak, |ui| {
                 let done = done.max(0) as usize;
@@ -203,7 +177,8 @@ pub(crate) fn wire_open_handlers(
                 // previous add so it doesn't float over this operation's progress.
                 ui.set_add_toast_text("".into());
                 ui.set_status_text(
-                    crate::i18n::dynamic::adding_progress(localizer.loader(), done, total).into(),
+                    crate::i18n::dynamic::adding_progress(carousel.localizer.loader(), done, total)
+                        .into(),
                 );
                 // Show the bottom progress hairline and advance its determinate
                 // fill. Epoch-guarded upstream, so only live-generation ticks reach here.
@@ -218,8 +193,7 @@ pub(crate) fn wire_open_handlers(
     // before running the rest of the add tail.
     {
         let ui_weak = ui.as_weak();
-        let adder = Rc::clone(&adder);
-        let localizer = Rc::clone(&localizer);
+        let adder = Rc::clone(adder);
         let carousel = carousel.clone();
         ui.on_add_finalize(move |epoch| {
             let Some(epoch) = Epoch::from_slint(epoch) else {
@@ -230,8 +204,8 @@ pub(crate) fn wire_open_handlers(
                     return;
                 };
                 #[cfg(target_arch = "wasm32")]
-                let import_notice = import_failure_notice(&outcomes, &localizer);
-                apply_add_report(&ui, &carousel, outcomes, op, localizer.loader());
+                let import_notice = import_failure_notice(&outcomes, &carousel.localizer);
+                apply_add_report(&ui, &carousel, outcomes, op, carousel.localizer.loader());
                 let notice = adder.take_picker_notice();
                 #[cfg(target_arch = "wasm32")]
                 let notice = [notice, import_notice]
@@ -379,88 +353,50 @@ fn end_session_and_apply_opened(
 }
 
 /// Registers the library-search and carousel navigation/open callbacks onto `ui`.
-/// Panel constraint (#151): explicit handle list IS the dependency list — no AppState bundle.
-#[allow(clippy::too_many_arguments)]
+/// Wiring dependencies follow the Wiring contexts section in docs/conventions.md.
 pub(crate) fn wire_carousel_handlers(
     ui: &ViewerWindow,
     viewer: &ViewerPresenter,
-    state: &Rc<RefCell<ViewerState>>,
-    dialog_session: &Rc<RefCell<DialogSession>>,
-    library: &Rc<RefCell<Library>>,
-    nav: &Rc<RefCell<NavState>>,
-    settings: &Rc<RefCell<Settings>>,
-    open_book: &Rc<open_book::OpenBookUseCase>,
-    open_ctrl: &Rc<OpenController>,
-    covers: &Rc<cover_loader::CoverController>,
-    thumbs: &Rc<ThumbnailController>,
-    search: &Rc<RefCell<LibrarySearchState>>,
-    selection: &Rc<RefCell<LibrarySelectionState>>,
-    localizer: &Rc<i18n::Localizer>,
-    library_store: &LibraryStoreHandle,
+    carousel: &CarouselRefresh,
+    screens: &ScreenNav,
+    persistence: &PersistenceContext,
+    open: &OpenFlow,
 ) {
-    // Rebind the `&Rc<_>` params to owned `Rc` locals so each closure's `Rc::clone(&handle)`
-    // prelude stays byte-identical to its pre-extraction form in `main`.
-    let state = Rc::clone(state);
-    let dialog_session = Rc::clone(dialog_session);
-    let library = Rc::clone(library);
-    let nav = Rc::clone(nav);
-    let settings = Rc::clone(settings);
-    let open_book = Rc::clone(open_book);
-    let open_ctrl = Rc::clone(open_ctrl);
-    let covers = Rc::clone(covers);
-    let thumbs = Rc::clone(thumbs);
-    let search = Rc::clone(search);
-    let selection = Rc::clone(selection);
-    let localizer = Rc::clone(localizer);
-    let library_store = Rc::clone(library_store);
-    // One carousel-refresh bundle for this fn's callbacks; each callback captures a clone.
-    let carousel = CarouselRefresh {
-        library: Rc::clone(&library),
-        library_store,
-        covers,
-        search: Rc::clone(&search),
-        selection,
-        localizer: Rc::clone(&localizer),
-    };
-
     // Single-open finalize: drain only the current epoch, then run the complete
     // mutation/persistence/UI tail on the event-loop thread.
     {
         let viewer = viewer.clone();
         let ui_weak = ui.as_weak();
-        let open_ctrl = Rc::clone(&open_ctrl);
-        let nav = Rc::clone(&nav);
-        let open_book = Rc::clone(&open_book);
+        let open = open.clone();
+        let screens = screens.clone();
+        let persistence = persistence.clone();
         let runtime = RuntimeView::new(Rc::clone(viewer.state()), Rc::clone(viewer.viewport()));
-        let dialog_session = Rc::clone(&dialog_session);
-        let settings = Rc::clone(&settings);
-        let thumbs = Rc::clone(&thumbs);
         let carousel = carousel.clone();
         ui.on_open_finalize(move |epoch| {
             let Some(epoch) = Epoch::from_slint(epoch) else {
                 return;
             };
             with_ui(&ui_weak, |ui| {
-                let Some(pending) = open_ctrl.take_outcome(epoch) else {
+                let Some(pending) = open.open_ctrl.take_outcome(epoch) else {
                     return;
                 };
-                close_settings_dialog_if_active(&ui, &dialog_session);
+                close_settings_dialog_if_active(&ui, &open.dialog_session);
                 let (request, result) = pending.into_result();
                 let outcome = end_session_and_apply_opened(
-                    &dialog_session,
+                    &open.dialog_session,
                     &runtime,
-                    &settings,
-                    &open_book,
+                    &persistence.settings,
+                    &open.open_book,
                     &request,
                     result,
                 );
                 // Enter the Viewer ONLY on a clean open: an empty source was already
                 // removed, and a failed open must keep the user on the Library screen.
                 let enter_viewer = matches!(outcome, open_book::OpenOutcome::Success { .. });
-                viewer.finalize_open(&ui, &thumbs, &carousel, outcome);
+                viewer.finalize_open(&ui, &open.thumbs, &carousel, outcome);
                 ui.set_current_book_name(current_book_name(viewer.state()).into());
                 if enter_viewer {
-                    go_to_viewer(&ui, &nav, &carousel.covers);
+                    screens.to_viewer(&ui);
                 }
             })
         });
@@ -470,16 +406,15 @@ pub(crate) fn wire_carousel_handlers(
     // filter, rebuild the filtered carousel + cover stream, reset focus to row 0.
     {
         let ui_weak = ui.as_weak();
-        let library = Rc::clone(&library);
-        let search = Rc::clone(&search);
         let carousel = carousel.clone();
         ui.on_library_search_changed(move |query| {
             with_ui(&ui_weak, |ui| {
                 // `search` and `library` are distinct RefCells, so a mut borrow of one and a
                 // shared borrow of the other can't conflict; the shared borrow drops before refresh.
-                search
+                carousel
+                    .search
                     .borrow_mut()
-                    .set_query(query.to_string(), &library.borrow());
+                    .set_query(query.to_string(), &carousel.library.borrow());
                 // The selection (keyed by path) is ORTHOGONAL to the query: the rebuild
                 // re-applies it over the new visible rows, so a query change never drops a book.
                 refresh_library_carousel(&ui, &carousel, crate::CarouselFocus::First);
@@ -491,21 +426,20 @@ pub(crate) fn wire_carousel_handlers(
     // fired as the same `open(int)`); resumes its last-read page and enters the Viewer.
     {
         let ui_weak = ui.as_weak();
-        let library = Rc::clone(&library);
-        let search = Rc::clone(&search);
-        let settings = Rc::clone(&settings);
-        let open_ctrl = Rc::clone(&open_ctrl);
-        let localizer = Rc::clone(&localizer);
-        let state = Rc::clone(&state);
+        let viewer = viewer.clone();
+        let carousel = carousel.clone();
+        let persistence = persistence.clone();
+        let open = open.clone();
         ui.on_carousel_open(move |index| {
             with_ui(&ui_weak, |ui| {
                 // Resolve the VISIBLE carousel index to a book ID via the search
                 // projection — the same hop others use, single-homed in `visible_index_to_id`.
-                let Some(id) = visible_index_to_id(&library, &search, index) else {
+                let Some(id) = visible_index_to_id(&carousel.library, &carousel.search, index)
+                else {
                     // Index out of range (carousel and library out of sync) — no-op.
                     // Desync diagnostics (cold path): re-borrow is safe — the helper's borrows dropped.
-                    let visible_len = search.borrow().visible_indices().len();
-                    let library_len = library.borrow().books().len();
+                    let visible_len = carousel.search.borrow().visible_indices().len();
+                    let library_len = carousel.library.borrow().books().len();
                     tracing::warn!(
                         index,
                         visible_len,
@@ -514,7 +448,14 @@ pub(crate) fn wire_carousel_handlers(
                     );
                     return;
                 };
-                open_and_enter(&ui, &open_ctrl, &settings, &state, &localizer, locate(&id));
+                open_and_enter(
+                    &ui,
+                    &open.open_ctrl,
+                    &persistence.settings,
+                    viewer.state(),
+                    &carousel.localizer,
+                    locate(&id),
+                );
             })
         });
     }
@@ -523,24 +464,30 @@ pub(crate) fn wire_carousel_handlers(
     // the shelf, open via the same path as Return; else (None/stale) show the no-bookmark notice.
     {
         let ui_weak = ui.as_weak();
-        let library = Rc::clone(&library);
-        let localizer = Rc::clone(&localizer);
-        let settings = Rc::clone(&settings);
-        let open_ctrl = Rc::clone(&open_ctrl);
-        let state = Rc::clone(&state);
+        let viewer = viewer.clone();
+        let carousel = carousel.clone();
+        let persistence = persistence.clone();
+        let open = open.clone();
         ui.on_carousel_continue_reading(move || {
             with_ui(&ui_weak, |ui| {
                 // When present, last_opened always names a shelved book.
-                let id = library.borrow().last_opened().cloned();
+                let id = carousel.library.borrow().last_opened().cloned();
                 let Some(id) = id else {
                     // No registered bookmark — answer the click with a notice so
                     // the always-enabled capsule still gives feedback.
                     ui.set_status_text(
-                        crate::i18n::dynamic::bookmark_none(localizer.loader()).into(),
+                        crate::i18n::dynamic::bookmark_none(carousel.localizer.loader()).into(),
                     );
                     return;
                 };
-                open_and_enter(&ui, &open_ctrl, &settings, &state, &localizer, locate(&id));
+                open_and_enter(
+                    &ui,
+                    &open.open_ctrl,
+                    &persistence.settings,
+                    viewer.state(),
+                    &carousel.localizer,
+                    locate(&id),
+                );
             })
         });
     }
@@ -549,12 +496,12 @@ pub(crate) fn wire_carousel_handlers(
     // (hard stops, no wrap). focused-index is the single source of truth for the centered cover.
     {
         let ui_weak = ui.as_weak();
-        let search = Rc::clone(&search);
+        let carousel = carousel.clone();
         ui.on_carousel_move(move |delta| {
             with_ui(&ui_weak, |ui| {
                 // Clamp to the VISIBLE (filtered) row count, not the full library:
                 // Left/Right move within the currently displayed carousel slice.
-                let count = search.borrow().visible_indices().len();
+                let count = carousel.search.borrow().visible_indices().len();
                 if count == 0 {
                     return; // empty shelf or no matches: nothing to move
                 }
@@ -568,78 +515,46 @@ pub(crate) fn wire_carousel_handlers(
     // nothing to return to (Viewer has no empty state), so refuse and explain via the strip.
     {
         let ui_weak = ui.as_weak();
-        let nav = Rc::clone(&nav);
-        let state = Rc::clone(&state);
-        let localizer = Rc::clone(&localizer);
-        let covers = Rc::clone(&carousel.covers);
+        let viewer = viewer.clone();
+        let carousel = carousel.clone();
+        let screens = screens.clone();
         ui.on_carousel_back(move || {
             with_ui(&ui_weak, |ui| {
-                if state.borrow().open_book().is_none() {
+                if viewer.state().borrow().open_book().is_none() {
                     ui.set_status_text(
-                        crate::i18n::dynamic::no_open_book(localizer.loader()).into(),
+                        crate::i18n::dynamic::no_open_book(carousel.localizer.loader()).into(),
                     );
                     return;
                 }
-                go_to_viewer(&ui, &nav, &covers);
+                screens.to_viewer(&ui);
             })
         });
     }
 }
 
 /// Registers the carousel selection/focus, bulk-delete, and empty-book-removal callbacks onto `ui`.
-/// Panel constraint (#151): explicit handle list IS the dependency list — no AppState bundle.
-#[allow(clippy::too_many_arguments)]
+/// Wiring dependencies follow the Wiring contexts section in docs/conventions.md.
 pub(crate) fn wire_selection_handlers(
     ui: &ViewerWindow,
     viewer: &ViewerPresenter,
-    state: &Rc<RefCell<ViewerState>>,
+    carousel: &CarouselRefresh,
+    persistence: &PersistenceContext,
+    services: &BookServices,
     dialog_session: &Rc<RefCell<DialogSession>>,
-    settings: &Rc<RefCell<Settings>>,
-    library: &Rc<RefCell<Library>>,
-    covers: &Rc<cover_loader::CoverController>,
     strip: &Rc<ThumbnailController>,
-    search: &Rc<RefCell<LibrarySearchState>>,
-    selection: &Rc<RefCell<LibrarySelectionState>>,
-    localizer: &Rc<i18n::Localizer>,
-    library_store: &LibraryStoreHandle,
-    backend: Rc<dyn BookBackend>,
-    importer: Option<Rc<dyn crate::backend::BookImporter>>,
-    thumbs: Arc<dyn ThumbStore>,
 ) {
-    // Rebind the `&Rc<_>` params to owned `Rc` locals so each closure's `Rc::clone(&handle)`
-    // prelude stays byte-identical to its pre-extraction form in `main`.
-    let state = Rc::clone(state);
-    let dialog_session = Rc::clone(dialog_session);
-    let library = Rc::clone(library);
-    let covers = Rc::clone(covers);
-    let search = Rc::clone(search);
-    let selection = Rc::clone(selection);
-    let localizer = Rc::clone(localizer);
-    let library_store = Rc::clone(library_store);
-    // One carousel-refresh bundle for this fn's callbacks; each callback captures a clone.
-    let carousel = CarouselRefresh {
-        library: Rc::clone(&library),
-        library_store: Rc::clone(&library_store),
-        covers,
-        search: Rc::clone(&search),
-        selection: Rc::clone(&selection),
-        localizer: Rc::clone(&localizer),
-    };
-
     // Toggle the focused/clicked book's selection (VISIBLE index → path via the search
     // projection). Flips ONLY that row's `selected` flag, no model rebuild; desync = no-op.
     {
         let ui_weak = ui.as_weak();
-        let library = Rc::clone(&library);
-        let search = Rc::clone(&search);
-        let selection = Rc::clone(&selection);
-        let localizer = Rc::clone(&localizer);
+        let carousel = carousel.clone();
         ui.on_carousel_toggle_selection(move |index| {
             with_ui(&ui_weak, |ui| {
-                let Some(id) = visible_index_to_id(&library, &search, index) else {
+                let Some(id) = visible_index_to_id(&carousel.library, &carousel.search, index)
+                else {
                     // Desync diagnostics (cold path): re-borrow is safe — the helper's borrows dropped.
-                    let visible_len = search.borrow().visible_indices().len();
-                    let library_len = library.borrow().books().len();
+                    let visible_len = carousel.search.borrow().visible_indices().len();
+                    let library_len = carousel.library.borrow().books().len();
                     tracing::warn!(
                         index,
                         visible_len,
@@ -648,10 +563,10 @@ pub(crate) fn wire_selection_handlers(
                     );
                     return;
                 };
-                selection.borrow_mut().toggle(id.clone());
-                let selected = selection.borrow().contains(&id);
+                carousel.selection.borrow_mut().toggle(id.clone());
+                let selected = carousel.selection.borrow().contains(&id);
                 set_carousel_selected(&ui, index as usize, selected);
-                push_selection_toolbar_state(&ui, &localizer, &selection, &search, &library);
+                push_selection_toolbar_state(&ui, &carousel);
             })
         });
     }
@@ -660,10 +575,7 @@ pub(crate) fn wire_selection_handlers(
     // and it only FOCUSES (open = Return/double-click). SELECTION mode: any click focuses + toggles.
     {
         let ui_weak = ui.as_weak();
-        let library = Rc::clone(&library);
-        let search = Rc::clone(&search);
-        let selection = Rc::clone(&selection);
-        let localizer = Rc::clone(&localizer);
+        let carousel = carousel.clone();
         ui.on_carousel_cover_clicked(move |index| {
             with_ui(&ui_weak, |ui| {
                 // Always focus the clicked cover (carousel and click both drive
@@ -672,10 +584,11 @@ pub(crate) fn wire_selection_handlers(
                 if !ui.get_carousel_selection_mode() {
                     return; // normal mode: focus only, never open
                 }
-                let Some(id) = visible_index_to_id(&library, &search, index) else {
+                let Some(id) = visible_index_to_id(&carousel.library, &carousel.search, index)
+                else {
                     // Desync diagnostics (cold path): re-borrow is safe — the helper's borrows dropped.
-                    let visible_len = search.borrow().visible_indices().len();
-                    let library_len = library.borrow().books().len();
+                    let visible_len = carousel.search.borrow().visible_indices().len();
+                    let library_len = carousel.library.borrow().books().len();
                     tracing::warn!(
                         index,
                         visible_len,
@@ -684,10 +597,10 @@ pub(crate) fn wire_selection_handlers(
                     );
                     return;
                 };
-                selection.borrow_mut().toggle(id.clone());
-                let selected = selection.borrow().contains(&id);
+                carousel.selection.borrow_mut().toggle(id.clone());
+                let selected = carousel.selection.borrow().contains(&id);
                 set_carousel_selected(&ui, index as usize, selected);
-                push_selection_toolbar_state(&ui, &localizer, &selection, &search, &library);
+                push_selection_toolbar_state(&ui, &carousel);
             })
         });
     }
@@ -696,16 +609,13 @@ pub(crate) fn wire_selection_handlers(
     // selected, deselect all; else select all. Re-applies flags + refreshes toolbar strings.
     {
         let ui_weak = ui.as_weak();
-        let library = Rc::clone(&library);
-        let search = Rc::clone(&search);
-        let selection = Rc::clone(&selection);
-        let localizer = Rc::clone(&localizer);
+        let carousel = carousel.clone();
         ui.on_carousel_select_all(move || {
             with_ui(&ui_weak, |ui| {
                 {
-                    let lib = library.borrow();
-                    let srch = search.borrow();
-                    let mut sel = selection.borrow_mut();
+                    let lib = carousel.library.borrow();
+                    let srch = carousel.search.borrow();
+                    let mut sel = carousel.selection.borrow_mut();
                     if selection_projection::all_visible_selected(&sel, &srch, &lib) {
                         selection_projection::deselect_visible(&mut sel, &srch, &lib);
                     } else {
@@ -715,12 +625,12 @@ pub(crate) fn wire_selection_handlers(
                 // Re-apply the (updated) selection flags over the visible rows so
                 // every badge appears/disappears without a full carousel rebuild.
                 {
-                    let lib = library.borrow();
-                    let indices = search.borrow().visible_indices().to_vec();
-                    let sel = selection.borrow();
+                    let lib = carousel.library.borrow();
+                    let indices = carousel.search.borrow().visible_indices().to_vec();
+                    let sel = carousel.selection.borrow();
                     apply_selection_flags(&ui, &lib, &indices, |path| sel.contains(path));
                 }
-                push_selection_toolbar_state(&ui, &localizer, &selection, &search, &library);
+                push_selection_toolbar_state(&ui, &carousel);
             })
         });
     }
@@ -729,17 +639,14 @@ pub(crate) fn wire_selection_handlers(
     // clear the Rust selection set and re-apply the now-empty flags so every badge disappears.
     {
         let ui_weak = ui.as_weak();
-        let library = Rc::clone(&library);
-        let search = Rc::clone(&search);
-        let selection = Rc::clone(&selection);
-        let localizer = Rc::clone(&localizer);
+        let carousel = carousel.clone();
         ui.on_carousel_exit_selection(move || {
             with_ui(&ui_weak, |ui| {
-                selection.borrow_mut().clear();
-                let lib = library.borrow();
-                let indices = search.borrow().visible_indices().to_vec();
+                carousel.selection.borrow_mut().clear();
+                let lib = carousel.library.borrow();
+                let indices = carousel.search.borrow().visible_indices().to_vec();
                 apply_selection_flags(&ui, &lib, &indices, |_| false);
-                push_selection_toolbar_state(&ui, &localizer, &selection, &search, &library);
+                push_selection_toolbar_state(&ui, &carousel);
             })
         });
     }
@@ -748,26 +655,23 @@ pub(crate) fn wire_selection_handlers(
     // selection is a no-op; else build the confirm-dialog content and mount the modal.
     {
         let ui_weak = ui.as_weak();
-        let state = Rc::clone(&state);
-        let library = Rc::clone(&library);
-        let search = Rc::clone(&search);
-        let selection = Rc::clone(&selection);
-        let localizer = Rc::clone(&localizer);
+        let carousel = carousel.clone();
+        let viewer = viewer.clone();
         ui.on_carousel_request_delete(move || {
             with_ui(&ui_weak, |ui| {
                 // No-op on an empty selection (the key arm accepts even at zero).
-                if selection.borrow().count() == 0 {
+                if carousel.selection.borrow().count() == 0 {
                     return;
                 }
                 // Build the dialog content under one shared-borrow group: the four distinct
                 // RefCells hold immutable Refs safely; the owned result drops before UI setters.
                 let content = {
-                    let st = state.borrow();
+                    let st = viewer.state().borrow();
                     remove_books::confirm_delete_content(
-                        localizer.loader(),
-                        &selection.borrow(),
-                        &search.borrow(),
-                        &library.borrow(),
+                        carousel.localizer.loader(),
+                        &carousel.selection.borrow(),
+                        &carousel.search.borrow(),
+                        &carousel.library.borrow(),
                         st.open_book(),
                     )
                 };
@@ -796,15 +700,15 @@ pub(crate) fn wire_selection_handlers(
         let remove_books = remove_books::RemoveBooksUseCase::new(
             Rc::clone(viewer.state()),
             runtime,
-            Rc::clone(&dialog_session),
-            Rc::clone(settings),
-            Rc::clone(&library),
-            Rc::clone(&search),
-            Rc::clone(&selection),
-            Rc::clone(&library_store),
-            backend,
-            importer.clone(),
-            Arc::clone(&thumbs),
+            Rc::clone(dialog_session),
+            Rc::clone(&persistence.settings),
+            Rc::clone(&carousel.library),
+            Rc::clone(&carousel.search),
+            Rc::clone(&carousel.selection),
+            Rc::clone(&persistence.library_store),
+            services.backend.clone(),
+            services.importer.clone(),
+            services.thumb_store.clone(),
         );
         let strip = Rc::clone(strip);
         ui.on_confirm_delete_accepted(move || {
@@ -824,8 +728,8 @@ pub(crate) fn wire_selection_handlers(
     // its cover, rebuild the carousel, and notice. Idempotent (second signal = no-op).
     {
         let ui_weak = ui.as_weak();
-        let library = Rc::clone(&library);
-        let library_store = Rc::clone(&library_store);
+        let persistence = persistence.clone();
+        let services = services.clone();
         let carousel = carousel.clone();
         ui.on_empty_book_detected(move |id_str| {
             with_ui(&ui_weak, |ui| {
@@ -833,12 +737,12 @@ pub(crate) fn wire_selection_handlers(
                 // The shared transaction (single home in open_book): title capture
                 // BEFORE removal -> Library::remove -> save -> best-effort cover purge.
                 let removal = open_book::remove_empty_book(
-                    &library,
+                    &carousel.library,
                     &id,
                     None,
-                    thumbs.as_ref(),
-                    importer.as_deref(),
-                    |library| save_library(&library_store, library),
+                    services.thumb_store.as_ref(),
+                    services.importer.as_deref(),
+                    |library| persistence.save_library(library),
                 );
                 finalize_empty_book_rejected(&ui, &carousel, &removal);
             })
@@ -852,7 +756,7 @@ mod tests {
     use crate::open_book::opened;
     use crate::viewport::ViewportState;
     use gashuu_core::{
-        CoverMode, FitMode, ReadingDirection, ResolvedView, SpreadMode, ViewOverride,
+        CoverMode, FitMode, Library, ReadingDirection, ResolvedView, SpreadMode, ViewOverride,
     };
 
     fn make_book_dir(parent: &std::path::Path, name: &str, pages: usize) -> std::path::PathBuf {

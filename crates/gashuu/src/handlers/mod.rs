@@ -1,7 +1,11 @@
-//! Callback wiring for the Slint window, grouped by feature (#151).
-//! Callbacks capture the presenter for viewer rendering and the handles needed for their own work.
-use crate::ViewerWindow;
+//! Slint callback wiring follows the Wiring contexts section in docs/conventions.md.
+
+use crate::{
+    dialog_session::DialogSession, open_book, open_controller::OpenController,
+    thumbnail_strip::ThumbnailController, ViewerWindow,
+};
 use gashuu_core::CoreError;
+use std::{cell::RefCell, rc::Rc};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod drag_drop;
@@ -22,6 +26,15 @@ pub(crate) use settings::{wire_settings_handlers, wire_view_mode_handlers};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use update::{start_update_check, wire_update_handlers, CheckRequest};
 pub(crate) use viewer::{wire_nav_handlers, wire_viewer_input_handlers, wire_viewport_handlers};
+
+/// Collaborators for applying an open result and presenting the new book.
+#[derive(Clone)]
+pub(crate) struct OpenFlow {
+    pub(crate) open_book: Rc<open_book::OpenBookUseCase>,
+    pub(crate) open_ctrl: Rc<OpenController>,
+    pub(crate) thumbs: Rc<ThumbnailController>,
+    pub(crate) dialog_session: Rc<RefCell<DialogSession>>,
+}
 
 /// Which persisted store a failed save belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

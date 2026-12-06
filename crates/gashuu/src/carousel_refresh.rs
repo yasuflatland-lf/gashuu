@@ -119,20 +119,14 @@ pub(crate) fn clamp_focused_index(old: i32, visible_count: usize) -> i32 {
 /// `RefCell`s, so the three shared `Ref`s are taken together in one block scope
 /// (both projection reads need the same trio) and drop at the block's `}` before
 /// the UI setters run.
-pub(crate) fn push_selection_toolbar_state(
-    ui: &ViewerWindow,
-    localizer: &i18n::Localizer,
-    selection: &RefCell<LibrarySelectionState>,
-    search: &RefCell<LibrarySearchState>,
-    library: &RefCell<Library>,
-) {
-    let loader = localizer.loader();
+pub(crate) fn push_selection_toolbar_state(ui: &ViewerWindow, carousel: &CarouselRefresh) {
+    let loader = carousel.localizer.loader();
     // One shared-borrow group: `selection`/`search`/`library` are distinct RefCells, so
     // holding all three immutable Refs at once is safe. The group drops at the block's `}`.
     let (total, visible_selected, all_visible) = {
-        let sel = selection.borrow();
-        let srch = search.borrow();
-        let lib = library.borrow();
+        let sel = carousel.selection.borrow();
+        let srch = carousel.search.borrow();
+        let lib = carousel.library.borrow();
         (
             sel.count(),
             crate::selection_projection::visible_selected_count(&sel, &srch, &lib),
@@ -161,12 +155,8 @@ pub(crate) fn push_selection_toolbar_state(
 /// `refresh_library_carousel` / `apply_add_report` under the argument-count
 /// limit and documents that they are one collaboration unit.
 ///
-/// Owns its `Rc` handles (as `OpenBookUseCase` does) rather than borrowing them:
-/// a Slint callback closure must be `'static`, so a borrowed bundle could not be
-/// captured and every callback had to clone all six handles and re-assemble the
-/// bundle inside its body. Each `wire_*` fn builds ONE bundle from its explicit
-/// handle list and each callback captures one `carousel.clone()` (six refcount
-/// bumps, no allocation).
+/// Constructed once in `run_app` and borrowed by wiring functions. It owns its
+/// `Rc` handles so Slint callbacks can capture a clone for their `'static` lifetime.
 #[derive(Clone)]
 pub(crate) struct CarouselRefresh {
     pub(crate) library: Rc<RefCell<Library>>,
@@ -289,13 +279,7 @@ pub(crate) fn refresh_library_carousel(
     }
     // Refresh the selection-toolbar state: the visible projection just changed (query,
     // add, boot), so the visible/all-selected counts may have moved.
-    push_selection_toolbar_state(
-        ui,
-        &deps.localizer,
-        &deps.selection,
-        &deps.search,
-        &deps.library,
-    );
+    push_selection_toolbar_state(ui, deps);
     // Dispatch covers nearest the focused row first so a large library streams the visible
     // neighbourhood immediately.
     let focus_row = ui.get_carousel_focused_index().max(0) as usize;
@@ -406,13 +390,7 @@ pub(crate) fn finalize_remove(
                 let indices = deps.search.borrow().visible_indices().to_vec();
                 apply_selection_flags(ui, &lib, &indices, |_| false);
             }
-            push_selection_toolbar_state(
-                ui,
-                &deps.localizer,
-                &deps.selection,
-                &deps.search,
-                &deps.library,
-            );
+            push_selection_toolbar_state(ui, deps);
             // Status LAST (status-last ordering): the deleted-books notice. `n`
             // already excludes stale IDs.
             ui.set_status_text(crate::i18n::dynamic::deleted_books(loader, n).into());

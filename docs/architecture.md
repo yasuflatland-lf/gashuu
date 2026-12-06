@@ -567,7 +567,9 @@ entry point also removes session-only demo entries before building the window.
 ### stores
 
 `SettingsStoreHandle` and `LibraryStoreHandle` share the resolved stores.
-`save_settings` and `save_library` report the directory error when a store is unavailable.
+`PersistenceContext` groups the stores, settings, and leave-point service for wiring.
+Its save methods delegate to `save_settings` and `save_library`, which report the
+directory error when a store is unavailable.
 
 ### lifecycle
 
@@ -584,8 +586,8 @@ and clears the viewer when its book closes.
 
 ### screen_nav
 
-`go_to_library` and `go_to_viewer` update navigation state, switch the window's screen,
-manage carousel cover loading and restore keyboard focus.
+`ScreenNav::to_library` and `ScreenNav::to_viewer` update navigation state,
+switch the window's screen, manage carousel cover loading and restore keyboard focus.
 
 ### backend (BookBackend port)
 
@@ -660,17 +662,23 @@ before invocation. After a Worker failure, pending and future requests receive
 | `Missing { id }` | `Missing` with the book ID as diagnostic detail |
 | `Other` | `Other` with the Worker detail |
 
-### web_font
+### Browser platform modules
+
+`platform/web/` groups the browser adapters for fonts, iOS detection,
+viewport and pointer input, lifecycle events, and storage. Browser file input
+lives in `picker/web/`.
+
+### Browser font fallback
 
 On wasm32, `run_app` schedules a fetch of the Japanese TTF immediately after
-creating the window. `web_font` registers it in Slint's shared Fontique
+creating the window. `platform/web/font.rs` registers it in Slint's shared Fontique
 collection as a fallback for Hiragana, Katakana, and Han. Loading runs on
 Slint's executor while startup continues. A failure logs a warning.
 
 ### BookPicker and BookImporter ports
 
 `BookPicker` returns desktop paths or Send upload handles. Desktop uses rfd
-and defers the modal dialog result to the event loop. `web_picker.rs` opens an
+and defers the modal dialog result to the event loop. `picker/web/input.rs` opens an
 attached, hidden multiple-file input during the Add Books click. It uses
 `.cbz,.zip` as its accept filter outside iOS-family browsers and checks extensions
 after selection on all browsers. The same click requests persistent storage
@@ -688,16 +696,16 @@ carousel refresh and saves the cleaned library once. Imported archives live in
 OPFS and the library stores their IDs in localStorage. The startup sweep reports the IDs still present.
 The carousel greys out missing books and preserves their reading positions.
 
-### web_pointer
+### Browser pointer mode
 
-`web_pointer.rs` provides `apply_pointer_mode`, which `run_app` calls at startup
+`platform/web/pointer.rs` provides `apply_pointer_mode`, which `run_app` calls at startup
 on wasm32 to set `ViewerWindow.tap-opens-centered` from the `(pointer: coarse)` media query.
 The property defaults to false if the query is unavailable. The carousel opens
 the focused cover on a single tap when the property is true and selection mode is off.
 
-### web_viewport
+### Browser viewport
 
-On wasm32, `web_viewport` sets the Slint window to the browser's viewport size
+On wasm32, `platform/web/viewport.rs` sets the Slint window to the browser's viewport size
 in logical pixels at startup and on each browser resize event.
 
 ### ViewerState
@@ -737,13 +745,11 @@ direction-INDEPENDENT like the zoom/fit keys.
 `screen_to_index` maps the enum to the Slint `ViewerWindow.screen` int property — contract:
 Library = 0, Viewer = 1. It is an exhaustive match (a new variant is a compile error).
 
-`main.rs` holds the single `NavState` in `Rc<RefCell<…>>`; `go_to_library`/`go_to_viewer` functions in `screen_nav`
-are the single chokepoints that flip `NavState`, push `screen` to the UI, and restore
-focus. The Up arrow (`KeyCommand::GoToLibrary`, direction-independent) and the carousel
-`open`/`move`/`back` callbacks route through them. `go_to_library` also rebuilds the carousel via
-`refresh_library_carousel` (so the `BookmarkRibbon` reflects the current `last_opened`) and
-one-shot-snaps the focused index to the last-opened book's visible row (resolved through the search
-projection; falls back to 0 when `None`, filtered out, or empty).
+`ScreenNav` holds the shared `NavState` and the carousel context. Its transitions
+update `screen` and restore keyboard focus. The Up arrow (`KeyCommand::GoToLibrary`)
+calls `to_library`, which rebuilds the carousel to reflect the current `last_opened`
+and focuses that book's visible row. Focus falls back to row 0 when the book is
+absent or filtered out. Successful opens and the carousel Back callback use `to_viewer`.
 
 ### open_book
 
@@ -967,7 +973,13 @@ All four share a private `visible_paths(search, library)` join and are headlessl
 
 ### carousel refresh / projection (`carousel_refresh.rs`)
 
-`carousel_refresh.rs`. Owns the carousel-refresh/projection cluster: `refresh_library_carousel` (the single chokepoint that rebuilds + binds the filtered carousel model, applies the requested `CarouselFocus` before dispatching covers, re-applies the ID-keyed selection, and (re)starts focus-prioritized cover loading), the `CarouselRefresh` collaborator bundle it takes (`library` / `library_store` / `covers` / `search` / `selection` / `localizer`, all `pub(crate)`; `library_store` is the `LibraryStoreHandle` the add-path save routes through), the visible-index projection helpers (`visible_index_to_id`, `visible_focus_index_for_id`, `entry_focus_index` (private), `clamp_focused_index`), and `push_selection_strings` (the selection-toolbar string chokepoint). The `CarouselRefresh` bundle OWNS its `Rc` handles and derives `Clone`: a Slint callback must be `'static`, so each `wire_*` fn whose callbacks rebuild the carousel assembles one bundle from its own parameters and every such callback captures `carousel.clone()`. UI-thread only; driven almost entirely from `handlers/library.rs` and `handlers/settings.rs`, with `go_to_library`/`go_to_viewer` (in `screen_nav.rs`) routing their carousel work through it via the crate-root re-exports.
+`carousel_refresh.rs` owns `refresh_library_carousel`, which rebuilds the filtered
+model, applies `CarouselFocus` and the ID-keyed selection, and starts
+focus-prioritized cover loading. It also owns the visible-index projection
+helpers and selection-toolbar strings. `run_app` constructs one
+`CarouselRefresh` with the library, library store, covers, search, selection,
+and localizer. Wiring functions take it by reference. Callbacks clone it for
+use on the UI thread, and `ScreenNav` uses it when switching screens.
 
 ### page_count_prefetch
 
@@ -1029,16 +1041,12 @@ too large for `usize` as past the end) and subtracts 1. Replaces the removed `pa
 
 ### handlers
 
-Slint callback registration is split by feature. Wiring functions take the window and
-the handles their callbacks need. Callbacks that render or clear the viewer capture
-a clone of `ViewerPresenter`.
-
-The persistence store handles are part of that explicit list: a `wire_*` fn whose closures save
-takes `library_store: &LibraryStoreHandle` and/or `settings_store: &SettingsStoreHandle` as its own
-named trailing parameter(s) and clones them per closure like any other handle — never a bundle.
-Handlers that assemble their own `CarouselRefresh` bundle receive the six handles individually.
-A callback keeps its own `Rc::clone` line for any handle it also uses outside the bundle.
-On wasm, `run_app` passes `&CarouselRefresh` directly to `wire_storage_status` and `wire_startup_sweep`.
+Slint callback registration is split by feature. Each wiring function takes
+the window and the contexts its callbacks need. `run_app` builds those contexts
+once. Callbacks clone the contexts they use, including `ViewerPresenter` for
+viewer updates, `CarouselRefresh` for library projection and refresh, and
+`PersistenceContext` for saves and leave points. See the
+[Wiring contexts convention](conventions.md#wiring-contexts).
 
 - **`handlers/library.rs`**: `wire_open_handlers` (add-books,
   add-folder), `wire_carousel_handlers` (carousel search/open/continue-reading/move/back),
@@ -1119,15 +1127,15 @@ the `UpdateError {Http, Io, Verify}` glue error.
 See [ADR-0013](ADRs/0013-auto-update.md) and its Amendment, and [patterns.md](patterns.md),
 "Self-update replaces the running binary DIFFERENTLY per packaging".
 
-### web_lifecycle
+### Browser lifecycle
 
-`web_lifecycle.rs` registers app-lifetime `pagehide` and hidden `visibilitychange` listeners.
+`platform/web/lifecycle.rs` registers app-lifetime `pagehide` and hidden `visibilitychange` listeners.
 They flush page counts, the suspend leave point, and settings without ending a dialog session.
 Both events may flush consecutively; the writes are idempotent.
 
-### web_blob_store
+### Browser blob store
 
-`web_blob_store.rs` adapts browser `localStorage` to `BlobStore`. It stores UTF-8 JSON text as
+`platform/web/blob_store.rs` adapts browser `localStorage` to `BlobStore`. It stores UTF-8 JSON text as
 strings under `gashuu/settings.json` and `gashuu/library.json` to avoid collisions on a shared
 origin. Quarantine copies the value to `gashuu/<key>.corrupt-<now_secs>` before removing the
 original and returns the unprefixed name for the startup notice. Desktop and web share
@@ -1399,8 +1407,8 @@ See [ADR-0002](ADRs/0002-layered-two-crate-architecture.md) for the full rationa
 
 ### Browser storage guidance
 
-`web_storage.rs` reads browser persistence and quota estimates on the main thread.
-`storage_status.rs` chooses the highest-priority notice using those estimates and
+`platform/web/storage.rs` reads browser persistence and quota estimates on the main thread.
+`platform/web/storage_status.rs` chooses the highest-priority notice using those estimates and
 the existing web availability inventory. The Library displays the notice and Settings
 displays estimated usage and protection. Dismissed guidance kinds are stored in
 settings and reset when the active kind changes. `handlers/storage.rs` refreshes browser storage at

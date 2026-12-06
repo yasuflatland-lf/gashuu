@@ -1,8 +1,11 @@
+#[cfg(target_arch = "wasm32")]
+mod input;
+
 use std::path::Path;
 
 pub(crate) fn accept_filter(user_agent: &str, max_touch_points: u32) -> Option<&'static str> {
     // An accept filter greys out CBZ files in the iOS picker.
-    (!crate::web_ios::is_ios_family(user_agent, max_touch_points)).then_some(".cbz,.zip")
+    (!crate::platform::web::ios::is_ios_family(user_agent, max_touch_points)).then_some(".cbz,.zip")
 }
 
 pub(super) fn supported_name(name: &str) -> bool {
@@ -19,12 +22,11 @@ pub(crate) use browser::{forget_files, has_notice, take_file, take_notice};
 
 #[cfg(target_arch = "wasm32")]
 mod browser {
-    use super::supported_name;
+    use super::{input::Input, supported_name};
     use crate::{
         backend::Done,
         i18n,
         picker::{BookPicker, PickedBook, UploadHandle},
-        web_picker::Input,
     };
     use std::{
         cell::{Cell, RefCell},

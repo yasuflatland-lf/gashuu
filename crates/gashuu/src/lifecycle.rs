@@ -1,12 +1,12 @@
 use crate::{
     cover_loader,
-    stores::{save_library, save_settings, LibraryStoreHandle, SettingsStoreHandle},
-    LeavePointService, ViewModeRoute,
+    stores::{LibraryStoreHandle, PersistenceContext},
+    CarouselRefresh, LeavePointService, ViewModeRoute,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{
-    dialog_session::DialogSession, runtime_view::RuntimeView, ui_marshal::with_ui, window_state,
-    ViewerWindow,
+    dialog_session::DialogSession, runtime_view::RuntimeView, ui_marshal::with_ui,
+    viewer_presenter::ViewerPresenter, window_state, ViewerWindow,
 };
 use gashuu_core::{CoreError, Library, Settings};
 #[cfg(not(target_arch = "wasm32"))]
@@ -27,33 +27,28 @@ use std::{cell::RefCell, rc::Rc};
 /// handler on the stack, so no `RefCell` borrow is live. Never call this from
 /// inside another handler that holds a `borrow_mut()`.
 #[cfg(not(target_arch = "wasm32"))]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_exit_persistence(
     ui: &ViewerWindow,
-    covers: &cover_loader::CoverController,
-    runtime: &RuntimeView,
+    viewer: &ViewerPresenter,
+    carousel: &CarouselRefresh,
     dialog_session: &RefCell<DialogSession>,
-    settings: &RefCell<Settings>,
-    library: &RefCell<Library>,
-    leave_point: &LeavePointService,
-    settings_store: &SettingsStoreHandle,
-    library_store: &LibraryStoreHandle,
+    persistence: &PersistenceContext,
 ) {
+    let runtime = RuntimeView::new(Rc::clone(viewer.state()), Rc::clone(viewer.viewport()));
     stage_exit_state(
         dialog_session,
-        covers,
-        runtime,
-        settings,
-        library,
-        library_store,
-        leave_point,
-        |library| save_library(library_store, library),
+        &carousel.covers,
+        &runtime,
+        &persistence.settings,
+        &carousel.library,
+        &persistence.library_store,
+        &persistence.leave_point,
+        |library| persistence.save_library(library),
     );
-    // Record the final window geometry so the next launch restores it. Safe: the window
-    // handle is still alive (`ui` in scope) and `settings` is unborrowed.
-    window_state::capture_geometry(ui, &mut settings.borrow_mut());
+    // Record the final window geometry while the window is still alive.
+    window_state::capture_geometry(ui, &mut persistence.settings.borrow_mut());
 
-    if let Err(e) = save_settings(settings_store, &settings.borrow()) {
+    if let Err(e) = persistence.save_settings() {
         tracing::error!(error = %e, "failed to save settings on exit");
     }
 }
@@ -122,40 +117,21 @@ fn stage_suspend_state(
 /// `handlers/update.rs`, where the relaunch closure is `Send` and cannot own the
 /// UI-thread handles.
 #[cfg(not(target_arch = "wasm32"))]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn wire_relaunch_persistence(
     ui: &ViewerWindow,
-    covers: &Rc<cover_loader::CoverController>,
-    runtime: &RuntimeView,
+    viewer: &ViewerPresenter,
+    carousel: &CarouselRefresh,
     dialog_session: &Rc<RefCell<DialogSession>>,
-    settings: &Rc<RefCell<Settings>>,
-    library: &Rc<RefCell<Library>>,
-    leave_point: &Rc<LeavePointService>,
-    settings_store: &SettingsStoreHandle,
-    library_store: &LibraryStoreHandle,
+    persistence: &PersistenceContext,
 ) {
     let ui_weak = ui.as_weak();
-    let covers = Rc::clone(covers);
-    let runtime = runtime.clone();
+    let viewer = viewer.clone();
+    let carousel = carousel.clone();
     let dialog_session = Rc::clone(dialog_session);
-    let settings = Rc::clone(settings);
-    let library = Rc::clone(library);
-    let leave_point = Rc::clone(leave_point);
-    let settings_store = Rc::clone(settings_store);
-    let library_store = Rc::clone(library_store);
+    let persistence = persistence.clone();
     ui.on_persist_before_relaunch(move || {
         with_ui(&ui_weak, |ui| {
-            run_exit_persistence(
-                &ui,
-                &covers,
-                &runtime,
-                &dialog_session,
-                &settings,
-                &library,
-                &leave_point,
-                &settings_store,
-                &library_store,
-            );
+            run_exit_persistence(&ui, &viewer, &carousel, &dialog_session, &persistence);
         });
     });
 }
@@ -163,28 +139,20 @@ pub(crate) fn wire_relaunch_persistence(
 /// Wire the web suspend flush (page hide / visibility change) to [`stage_suspend_state`].
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn wire_suspend_persistence(
-    covers: &Rc<cover_loader::CoverController>,
-    library: &Rc<RefCell<Library>>,
-    library_store: &LibraryStoreHandle,
-    leave_point: &Rc<LeavePointService>,
-    settings: &Rc<RefCell<Settings>>,
-    settings_store: &SettingsStoreHandle,
+    carousel: &CarouselRefresh,
+    persistence: &PersistenceContext,
 ) {
-    let covers = Rc::clone(covers);
-    let library = Rc::clone(library);
-    let library_store = Rc::clone(library_store);
-    let leave_point = Rc::clone(leave_point);
-    let settings = Rc::clone(settings);
-    let settings_store = Rc::clone(settings_store);
-    crate::web_lifecycle::wire_suspend_persistence(Rc::new(move || {
+    let carousel = carousel.clone();
+    let persistence = persistence.clone();
+    crate::platform::web::lifecycle::wire_suspend_persistence(Rc::new(move || {
         stage_suspend_state(
-            &covers,
-            &library,
-            &library_store,
-            &leave_point,
-            &settings,
-            |l| save_library(&library_store, l),
-            |s| save_settings(&settings_store, s),
+            &carousel.covers,
+            &carousel.library,
+            &persistence.library_store,
+            &persistence.leave_point,
+            &persistence.settings,
+            |library| persistence.save_library(library),
+            |settings| crate::stores::save_settings(&persistence.settings_store, settings),
         );
     }));
 }

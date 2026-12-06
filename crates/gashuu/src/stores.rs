@@ -1,5 +1,6 @@
+use crate::LeavePointService;
 use gashuu_core::{CoreError, Library, LibraryStore, Settings, SettingsStore};
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 /// Shared handle to the settings store. `None` when the OS config directory
 /// or browser storage is unavailable. The app still runs, and [`save_settings`]
@@ -9,6 +10,27 @@ pub(crate) type SettingsStoreHandle = Rc<Option<SettingsStore>>;
 /// Shared handle to the library store; `None` mirrors [`SettingsStoreHandle`]
 /// with `CoreError::NoDataDir`.
 pub(crate) type LibraryStoreHandle = Rc<Option<LibraryStore>>;
+
+/// Settings, both stores, and the leave-point service shared by UI wiring.
+#[derive(Clone)]
+pub(crate) struct PersistenceContext {
+    pub(crate) settings: Rc<RefCell<Settings>>,
+    pub(crate) settings_store: SettingsStoreHandle,
+    pub(crate) library_store: LibraryStoreHandle,
+    pub(crate) leave_point: Rc<LeavePointService>,
+}
+
+impl PersistenceContext {
+    /// Save the shared settings through [`save_settings`].
+    pub(crate) fn save_settings(&self) -> Result<(), CoreError> {
+        save_settings(&self.settings_store, &self.settings.borrow())
+    }
+
+    /// Save `library` through [`save_library`].
+    pub(crate) fn save_library(&self, library: &Library) -> Result<(), CoreError> {
+        save_library(&self.library_store, library)
+    }
+}
 
 /// Save `settings` through the resolved store, or report `CoreError::NoConfigDir`.
 pub(crate) fn save_settings(
@@ -33,6 +55,41 @@ pub(crate) fn save_library(store: &LibraryStoreHandle, library: &Library) -> Res
 mod tests {
     use super::*;
     use crate::book_path;
+    use crate::{dialog_session::DialogSession, runtime_view::RuntimeView};
+    use crate::{viewer_state::ViewerState, viewport::ViewportState};
+
+    #[test]
+    fn persistence_context_reports_directory_errors_for_unresolved_stores() {
+        let settings = Rc::new(RefCell::new(Settings::default()));
+        let library_store = Rc::new(None);
+        let state = Rc::new(RefCell::new(ViewerState::new()));
+        let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
+            &settings.borrow(),
+        )));
+        let leave_point = Rc::new(LeavePointService::new(
+            state.clone(),
+            RuntimeView::new(state, viewport),
+            Rc::new(RefCell::new(DialogSession::new())),
+            settings.clone(),
+            Rc::new(RefCell::new(Library::new())),
+            library_store.clone(),
+        ));
+        let persistence = PersistenceContext {
+            settings,
+            settings_store: Rc::new(None),
+            library_store,
+            leave_point,
+        };
+
+        assert!(matches!(
+            persistence.save_settings(),
+            Err(CoreError::NoConfigDir)
+        ));
+        assert!(matches!(
+            persistence.save_library(&Library::new()),
+            Err(CoreError::NoDataDir)
+        ));
+    }
 
     #[test]
     fn unresolved_store_handles_return_the_original_directory_errors() {
