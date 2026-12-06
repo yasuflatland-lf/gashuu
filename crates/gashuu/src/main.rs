@@ -210,7 +210,12 @@ fn run_app(boot: Bootstrap) -> Result<(), slint::PlatformError> {
     // dispatch dedup for cache-miss spreads.
     let pages = Rc::new(PageController::new(backend.clone()));
 
-    let viewer = ViewerPresenter::new(state.clone(), viewport.clone(), pages, localizer.clone());
+    let viewer = ViewerPresenter::new(
+        Rc::clone(&state),
+        Rc::clone(&viewport),
+        pages,
+        Rc::clone(&localizer),
+    );
 
     // Bulk-add controller (issue 206): probes each source off the UI thread so a bulk
     // add never freezes the event loop. `start` dispatches; `add-finalize` applies.
@@ -447,12 +452,12 @@ fn run_app(boot: Bootstrap) -> Result<(), slint::PlatformError> {
 
     #[cfg(target_arch = "wasm32")]
     lifecycle::wire_suspend_persistence(
-        covers.clone(),
-        library.clone(),
-        library_store.clone(),
-        leave_point.clone(),
-        settings.clone(),
-        settings_store.clone(),
+        &covers,
+        &library,
+        &library_store,
+        &leave_point,
+        &settings,
+        &settings_store,
     );
 
     ui.run()?;

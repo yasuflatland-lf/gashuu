@@ -28,10 +28,12 @@ pub(crate) fn save_library(store: &LibraryStoreHandle, library: &Library) -> Res
         None => Err(CoreError::NoDataDir),
     }
 }
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use crate::book_path;
+
     #[test]
     fn unresolved_store_handles_return_the_original_directory_errors() {
         let library_store: LibraryStoreHandle = Rc::new(None);

@@ -5,6 +5,7 @@ use crate::{
 use gashuu_core::{CoreError, Library, LibraryStore, Settings, SettingsStore};
 use std::rc::Rc;
 
+/// Persisted state loaded at startup: the values, their store handles, and the load notices to surface.
 pub(crate) struct Bootstrap {
     pub(crate) settings: Settings,
     pub(crate) library: Option<Library>,

@@ -160,15 +160,22 @@ pub(crate) fn wire_relaunch_persistence(
     });
 }
 
+/// Wire the web suspend flush (page hide / visibility change) to [`stage_suspend_state`].
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn wire_suspend_persistence(
-    covers: Rc<cover_loader::CoverController>,
-    library: Rc<RefCell<Library>>,
-    library_store: LibraryStoreHandle,
-    leave_point: Rc<LeavePointService>,
-    settings: Rc<RefCell<Settings>>,
-    settings_store: SettingsStoreHandle,
+    covers: &Rc<cover_loader::CoverController>,
+    library: &Rc<RefCell<Library>>,
+    library_store: &LibraryStoreHandle,
+    leave_point: &Rc<LeavePointService>,
+    settings: &Rc<RefCell<Settings>>,
+    settings_store: &SettingsStoreHandle,
 ) {
+    let covers = Rc::clone(covers);
+    let library = Rc::clone(library);
+    let library_store = Rc::clone(library_store);
+    let leave_point = Rc::clone(leave_point);
+    let settings = Rc::clone(settings);
+    let settings_store = Rc::clone(settings_store);
     crate::web_lifecycle::wire_suspend_persistence(Rc::new(move || {
         stage_suspend_state(
             &covers,

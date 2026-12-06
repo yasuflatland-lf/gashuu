@@ -5,6 +5,7 @@ use crate::library_model::{LibrarySearchState, LibrarySelectionState};
 use crate::navigation::NavState;
 use crate::page_jump::parse_page_jump;
 use crate::screen_nav::go_to_library;
+use crate::stores::LibraryStoreHandle;
 use crate::ui_marshal::with_ui;
 use crate::viewer_presenter::ViewerPresenter;
 use crate::viewer_state::scrub_fraction_to_page;
@@ -215,7 +216,7 @@ pub(crate) fn wire_viewer_input_handlers(ui: &ViewerWindow, viewer: &ViewerPrese
 /// Panel constraint (#151): explicit handle list IS the dependency list — no AppState bundle.
 pub(crate) fn wire_viewport_handlers(ui: &ViewerWindow, viewer: &ViewerPresenter) {
     // Zoom/pan callbacks from PageView: update ViewportState, then re-push geometry.
-    // Borrow rule: never hold `borrow_mut()` while building `&viewport.borrow()` for apply.
+    // Borrow rule: release `borrow_mut()` before `apply_viewport`, which borrows the viewport itself.
     {
         let viewer = viewer.clone();
         let ui_weak = ui.as_weak();
@@ -290,7 +291,7 @@ pub(crate) fn wire_nav_handlers(
     search: &Rc<RefCell<LibrarySearchState>>,
     selection: &Rc<RefCell<LibrarySelectionState>>,
     localizer: &Rc<i18n::Localizer>,
-    library_store: &crate::stores::LibraryStoreHandle,
+    library_store: &LibraryStoreHandle,
 ) {
     let library = Rc::clone(library);
     let leave_point = Rc::clone(leave_point);
@@ -307,7 +308,7 @@ pub(crate) fn wire_nav_handlers(
         covers,
         search,
         selection,
-        localizer: Rc::clone(&localizer),
+        localizer,
     };
 
     // Keyboard navigation forwarded from the FocusScope.
