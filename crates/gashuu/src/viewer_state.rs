@@ -3,10 +3,9 @@
 //! indices in reading order, and the UI places them using the reading direction.
 use crate::backend::{BookBackend, OpenedBook, SessionId};
 use crate::keymap::NavAction;
-use gashuu_core::PageCount;
 use gashuu_core::{
-    BookId, CacheConfig, CoverMode, DecodedImage, ReadingDirection, Settings, Spread, SpreadMode,
-    SpreadNavigation,
+    BookId, CacheConfig, CoverMode, DecodedImage, PageCount, ReadingDirection, Settings, Spread,
+    SpreadMode, SpreadNavigation,
 };
 use std::path::Path;
 use std::sync::Arc;

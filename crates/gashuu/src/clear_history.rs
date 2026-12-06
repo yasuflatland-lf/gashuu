@@ -235,8 +235,7 @@ mod tests {
             ImportedBook, SweepReport,
         };
         use crate::picker::UploadHandle;
-        use gashuu_core::PageCount;
-        use gashuu_core::{ArchivePolicy, BookId};
+        use gashuu_core::{ArchivePolicy, BookId, PageCount};
 
         let ui = crate::cover_loader::test_window();
         let importer = FakeBackend::new();

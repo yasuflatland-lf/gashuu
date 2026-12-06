@@ -10,8 +10,7 @@
 
 use crate::add_controller;
 use crate::book_path;
-use gashuu_core::PageCount;
-use gashuu_core::{BookId, CoreError, Library};
+use gashuu_core::{BookId, CoreError, Library, PageCount};
 use std::collections::HashMap;
 
 /// Outcome of an add batch: the book IDs actually inserted (new books
@@ -429,16 +428,12 @@ mod tests {
             add_controller::ProbeOutcome {
                 index: 0,
                 subject: add_controller::ProbeSubject::Path(book.clone()),
-                kind: add_controller::ProbeKind::Counted(
-                    gashuu_core::PageCount::new(3).expect("nonzero"),
-                ),
+                kind: add_controller::ProbeKind::Counted(PageCount::new(3).expect("nonzero")),
             },
             add_controller::ProbeOutcome {
                 index: 1,
                 subject: add_controller::ProbeSubject::Path(book.clone()),
-                kind: add_controller::ProbeKind::Counted(
-                    gashuu_core::PageCount::new(7).expect("nonzero"),
-                ),
+                kind: add_controller::ProbeKind::Counted(PageCount::new(7).expect("nonzero")),
             },
         ];
 
@@ -472,9 +467,7 @@ mod tests {
         let counted = |index: usize, id: &BookId, pages: usize| add_controller::ProbeOutcome {
             index,
             subject: add_controller::ProbeSubject::Path(book_path::locate(id)),
-            kind: add_controller::ProbeKind::Counted(
-                gashuu_core::PageCount::new(pages).expect("nonzero"),
-            ),
+            kind: add_controller::ProbeKind::Counted(PageCount::new(pages).expect("nonzero")),
         };
         let report = apply_outcomes(
             &mut lib,

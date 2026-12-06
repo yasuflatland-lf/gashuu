@@ -4,10 +4,10 @@ use super::{
     BackendError, BookBackend, CountResult, Done, ImageResult, OpenedBook, SessionId, SpreadPages,
 };
 use crate::book_path::locate;
-use gashuu_core::PageCount;
 use gashuu_core::{
     canonical_identity, generate_one_thumbnail, ArchiveLoader, ArchivePolicy, BookId, CacheConfig,
-    CoverContext, DecodedImage, ImageCache, OpenedSource, PageSource, PageThumbContext, ThumbStore,
+    CoverContext, DecodedImage, ImageCache, OpenedSource, PageCount, PageSource, PageThumbContext,
+    ThumbStore,
 };
 use std::collections::HashMap;
 use std::path::Path;

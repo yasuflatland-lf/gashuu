@@ -1083,7 +1083,7 @@ mod tests {
                 ..Settings::default()
             };
             let mut seeded = Library::new();
-            seeded.register_opened(&canonical, "book", gashuu_core::PageCount::new(total));
+            seeded.register_opened(&canonical, "book", PageCount::new(total));
             assert!(seeded.set_resume_page(&canonical, resume));
             assert!(seeded.set_overrides(
                 &canonical,
@@ -1138,7 +1138,7 @@ mod tests {
             ..Settings::default()
         };
         let mut seeded = Library::new();
-        seeded.register_opened(&canonical, "book", gashuu_core::PageCount::new(5));
+        seeded.register_opened(&canonical, "book", PageCount::new(5));
         assert!(seeded.set_resume_page(&canonical, 2));
         assert!(seeded.set_overrides(
             &canonical,
@@ -1178,7 +1178,7 @@ mod tests {
             ..Settings::default()
         };
         let mut seeded = Library::new();
-        seeded.register_opened(&canonical, "book", gashuu_core::PageCount::new(5));
+        seeded.register_opened(&canonical, "book", PageCount::new(5));
         assert!(seeded.set_overrides(
             &canonical,
             ViewOverride {
@@ -1706,7 +1706,7 @@ mod tests {
             fit_mode: Some(FitMode::Whole),
         };
         let mut seeded = Library::new();
-        seeded.register_opened(&canonical_a, "book", gashuu_core::PageCount::new(3));
+        seeded.register_opened(&canonical_a, "book", PageCount::new(3));
         assert!(seeded.set_overrides(&canonical_a, book_a_override));
         let library = Rc::new(RefCell::new(seeded));
         let parts = use_case_parts(

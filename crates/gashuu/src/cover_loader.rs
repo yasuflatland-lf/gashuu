@@ -282,8 +282,7 @@ pub(crate) fn test_window() -> ViewerWindow {
 mod tests {
     use super::*;
     use crate::backend::fake::{Call, FakeBackend};
-    use gashuu_core::CoreError;
-    use gashuu_core::PageCount;
+    use gashuu_core::{CoreError, PageCount};
     use slint::{ComponentHandle, SharedString};
 
     /// The cover-cache policy values are load-bearing for on-disk compatibility:
