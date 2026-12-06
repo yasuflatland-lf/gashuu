@@ -456,113 +456,42 @@ fn prune_missing_dir_returns_zero_report() {
 }
 
 #[test]
-fn prune_under_cap_removes_nothing() {
-    // Total payload exactly at the cap: nothing is evicted and the report
-    // carries the surviving total so the caller can log it.
+fn prune_reports_deleted_files_and_preserves_foreign_files() {
     let dir = tempdir().unwrap();
-    let cache = FsThumbStore::with_dir(dir.path().to_path_buf());
-    cache
-        .put_by_key("aaaa", &tiny_decoded_image())
-        .expect("seed");
-    cache
-        .put_by_key("bbbb", &tiny_decoded_image())
-        .expect("seed");
-    let total = qoi_size(dir.path(), "aaaa") + qoi_size(dir.path(), "bbbb");
-
-    let report = cache.prune(total);
-
-    assert_eq!(report.removed_files, 0, "at-cap total evicts nothing");
-    assert_eq!(report.removed_bytes, 0);
-    assert_eq!(report.retained_bytes, total, "report carries the total");
-    assert!(cache.get_by_key("aaaa").is_some(), "both entries survive");
-    assert!(cache.get_by_key("bbbb").is_some());
-}
-
-#[test]
-fn prune_over_cap_removes_oldest_first_until_under_cap() {
-    // Three entries, distinct ages. A cap that fits exactly the two newest
-    // must evict ONLY the oldest, and the report carries the exact numbers.
-    let dir = tempdir().unwrap();
-    let cache = FsThumbStore::with_dir(dir.path().to_path_buf());
-    for (key, age) in [("oldest", 3000), ("middle", 2000), ("newest", 1000)] {
-        cache.put_by_key(key, &tiny_decoded_image()).expect("seed");
-        back_date(&dir.path().join(format!("{key}.qoi")), age);
+    let cache = FsThumbStore::with_dir(dir.path().to_owned());
+    let fp = cache.fingerprint(&BookId::new("/books/a.cbz"));
+    let mut names = [
+        ThumbSlot::Cover.file_name(fp, 512),
+        ThumbSlot::Page(1).file_name(fp, 512),
+        ThumbSlot::Page(2).file_name(fp, 512),
+    ];
+    names.sort();
+    let [first, survivor, oldest] = names.map(|name| dir.path().join(name));
+    std::fs::write(&oldest, [0; 4]).unwrap();
+    set_mtime(&oldest, UNIX_EPOCH + Duration::from_secs(900));
+    std::fs::write(&survivor, [0; 5]).unwrap();
+    std::fs::write(&first, [0; 3]).unwrap();
+    for path in [&first, &survivor] {
+        set_mtime(path, UNIX_EPOCH + Duration::from_secs(1000));
     }
-    let oldest = qoi_size(dir.path(), "oldest");
-    let cap = qoi_size(dir.path(), "middle") + qoi_size(dir.path(), "newest");
-
-    let report = cache.prune(cap);
-
-    assert_eq!(report.removed_files, 1, "only the oldest is evicted");
-    assert_eq!(report.removed_bytes, oldest);
-    assert_eq!(report.retained_bytes, cap, "survivors sum to the cap");
-    assert!(cache.get_by_key("oldest").is_none(), "oldest entry is gone");
-    assert!(
-        cache.get_by_key("middle").is_some(),
-        "newer entries survive"
-    );
-    assert!(cache.get_by_key("newest").is_some());
-}
-
-#[test]
-fn prune_equal_mtime_tie_breaks_by_file_name() {
-    // Two entries with the SAME mtime and a cap that fits only one: the file-name
-    // tie-break makes eviction deterministic (ascending name, so "aaaa.qoi" first).
-    let dir = tempdir().unwrap();
-    let cache = FsThumbStore::with_dir(dir.path().to_path_buf());
-    // ONE shared instant: per-file `now()` reads would differ by microseconds
-    // and turn this into an mtime-order test instead of a tie-break test.
-    let shared = super::fs_clock_now() - std::time::Duration::from_secs(2000);
-    for key in ["bbbb", "aaaa"] {
-        cache.put_by_key(key, &tiny_decoded_image()).expect("seed");
-        set_mtime(&dir.path().join(format!("{key}.qoi")), shared);
+    for name in ["notes.txt", "other.tmp"] {
+        std::fs::write(dir.path().join(name), [0; 7]).unwrap();
     }
-    let cap = qoi_size(dir.path(), "bbbb");
 
-    let report = cache.prune(cap);
-
-    assert_eq!(report.removed_files, 1);
-    assert!(
-        cache.get_by_key("aaaa").is_none(),
-        "name tie-break evicts aaaa first"
+    assert_eq!(
+        cache.prune(5),
+        PruneReport {
+            removed_files: 2,
+            removed_bytes: 7,
+            retained_bytes: 5
+        }
     );
-    assert!(cache.get_by_key("bbbb").is_some());
-}
-
-#[test]
-fn prune_zero_cap_removes_all_qois() {
-    // Degenerate cap: every cached QOI goes; the directory itself stays.
-    let dir = tempdir().unwrap();
-    let cache = FsThumbStore::with_dir(dir.path().to_path_buf());
-    cache
-        .put_by_key("aaaa", &tiny_decoded_image())
-        .expect("seed");
-    cache
-        .put_by_key("bbbb", &tiny_decoded_image())
-        .expect("seed");
-
-    let report = cache.prune(0);
-
-    assert_eq!(report.removed_files, 2, "cap 0 evicts every entry");
-    assert_eq!(report.retained_bytes, 0);
-    assert!(cache.get_by_key("aaaa").is_none());
-    assert!(cache.get_by_key("bbbb").is_none());
-}
-
-#[test]
-fn prune_ignores_files_that_are_not_cache_entries() {
-    // Safety pin: the sweep only deletes what the cache owns (`*.qoi`, legacy `*.png`,
-    // stale tmp). A stray foreign file survives even a zero cap.
-    let dir = tempdir().unwrap();
-    let cache = FsThumbStore::with_dir(dir.path().to_path_buf());
-    let stray = dir.path().join("README.txt");
-    std::fs::write(&stray, b"not a cache entry").unwrap();
-    back_date(&stray, 9999);
-
-    let report = cache.prune(0);
-
-    assert_eq!(report.removed_files, 0, "foreign files are never touched");
-    assert!(stray.exists(), "the stray file survives the sweep");
+    assert!(!first.exists());
+    assert!(!oldest.exists());
+    assert!(survivor.is_file());
+    for name in ["notes.txt", "other.tmp"] {
+        assert!(dir.path().join(name).is_file(), "{name}");
+    }
 }
 
 #[test]

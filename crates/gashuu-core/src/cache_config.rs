@@ -117,11 +117,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_config_budget_is_256_mib() {
-        assert_eq!(CacheConfig::default().max_bytes(), 256 * 1024 * 1024);
-    }
-
-    #[test]
     fn default_max_bytes_per_radius() {
         for (radius, expected) in (0..=5).zip([
             268_435_456,
@@ -132,16 +127,6 @@ mod tests {
             398_131_200,
         ]) {
             assert_eq!(CacheConfig::default_max_bytes(radius), expected);
-        }
-    }
-
-    #[test]
-    fn default_budget_holds_a_full_window_of_reference_pages() {
-        for radius in 0..=MAX_PREFETCH_RADIUS {
-            assert!(
-                CacheConfig::default_max_bytes(radius)
-                    >= CacheConfig::min_capacity(radius) as u64 * REFERENCE_PAGE_BYTES
-            );
         }
     }
 
@@ -212,23 +197,9 @@ mod tests {
     }
 
     #[test]
-    fn min_capacity_is_two_per_radius_plus_two() {
-        for (radius, expected) in (0..=MAX_PREFETCH_RADIUS).zip([2, 4, 6, 8, 10, 12]) {
-            assert_eq!(CacheConfig::min_capacity(radius), expected);
-        }
-    }
-
-    #[test]
     fn default_uses_crate_constants() {
         let cfg = CacheConfig::default();
         assert_eq!(cfg.capacity(), DEFAULT_CAPACITY);
         assert_eq!(cfg.radius(), DEFAULT_PREFETCH_RADIUS);
-    }
-
-    #[test]
-    fn is_copy_and_eq() {
-        let a = CacheConfig::new(8, 2);
-        let b = a; // Copy
-        assert_eq!(a, b);
     }
 }

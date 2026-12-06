@@ -374,13 +374,11 @@ mod tests {
                     prop_assert!(!row.cover_loaded && !row.cover_failed);
                 }
             }
-        }
 
-        proptest::proptest! {
             /// Cover requests preserve input order and assign consecutive rows to valid indices.
             #[test]
             fn prop_cover_requests_compact_valid_indices_in_input_order(
-                known_counts in proptest::collection::vec(proptest::bool::ANY, 1..=8),
+                known_counts in proptest::collection::vec(any::<bool>(), 1..=8),
                 indices in proptest::collection::vec(0usize..16, 0..=20),
                 endpoints in (0usize..8, 0usize..8),
             ) {
@@ -400,13 +398,13 @@ mod tests {
                     .filter(|&index| index < n).collect();
 
                 let actual = cover_requests(&library, &indices);
-                proptest::prop_assert_eq!(actual.len(), expected.len());
+                prop_assert_eq!(actual.len(), expected.len());
                 for (row, (request, index)) in actual.iter().zip(expected).enumerate() {
                     let book = &library.books()[index];
-                    proptest::prop_assert_eq!(request.row, row);
-                    proptest::prop_assert_eq!(&request.id, book.id());
-                    proptest::prop_assert_eq!(&request.path, &locate(book.id()));
-                    proptest::prop_assert_eq!(request.needs_count, book.progress().total().is_none());
+                    prop_assert_eq!(request.row, row);
+                    prop_assert_eq!(&request.id, book.id());
+                    prop_assert_eq!(&request.path, &locate(book.id()));
+                    prop_assert_eq!(request.needs_count, book.progress().total().is_none());
                 }
             }
         }

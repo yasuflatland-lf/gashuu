@@ -210,10 +210,9 @@ impl ThumbnailController {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::headless_window;
-
     use crate::backend::fake::{Call, FakeBackend};
     use crate::backend::BackendError;
+    use crate::test_support::headless_window;
     use std::sync::Arc;
 
     #[test]
@@ -341,9 +340,7 @@ mod tests {
 
                 prop_assert_eq!(visible_pages(first_px, viewport_w, cell_stride, n, margin), expected);
             }
-        }
 
-        proptest::proptest! {
             /// Each batch returns fresh in-range pages once, in first-occurrence order.
             #[test]
             fn prop_take_fresh_returns_every_previously_unrequested_in_range_page(
@@ -355,18 +352,15 @@ mod tests {
                 let mut requested = HashSet::new();
                 let mut seen = HashSet::new();
                 for batch in batches {
-                    let in_range: HashSet<_> = batch.iter().copied()
-                        .filter(|&page| page < page_count).collect();
                     let mut expected = Vec::new();
                     for &page in &batch {
-                        if page < page_count && !seen.contains(&page) && !expected.contains(&page) {
+                        if page < page_count && seen.insert(page) {
                             expected.push(page);
                         }
                     }
                     let fresh = take_fresh(&mut requested, page_count, batch);
-                    proptest::prop_assert_eq!(fresh, expected);
-                    seen.extend(in_range);
-                    proptest::prop_assert_eq!(&requested, &seen);
+                    prop_assert_eq!(fresh, expected);
+                    prop_assert_eq!(&requested, &seen);
                 }
             }
         }

@@ -738,9 +738,7 @@ in logical pixels at startup and on each browser resize event.
 preferences. Its `SpreadNavigation` computes page pairs, normalizes jumps, and chooses the
 resume index. `install_opened` and `close` return the previous session for the caller to release.
 Closing resets navigation and metadata and preserves the display modes and next-open cache config.
-On web that config caps the page count at six and the byte budget at 128 MiB, and disables
-neighbour prefetch. The cache configuration property checks these limits and verifies that
-desktop keeps the requested configuration.
+On web that config caps the page count at six and the byte budget at 128 MiB, and disables neighbour prefetch.
 
 `classify_spread(backend)` looks up each visible index with `cached_page`. A fully cached spread
 can render immediately. On a miss, the page controller sends both indices to the backend.
@@ -827,8 +825,7 @@ data and touches no Slint; the UI tail lives in `carousel_refresh::finalize_remo
 - `confirm_delete_model` counts the full selection and collects up to ten resolvable titles
   in selection order. It also reports the overflow count, how many selected books are outside
   the search, and whether the selection includes the open book. The selection handler formats
-  these values for the confirmation dialog. A property drives the delete request in a headless
-  English window and verifies the title count and body order (titles, overflow, outside search).
+  these values for the confirmation dialog.
 
 ### empty_book
 
@@ -1017,9 +1014,6 @@ All four share a private `visible_paths(search, library)` join and are headlessl
 
 `carousel.rs`. UI-thread adapter layer between `library_model` and Slint: `to_carousel_item` (private) maps a `CarouselData` row to a `CarouselItem` (cover in the `ImageSlot::Loading` state); `build_carousel_model(library: &Library, indices: &[usize], is_available: &dyn Fn(&Book) -> bool)` (pub(crate)) is a HEADLESS builder — no `ViewerWindow` arg — returning the `Rc<VecModel<CarouselItem>>`; a separate `bind_carousel_model(ui, model)` performs the Slint bind (the build/bind split enables unit tests over visible-index order); `cover_requests(library: &Library, indices: &[usize])` (pub(crate)) derives the per-book `CoverRequest` list with an ID for library updates and a location from `book_path::locate` for source and cache access, re-basing each request's `row` to the enumerated position in the filtered `indices` slice (not the library index), so cover targets stay aligned with the filtered carousel model.
 
-The carousel row property checks that each valid index produces a loading row in the supplied
-order, with title, progress, bookmark, and availability derived from the corresponding book.
-
 ### carousel refresh / projection (`carousel_refresh.rs`)
 
 `carousel_refresh.rs` owns `refresh_library_carousel`, which rebuilds the filtered
@@ -1082,11 +1076,12 @@ Message-ID naming convention: [conventions.md](conventions.md), "Fluent catalog 
 
 ### page_jump
 
-`page_jump.rs`. PURE (Slint-free, table-tested) parser for the `ViewerPill` page-jump field:
-`parse_page_jump(input: &str, total: usize) -> Option<usize>` maps a 1-based string input to a
-0-based page index. Returns `None` for empty / all-whitespace / non-numeric input and for
-`total == 0`; otherwise clamps the numeric value to `[1, total]` (treating `0` as `1` and a value
-too large for `usize` as past the end) and subtracts 1. Replaces the removed `page_counter.rs`. The viewer wires the parsed index through
+The Slint-free `parse_page_jump(input: &str, total: PageCount) -> Option<usize>` in
+`page_jump.rs` converts a one-based page number to a zero-based index. It trims surrounding
+whitespace and accepts ASCII and full-width digits, optionally preceded by an ASCII plus sign.
+Empty or malformed input returns `None`. Zero selects the first page. Numbers past the end,
+including decimal overflow, select the last page. `PageCount` guarantees a nonempty book.
+The viewer wires the parsed index through
 `ViewerState::jump_to` (same "did it move → caller refreshes" convention as the scrubber).
 
 ### handlers
@@ -1346,8 +1341,6 @@ completion before converting decoded pixels and patching the current model on th
 placeholder per page and requests the first 16 pages (or the whole book if shorter) via
 `BookBackend::thumbnail`.
 Scrolling or resizing requests fresh pages in the viewport and its three-page margin on either side.
-Strip properties compare the visible range with cell intersections and verify that overlapping
-requests emit each in-range page once, in first-occurrence order.
 Each UI-thread completion updates its row to loaded or failed. The scrubber preview reads
 the same state from the strip through `thumbnail_slot_at`. Closing the session suppresses
 pending deliveries, and the strip epoch guards against updates to a replacement model.

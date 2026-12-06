@@ -90,6 +90,17 @@ mod props {
     use super::*;
     use proptest::prelude::*;
 
+    #[derive(Clone, Debug)]
+    enum ViewerOp {
+        Open(usize),
+        Close,
+        Jump(usize),
+        Navigate(NavAction),
+        ToggleSpread,
+        ToggleCover,
+        ToggleDirection,
+    }
+
     proptest! {
         /// Web caches stay within the page and byte budgets with prefetch disabled, and desktop keeps the request.
         #[test]
@@ -107,9 +118,7 @@ mod props {
             prop_assert_eq!(web.capacity(), requested.capacity().min(6));
             prop_assert_eq!(platform_cache_config(requested, false), requested);
         }
-    }
 
-    proptest::proptest! {
         /// Changing reading direction preserves the current page in every spread and cover mode.
         #[test]
         fn prop_changing_reading_direction_preserves_the_viewer_index(total in 1usize..40) {
@@ -134,36 +143,23 @@ mod props {
                         for page in 0..total {
                             viewer.jump_to(page);
                             let index = viewer.index();
-                            proptest::prop_assert!(viewer.toggle_reading_direction());
-                            proptest::prop_assert_eq!(viewer.reading_direction(), opposite);
-                            proptest::prop_assert_eq!(viewer.index(), index);
+                            prop_assert!(viewer.toggle_reading_direction());
+                            prop_assert_eq!(viewer.reading_direction(), opposite);
+                            prop_assert_eq!(viewer.index(), index);
 
-                            proptest::prop_assert!(!viewer.set_reading_direction(opposite));
-                            proptest::prop_assert_eq!(viewer.reading_direction(), opposite);
-                            proptest::prop_assert_eq!(viewer.index(), index);
+                            prop_assert!(!viewer.set_reading_direction(opposite));
+                            prop_assert_eq!(viewer.reading_direction(), opposite);
+                            prop_assert_eq!(viewer.index(), index);
 
-                            proptest::prop_assert!(viewer.set_reading_direction(direction));
-                            proptest::prop_assert_eq!(viewer.reading_direction(), direction);
-                            proptest::prop_assert_eq!(viewer.index(), index);
+                            prop_assert!(viewer.set_reading_direction(direction));
+                            prop_assert_eq!(viewer.reading_direction(), direction);
+                            prop_assert_eq!(viewer.index(), index);
                         }
                     }
                 }
             }
         }
-    }
 
-    #[derive(Clone, Debug)]
-    enum ViewerOp {
-        Open(usize),
-        Close,
-        Jump(usize),
-        Navigate(NavAction),
-        ToggleSpread,
-        ToggleCover,
-        ToggleDirection,
-    }
-
-    proptest! {
         /// The optional page count tracks the installed book through viewer operations.
         #[test]
         fn prop_page_count_matches_the_installed_book(
@@ -461,8 +457,6 @@ fn close_is_idempotent_from_boot_state() {
     assert!(state.open_book().is_none());
     assert_eq!(state.status_content().kind, StatusKind::NoFolder);
 }
-
-// ---- page_count() (DDD Wave 1) --------------------------------------
 
 #[test]
 fn install_opened_returns_superseded_session() {

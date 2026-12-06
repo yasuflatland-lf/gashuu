@@ -147,148 +147,157 @@ pub fn anchored_zoom(
 mod tests {
     use super::*;
     use crate::view_modes::FitMode;
-    use proptest::prelude::*;
 
-    fn pan_dimension() -> impl Strategy<Value = f32> {
-        prop_oneof![9 => 0.0f32..1e5, 1 => Just(0.0)]
-    }
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
 
-    fn fit_dimension() -> impl Strategy<Value = f32> {
-        prop_oneof![8 => 0.0f32..1e4, 1 => -1e4f32..0.0, 1 => Just(0.0)]
-    }
+        fn pan_dimension() -> impl Strategy<Value = f32> {
+            prop_oneof![9 => 0.0f32..1e5, 1 => Just(0.0)]
+        }
 
-    fn relative_tolerance(a: f64, b: f64) -> f64 {
-        1e-4 * a.abs().max(b.abs()).max(1.0)
-    }
+        fn fit_dimension() -> impl Strategy<Value = f32> {
+            prop_oneof![8 => 0.0f32..1e4, 1 => -1e4f32..0.0, 1 => Just(0.0)]
+        }
 
-    proptest! {
-        #[test]
-        fn pan_clamps_or_centers_each_axis(
-            disp in (pan_dimension(), pan_dimension()),
-            vp in (pan_dimension(), pan_dimension()),
-            offset in (-2e5f32..2e5, -2e5f32..2e5),
-        ) {
-            let displayed = ViewSize::new(disp.0, disp.1);
-            let viewport = ViewSize::new(vp.0, vp.1);
-            let centered = centered_offset(displayed, viewport);
-            let clamped = clamp_offset(displayed, viewport, ViewPoint::new(offset.0, offset.1));
+        fn relative_tolerance(a: f64, b: f64) -> f64 {
+            1e-4 * a.abs().max(b.abs()).max(1.0)
+        }
 
-            for (disp, vp, input, center, output) in [
-                (disp.0, vp.0, offset.0, centered.x, clamped.x),
-                (disp.1, vp.1, offset.1, centered.y, clamped.y),
-            ] {
-                let gap = vp - disp;
-                prop_assert_eq!(center, gap / 2.0);
-                prop_assert_eq!(center.signum(), gap.signum());
-                if disp <= vp {
-                    prop_assert_eq!(output, gap / 2.0);
-                } else {
-                    prop_assert!((gap..=0.0).contains(&output));
-                    prop_assert!(output + disp >= vp - 1e-3 * disp.max(1.0));
-                    let expected = if input < gap {
-                        gap
-                    } else if input > 0.0 {
-                        0.0
+        proptest! {
+            /// Panning centres smaller content and bounds each oversized axis.
+            #[test]
+            fn prop_pan_clamps_or_centers_each_axis(
+                disp in (pan_dimension(), pan_dimension()),
+                vp in (pan_dimension(), pan_dimension()),
+                offset in (-2e5f32..2e5, -2e5f32..2e5),
+            ) {
+                let displayed = ViewSize::new(disp.0, disp.1);
+                let viewport = ViewSize::new(vp.0, vp.1);
+                let centered = centered_offset(displayed, viewport);
+                let clamped = clamp_offset(displayed, viewport, ViewPoint::new(offset.0, offset.1));
+
+                for (disp, vp, input, center, output) in [
+                    (disp.0, vp.0, offset.0, centered.x, clamped.x),
+                    (disp.1, vp.1, offset.1, centered.y, clamped.y),
+                ] {
+                    let gap = vp - disp;
+                    prop_assert_eq!(center, gap / 2.0);
+                    prop_assert_eq!(center.signum(), gap.signum());
+                    if disp <= vp {
+                        prop_assert_eq!(output, gap / 2.0);
                     } else {
-                        input
-                    };
-                    prop_assert_eq!(output, expected);
+                        prop_assert!((gap..=0.0).contains(&output));
+                        prop_assert!(output + disp >= vp - 1e-3 * disp.max(1.0));
+                        let expected = if input < gap {
+                            gap
+                        } else if input > 0.0 {
+                            0.0
+                        } else {
+                            input
+                        };
+                        prop_assert_eq!(output, expected);
+                    }
+                }
+
+                prop_assert_eq!(clamp_offset(displayed, viewport, clamped), clamped);
+            }
+
+            /// The content point under the zoom anchor stays at the same viewport position.
+            #[test]
+            fn prop_anchored_zoom_preserves_content_coordinates(
+                old_scale in 0.01f32..100.0,
+                new_scale in 0.01f32..100.0,
+                anchor in (-1e4f32..1e4, -1e4f32..1e4),
+                offset in (-1e4f32..1e4, -1e4f32..1e4),
+            ) {
+                let next = anchored_zoom(
+                    ViewPoint::new(anchor.0, anchor.1),
+                    old_scale,
+                    new_scale,
+                    ViewPoint::new(offset.0, offset.1),
+                );
+                for (anchor, offset, next) in [(anchor.0, offset.0, next.x), (anchor.1, offset.1, next.y)] {
+                    let before = (f64::from(anchor) - f64::from(offset)) / f64::from(old_scale);
+                    let after = (f64::from(anchor) - f64::from(next)) / f64::from(new_scale);
+                    // One rounded viewport offset can span several distinguishable content points.
+                    let rounding = f64::from((next.next_up() - next).max(next - next.next_down()))
+                        / (2.0 * f64::from(new_scale));
+                    prop_assert!(
+                        (before - after).abs() <= relative_tolerance(before, after) + rounding,
+                        "content coordinate changed from {before} to {after} (rounding {rounding})",
+                    );
                 }
             }
 
-            prop_assert_eq!(clamp_offset(displayed, viewport, clamped), clamped);
-        }
-
-        #[test]
-        fn anchored_zoom_preserves_content_coordinates(
-            old_scale in 0.01f32..100.0,
-            new_scale in 0.01f32..100.0,
-            anchor in (-1e4f32..1e4, -1e4f32..1e4),
-            offset in (-1e4f32..1e4, -1e4f32..1e4),
-        ) {
-            let next = anchored_zoom(
-                ViewPoint::new(anchor.0, anchor.1),
-                old_scale,
-                new_scale,
-                ViewPoint::new(offset.0, offset.1),
-            );
-            for (anchor, offset, next) in [(anchor.0, offset.0, next.x), (anchor.1, offset.1, next.y)] {
-                let before = (f64::from(anchor) - f64::from(offset)) / f64::from(old_scale);
-                let after = (f64::from(anchor) - f64::from(next)) / f64::from(new_scale);
-                // One rounded viewport offset can span several distinguishable content points.
-                let rounding = f64::from((next.next_up() - next).max(next - next.next_down()))
-                    / (2.0 * f64::from(new_scale));
-                prop_assert!(
-                    (before - after).abs() <= relative_tolerance(before, after) + rounding,
-                    "content coordinate changed from {before} to {after} (rounding {rounding})",
-                );
+            /// An invalid previous scale preserves the pan offset.
+            #[test]
+            fn prop_anchored_zoom_with_non_positive_old_scale_keeps_offset(
+                negative_scale in -100.0f32..0.0,
+                new_scale in 0.01f32..100.0,
+                anchor in (-1e4f32..1e4, -1e4f32..1e4),
+                offset in (-1e4f32..1e4, -1e4f32..1e4),
+            ) {
+                let anchor = ViewPoint::new(anchor.0, anchor.1);
+                let offset = ViewPoint::new(offset.0, offset.1);
+                for old_scale in [0.0, -0.0, negative_scale] {
+                    prop_assert_eq!(anchored_zoom(anchor, old_scale, new_scale, offset), offset);
+                }
             }
-        }
 
-        #[test]
-        fn anchored_zoom_with_non_positive_old_scale_keeps_offset(
-            negative_scale in -100.0f32..0.0,
-            new_scale in 0.01f32..100.0,
-            anchor in (-1e4f32..1e4, -1e4f32..1e4),
-            offset in (-1e4f32..1e4, -1e4f32..1e4),
-        ) {
-            let anchor = ViewPoint::new(anchor.0, anchor.1);
-            let offset = ViewPoint::new(offset.0, offset.1);
-            for old_scale in [0.0, -0.0, negative_scale] {
-                prop_assert_eq!(anchored_zoom(anchor, old_scale, new_scale, offset), offset);
+            /// Zoom stays within its limits and preserves values inside them.
+            #[test]
+            fn prop_clamp_zoom_pins_outside_values_and_preserves_inside_values(
+                zoom in prop_oneof![
+                    any::<u32>().prop_map(f32::from_bits).prop_filter("non-NaN zoom", |z| !z.is_nan()),
+                    ZOOM_MIN..=ZOOM_MAX,
+                    Just(ZOOM_MAX.next_up()),
+                    Just(f32::INFINITY),
+                    Just(f32::NEG_INFINITY),
+                ],
+            ) {
+                let clamped = clamp_zoom(zoom);
+                prop_assert!((ZOOM_MIN..=ZOOM_MAX).contains(&clamped));
+                let expected = if zoom.is_infinite() || zoom < ZOOM_MIN {
+                    ZOOM_MIN
+                } else if zoom > ZOOM_MAX {
+                    ZOOM_MAX
+                } else {
+                    zoom
+                };
+                prop_assert_eq!(clamped, expected);
             }
-        }
 
-        #[test]
-        fn clamp_zoom_pins_outside_values_and_preserves_inside_values(
-            zoom in prop_oneof![
-                any::<u32>().prop_map(f32::from_bits).prop_filter("non-NaN zoom", |z| !z.is_nan()),
-                ZOOM_MIN..=ZOOM_MAX,
-                Just(ZOOM_MAX.next_up()),
-                Just(f32::INFINITY),
-                Just(f32::NEG_INFINITY),
-            ],
-        ) {
-            let clamped = clamp_zoom(zoom);
-            prop_assert!((ZOOM_MIN..=ZOOM_MAX).contains(&clamped));
-            let expected = if zoom.is_infinite() || zoom < ZOOM_MIN {
-                ZOOM_MIN
-            } else if zoom > ZOOM_MAX {
-                ZOOM_MAX
-            } else {
-                zoom
-            };
-            prop_assert_eq!(clamped, expected);
-        }
+            /// Actual size, fit-width and whole-page modes use their respective scale constraints.
+            #[test]
+            fn prop_fit_scale_follows_each_mode(
+                content in (fit_dimension(), fit_dimension()),
+                viewport in (fit_dimension(), fit_dimension()),
+            ) {
+                let content = ViewSize::new(content.0, content.1);
+                let viewport = ViewSize::new(viewport.0, viewport.1);
+                let actual = fit_scale(content, viewport, FitMode::Actual);
+                let width = fit_scale(content, viewport, FitMode::Width);
+                let whole = fit_scale(content, viewport, FitMode::Whole);
+                prop_assert_eq!(actual, 1.0);
 
-        #[test]
-        fn fit_scale_follows_each_mode(
-            content in (fit_dimension(), fit_dimension()),
-            viewport in (fit_dimension(), fit_dimension()),
-        ) {
-            let content = ViewSize::new(content.0, content.1);
-            let viewport = ViewSize::new(viewport.0, viewport.1);
-            let actual = fit_scale(content, viewport, FitMode::Actual);
-            let width = fit_scale(content, viewport, FitMode::Width);
-            let whole = fit_scale(content, viewport, FitMode::Whole);
-            prop_assert_eq!(actual, 1.0);
-
-            if [content.width, content.height, viewport.width, viewport.height]
-                .iter()
-                .any(|&dimension| dimension <= 0.0)
-            {
-                prop_assert_eq!(width, 1.0);
-                prop_assert_eq!(whole, 1.0);
-            } else {
-                prop_assert_eq!(width, viewport.width / content.width);
-                prop_assert!(whole.is_finite() && whole > 0.0);
-                let width_gap = f64::from(viewport.width) - f64::from(content.width) * f64::from(whole);
-                let height_gap = f64::from(viewport.height) - f64::from(content.height) * f64::from(whole);
-                let width_tolerance = relative_tolerance(f64::from(viewport.width), 0.0);
-                let height_tolerance = relative_tolerance(f64::from(viewport.height), 0.0);
-                prop_assert!(width_gap >= -width_tolerance);
-                prop_assert!(height_gap >= -height_tolerance);
-                prop_assert!(width_gap.abs() <= width_tolerance || height_gap.abs() <= height_tolerance);
+                if [content.width, content.height, viewport.width, viewport.height]
+                    .iter()
+                    .any(|&dimension| dimension <= 0.0)
+                {
+                    prop_assert_eq!(width, 1.0);
+                    prop_assert_eq!(whole, 1.0);
+                } else {
+                    prop_assert_eq!(width, viewport.width / content.width);
+                    prop_assert!(whole.is_finite() && whole > 0.0);
+                    let width_gap = f64::from(viewport.width) - f64::from(content.width) * f64::from(whole);
+                    let height_gap = f64::from(viewport.height) - f64::from(content.height) * f64::from(whole);
+                    let width_tolerance = relative_tolerance(f64::from(viewport.width), 0.0);
+                    let height_tolerance = relative_tolerance(f64::from(viewport.height), 0.0);
+                    prop_assert!(width_gap >= -width_tolerance);
+                    prop_assert!(height_gap >= -height_tolerance);
+                    prop_assert!(width_gap.abs() <= width_tolerance || height_gap.abs() <= height_tolerance);
+                }
             }
         }
     }
