@@ -399,8 +399,8 @@ mod tests {
         );
     }
 
-    /// Every Japanese message pattern differs from its English counterpart, so a
-    /// message copied from en without translation fails unless its ID is allowlisted.
+    /// Both catalogs require top-level message values. Japanese values must
+    /// differ from their English counterparts unless the ID is allowlisted.
     #[test]
     fn every_ja_message_differs_from_en_except_allowlisted_ids() {
         // The current catalogs have no intentionally identical message patterns.
@@ -408,11 +408,34 @@ mod tests {
 
         let en = parse_ftl(include_str!("../../i18n/en/gashuu.ftl"));
         let ja = parse_ftl(include_str!("../../i18n/ja/gashuu.ftl"));
+        assert_ja_message_patterns_differ(&en, &ja, SAME_IN_BOTH);
+    }
+
+    #[test]
+    #[should_panic(expected = "ja message 'example' has no top-level value")]
+    fn attribute_only_ja_message_fails_even_when_allowlisted() {
+        let en = parse_ftl("example = Open\n");
+        let ja = parse_ftl("example =\n    .label = 開く\n");
+        assert_ja_message_patterns_differ(&en, &ja, &["example"]);
+    }
+
+    fn assert_ja_message_patterns_differ(
+        en: &Resource<&str>,
+        ja: &Resource<&str>,
+        same_in_both: &[&str],
+    ) {
         let en_patterns: HashMap<_, _> = en
             .body
             .iter()
             .filter_map(|entry| match entry {
-                Entry::Message(message) => Some((message.id.name, &message.value)),
+                Entry::Message(message) => {
+                    let id = message.id.name;
+                    let pattern = message
+                        .value
+                        .as_ref()
+                        .unwrap_or_else(|| panic!("en message '{id}' has no top-level value"));
+                    Some((id, pattern))
+                }
                 _ => None,
             })
             .collect();
@@ -420,9 +443,13 @@ mod tests {
         for entry in &ja.body {
             if let Entry::Message(message) = entry {
                 let id = message.id.name;
-                if !SAME_IN_BOTH.contains(&id) {
+                let pattern = message
+                    .value
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("ja message '{id}' has no top-level value"));
+                if !same_in_both.contains(&id) {
                     assert_ne!(
-                        &message.value, en_patterns[id],
+                        pattern, en_patterns[id],
                         "Japanese message '{id}' matches the English pattern"
                     );
                 }
