@@ -24,12 +24,23 @@ fn open_and_enter(
     state: &RefCell<ViewerState>,
     id: BookId,
 ) {
-    open_ctrl.start(
+    start_open(
         ui.as_weak(),
+        open_ctrl,
         id,
         settings.borrow().archive_policy(),
         state.borrow().cache_config(),
     );
+}
+
+fn start_open(
+    weak: slint::Weak<ViewerWindow>,
+    ctrl: &OpenController,
+    id: BookId,
+    policy: gashuu_core::ArchivePolicy,
+    cache: gashuu_core::CacheConfig,
+) {
+    ctrl.start(weak, id, policy, cache);
 }
 
 /// UI-7: a visible dialog with an active session must close before an open is applied.

@@ -64,6 +64,12 @@ Tests in [spread/tests.rs](../crates/gashuu-core/src/spread/tests.rs).
 | Non-finite scrub | `scrub_fraction_is_total_function_no_nan_panic` | keep | A multi-page book distinguishes the two direction fallbacks. A constant zero result at spread.rs:482 was caught. | 0 |
 | Scrub commit | `scrub_commit_path_jumps_via_jump_to` | keep | Passing the computed endpoint to jump moves the real navigation index in both directions. | 0 |
 
+## [book_id.rs](../crates/gashuu-core/src/book_id.rs)
+
+| Group | Tests | Verdict | Reason / mutation not caught | Est. diff |
+| --- | --- | --- | --- | ---: |
+| Book path | `stored_book_round_trips`, `stored_book_rejects_invalid_ids` | keep | Accepts the stored-book path shape and rejects malformed components. | 0 |
+
 ## [library.rs](../crates/gashuu-core/src/library.rs)
 
 Tests in [library/tests.rs](../crates/gashuu-core/src/library/tests.rs).
@@ -318,7 +324,6 @@ Tests in [cache/tests.rs](../crates/gashuu-core/src/cache/tests.rs).
 | Request metadata | `all_requests_round_trip` | strengthen | Survived `protocol.rs:20` `tag = "t" -> tag = "kind"`. Decode a literal request envelope and check the discriminator the sender writes. | 4-18 |
 | Response metadata | `all_responses_round_trip` | strengthen | Survived `protocol.rs:77` `tag = "t" -> tag = "kind"`. Check a literal response envelope independently of the derived decoder. | 4-18 |
 | Malformed protocol | `malformed_json_is_a_protocol_error` | keep | Invalid JSON maps to the protocol error. | 0 |
-| Book path | `parses_valid_book_paths`, `rejects_invalid_book_paths` | keep | Accepts the stored-book path shape and rejects malformed components with the original ID. | 0 |
 | Open reply | `open_reports_count_skipped_and_echoes_id`, `open_of_zero_image_zip_is_ok_with_zero_pages` | keep | The response echoes the request ID and actual listing counts, including a zero-page ZIP. | 0 |
 | Spread reply | `decode_spread_returns_both_images_in_one_reply`, `decode_spread_trailing_error_keeps_leading` | keep | Checks buffer order, slot metadata and delivery of the leading page when the trailing page fails. | 0 |
 | Fallback decoder | `primary_failure_retries_the_same_bytes_with_the_fallback`, `primary_success_does_not_call_the_fallback_hook`, `both_decoders_failing_is_a_per_slot_error` | keep | A failing primary retries identical bytes, a successful one bypasses fallback, and two failures remain per-slot errors. | 0 |
