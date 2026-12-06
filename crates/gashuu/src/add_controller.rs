@@ -7,7 +7,7 @@ use crate::backend::{
 };
 use crate::book_path as location;
 use crate::picker::{forget_uploads, UploadHandle};
-use crate::ui_marshal::{Generation, Ticket};
+use crate::ui_marshal::{Epoch, Generation, Ticket};
 use crate::ViewerWindow;
 use gashuu_core::{ArchiveKind, ArchivePolicy, BookId};
 use std::cell::{Cell, RefCell};
@@ -95,7 +95,7 @@ pub(crate) fn add_progress_ratio(done: usize, total: usize) -> f32 {
 }
 
 struct ImportBatch {
-    epoch: usize,
+    epoch: Epoch,
     discard: DiscardUpload,
     cancel: CancelPending,
 }
@@ -210,7 +210,7 @@ impl AddController {
         #[cfg(any(test, target_arch = "wasm32"))]
         let inventory = crate::book_availability::web_inventory();
         self.import_batch.replace(Some(ImportBatch {
-            epoch: ticket.id(),
+            epoch: ticket.epoch(),
             discard: discard.clone(),
             cancel: importer.pending_canceller(),
         }));
@@ -272,15 +272,12 @@ impl AddController {
     }
 
     /// Drain this generation's probe outcomes for the apply half, in INPUT
-    /// order, IFF `my_epoch` is still current. Returns `None` for a superseded
+    /// order, IFF `epoch` is still current. Returns `None` for a superseded
     /// generation (a second add started since this batch was dispatched), so the
     /// finalize handler drops a stale batch instead of clobbering the live one.
     /// The `op` tag is returned alongside for the save-failure trace.
-    pub(crate) fn take_outcomes(
-        &self,
-        my_epoch: usize,
-    ) -> Option<(Vec<ProbeOutcome>, &'static str)> {
-        let mut outcomes = self.generation.take(my_epoch)?;
+    pub(crate) fn take_outcomes(&self, epoch: Epoch) -> Option<(Vec<ProbeOutcome>, &'static str)> {
+        let mut outcomes = self.generation.take(epoch)?;
         self.import_batch.take();
         // Probes complete out of order on parallel workers; restore input order so
         // the apply half adds books and reports skips deterministically.
@@ -298,7 +295,7 @@ fn begin_progress(
         return false;
     };
     if total == 0 {
-        ui.invoke_add_finalize(ticket.id() as i32);
+        ui.invoke_add_finalize(ticket.epoch().to_slint());
         return false;
     }
     ui.invoke_add_progress(0, total as i32);
@@ -321,7 +318,7 @@ fn complete_source(
     if let Some(ui) = weak.upgrade() {
         ui.invoke_add_progress(done as i32, total as i32);
         if done == total && ticket.is_current() {
-            ui.invoke_add_finalize(ticket.id() as i32);
+            ui.invoke_add_finalize(ticket.epoch().to_slint());
         }
     }
 }
@@ -336,6 +333,13 @@ mod tests {
     };
     use slint::ComponentHandle;
     use std::cell::RefCell;
+
+    #[test]
+    fn take_outcomes_before_any_add_is_none() {
+        assert!(AddController::new(FakeBackend::new())
+            .take_outcomes(Epoch::from_slint(1).unwrap())
+            .is_none());
+    }
 
     #[test]
     fn probe_kind_from_probe_maps_all_four_arms() {
@@ -394,8 +398,10 @@ mod tests {
         }
         fake.complete_probe(0, Err(BackendError::EmptyBook));
         assert_eq!(*ticks.borrow(), [(0, 3), (1, 3), (2, 3), (3, 3)]);
-        assert_eq!(*finalized.borrow(), [1]);
-        let (outcomes, op) = controller.take_outcomes(1).unwrap();
+        assert_eq!(*finalized.borrow(), [2]);
+        let (outcomes, op) = controller
+            .take_outcomes(Epoch::from_slint(2).unwrap())
+            .unwrap();
         assert_eq!(op, "add-books");
         assert!(matches!(outcomes[1].kind, ProbeKind::Empty));
         assert_eq!(
@@ -438,12 +444,16 @@ mod tests {
         fake.complete_probe(0, Ok(NonZeroUsize::MIN));
         assert_eq!(*ticks.borrow(), [(0, 2), (0, 1)]);
         assert!(finalized.borrow().is_empty());
-        assert!(controller.take_outcomes(1).is_none());
+        assert!(controller
+            .take_outcomes(Epoch::from_slint(2).unwrap())
+            .is_none());
 
         fake.complete_probe(0, Ok(NonZeroUsize::MIN));
         assert_eq!(*ticks.borrow(), [(0, 2), (0, 1), (1, 1)]);
-        assert_eq!(*finalized.borrow(), [2]);
-        let (outcomes, _) = controller.take_outcomes(2).unwrap();
+        assert_eq!(*finalized.borrow(), [3]);
+        let (outcomes, _) = controller
+            .take_outcomes(Epoch::from_slint(3).unwrap())
+            .unwrap();
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0].subject, ProbeSubject::Path(current));
     }
@@ -463,7 +473,9 @@ mod tests {
             "add-folder",
         );
         assert!(fake.calls().is_empty());
-        let (outcomes, _) = controller.take_outcomes(1).unwrap();
+        let (outcomes, _) = controller
+            .take_outcomes(Epoch::from_slint(2).unwrap())
+            .unwrap();
         assert_eq!(outcomes[0].subject, ProbeSubject::Path(path));
         assert!(
             matches!(&outcomes[0].kind, ProbeKind::Unreadable { error: BackendError::Other { detail } } if !detail.is_empty())
@@ -493,16 +505,16 @@ mod tests {
             push_outcome(&ticket, index);
         }
         let (outcomes, _op) = ctrl
-            .take_outcomes(ticket.id())
+            .take_outcomes(ticket.epoch())
             .expect("current generation drains");
         let order: Vec<usize> = outcomes.iter().map(|o| o.index).collect();
         assert_eq!(order, vec![0, 1, 2], "outcomes restored to input order");
         // A second drain of the same generation yields nothing (already taken).
-        let (again, _) = ctrl.take_outcomes(ticket.id()).expect("still current");
+        let (again, _) = ctrl.take_outcomes(ticket.epoch()).expect("still current");
         assert!(again.is_empty(), "outcomes drained exactly once");
     }
 
-    /// The SUPERSEDE guard: a finalize from an older generation (its `my_epoch`
+    /// The SUPERSEDE guard: a finalize from an older generation (its `epoch`
     /// no longer matches the bumped epoch) drains NOTHING, so a second add started
     /// mid-probe cannot be clobbered by the first's stale finalize. Verified via
     /// the generation counter, not timing.
@@ -513,7 +525,7 @@ mod tests {
         push_outcome(&first, 0);
         ctrl.generation.begin();
         assert!(
-            ctrl.take_outcomes(first.id()).is_none(),
+            ctrl.take_outcomes(first.epoch()).is_none(),
             "a superseded generation's finalize drains nothing"
         );
     }

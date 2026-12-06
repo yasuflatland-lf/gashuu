@@ -237,14 +237,14 @@ pub(crate) fn refresh_library_carousel(
             .iter()
             .map(|request| request.id.clone())
             .collect();
-        let generation = desktop_inventory().begin_check();
+        let guard = desktop_inventory().begin_check();
         let weak = ui.as_weak();
-        request_check(generation, row_ids.clone(), move |generation, results| {
+        request_check(guard, row_ids.clone(), move |epoch, results| {
             if let Err(error) = slint::invoke_from_event_loop(move || {
                 let Some(ui) = weak.upgrade() else {
                     return;
                 };
-                let Some(changed) = desktop_inventory().apply(generation, results) else {
+                let Some(changed) = desktop_inventory().apply(epoch, results) else {
                     return;
                 };
                 if changed.is_empty() {
