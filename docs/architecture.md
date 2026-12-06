@@ -171,19 +171,23 @@ propagates read and decode errors. It returns
 ### thumbnail_cache
 
 `thumb_store.rs` defines the headless `ThumbStore` port. Its filesystem
-implementation, `FsThumbStore` in `thumbnail_cache.rs`, fingerprints the
-canonical path in a desktop book ID and the current source mtime. The resulting
-`BookFingerprint` is the FNV-1a state shared by that book's cover and page
-keys. `ThumbSlot::file_name` produces the persistent filename for both slots.
-`NullThumbStore` fingerprints the ID's UTF-8 bytes, always misses and reports
+implementation, `FsThumbStore` in `thumbnail_cache.rs`, fingerprints the path
+in a desktop book ID and the current content stamp (mtime to the nanosecond and
+file byte length). `ThumbSlot::file_name` produces `<path hash>-<entry hash>.qoi`,
+folding the stamp, thumbnail size, and any page index into the entry hash.
+Browser covers keep the original single-hash names based on immutable IDs.
+`NullThumbStore` fingerprints an ID's UTF-8 bytes, always misses and reports
 zero removals.
 
-`FsThumbStore` stores files under the platform cache directory in `thumbnails/`.
-It writes QOI images atomically to `<key>.qoi`. A successful read refreshes the
-file's mtime. `prune(max_bytes)` uses the shared `PrunePlan` to evict images in
-ascending (mtime, filename) order and reclaims legacy PNGs and stale temporary files. Both `clear` and
-`prune` report the bytes and files actually removed. The UI owns the retention
-limit of 256 MiB in `CoverCachePolicy::DEFAULT`.
+`FsThumbStore` writes QOI images atomically under the platform cache directory
+in `thumbnails/`. A successful read refreshes the cache file's mtime.
+`purge_book` unlinks every QOI with the desktop book's path-hash prefix, even
+after the source has changed or disappeared. Legacy single-hash desktop QOIs
+are orphaned once and reclaimed by `prune` or `clear`. `prune(max_bytes)` uses
+the shared `PrunePlan` to evict images in ascending (mtime, filename) order
+and reclaims legacy PNGs and stale temporary files. Both `clear` and `prune`
+report the bytes and files actually removed. The UI owns the 256 MiB
+retention limit in `CoverCachePolicy::DEFAULT`.
 
 ### cache::ImageCache
 
@@ -735,8 +739,8 @@ data and touches no Slint; the UI tail lives in `carousel_refresh::finalize_remo
   as `Rc<RefCell<…>>` fields: `ViewerState`, `DialogSession`, `Library`, `LibrarySearchState`, and
   `LibrarySelectionState`. `run(&self) -> RemoveOutcome` (no `ui` arg — headless) executes the full
   destructive transaction in the non-negotiable order: snapshot selected IDs → mutate+save with
-  rollback (via `remove_books_with_rollback`) → fingerprint the removed IDs and purge
-  their covers and page thumbnails → clear the viewer via `ViewerState::close()` and
+  rollback (via `remove_books_with_rollback`) → purge all covers and page thumbnails
+  by each removed book's path-hash prefix on desktop → clear the viewer via `ViewerState::close()` and
   its pending intent via `DialogSession::clear_pending_inherit()` when the open book was deleted,
   recording `closed_open_book` in the outcome
   so the Slint side can blank the title bar → recompute the search projection → clear the selection

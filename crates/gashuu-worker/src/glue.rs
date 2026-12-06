@@ -1,7 +1,7 @@
 //! Bridge worker messages to the portable dispatcher.
 
 use crate::opfs;
-use gashuu_core::{BookId, ImageCratePageDecoder, ReadAt, ThumbStore, COVER_MAX_SIDE};
+use gashuu_core::{BookId, ImageCratePageDecoder, ReadAt, ThumbStore};
 use gashuu_web_decode::NativePageDecoder;
 use gashuu_worker::{
     cover_store::StagedCoverStore,
@@ -149,7 +149,7 @@ async fn drain(
                 }
                 // Covers are always requested at COVER_MAX_SIDE; purge that side.
                 let store = &worker.cover_store;
-                store.purge_cover(store.fingerprint(&BookId::new(&id)), &[COVER_MAX_SIDE]);
+                store.purge_book(&BookId::new(&id));
                 flush_covers(store).await;
             }
             WorkerRequest::ClearCovers => {

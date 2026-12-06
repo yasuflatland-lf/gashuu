@@ -10,8 +10,7 @@ use crate::page_count_prefetch::PageCountPrefetch;
 use crate::ui_marshal::ui_done;
 use crate::{to_slint_image, CarouselItem, LibraryStoreHandle, ViewerWindow};
 use gashuu_core::{
-    ArchivePolicy, BookFingerprint, BookId, DecodedImage, Library, Settings, ThumbStore,
-    COVER_MAX_SIDE,
+    ArchivePolicy, BookId, DecodedImage, Library, Settings, ThumbStore, COVER_MAX_SIDE,
 };
 use slint::{Model, VecModel};
 use std::cell::{Cell, RefCell};
@@ -20,8 +19,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::Arc;
 
-/// Cover generation and removal share `max_side` because it is part of the
-/// persistent cache key. Desktop startup uses `max_bytes` for pruning.
+/// Cover size for generation and desktop startup cache budget for pruning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CoverCachePolicy {
     /// Bytes the startup sweep can retain across covers and strip thumbnails.
@@ -90,19 +88,14 @@ pub struct CoverController {
     stream: Cell<CoverStream>,
 }
 
-/// Purge the current cover and return its fingerprint for any strip cleanup.
-/// A missing cover or mtime drift can leave zero matches. The startup sweep
-/// reclaims orphaned files when the cache exceeds its budget.
-pub(crate) fn purge_cover(thumbs: &dyn ThumbStore, id: &BookId) -> BookFingerprint {
-    let fp = thumbs.fingerprint(id);
-    let removed = thumbs.purge_cover(fp, &[CoverCachePolicy::DEFAULT.max_side]);
-    if removed == 0 {
+/// Best-effort cleanup of every persistent thumbnail for the removed book.
+pub(crate) fn purge_thumbnails(thumbs: &dyn ThumbStore, id: &BookId) {
+    if thumbs.purge_book(id) == 0 {
         tracing::warn!(
             path = %id,
-            "no persistent cover purged for removed book (missing, mtime drift, or unwritable cache)"
+            "no persistent thumbnails purged for removed book (none generated, or unwritable cache)"
         );
     }
-    fp
 }
 
 /// Apply a freshly loaded `cover` image to carousel row `row`, on the UI thread.

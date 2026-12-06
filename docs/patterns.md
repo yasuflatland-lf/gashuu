@@ -1123,13 +1123,20 @@ NUANCE (`stage_position_write_back`): to read MULTIPLE fields from one `RefCell`
 
 ### Preserve the thumbnail filename recipe
 
-Changing the FNV-1a fold order or integer widths silently orphans existing cache files.
-`BookFingerprint` folds the path's platform-encoded bytes and the little-endian
-`i64` mtime. Both keys continue with the little-endian `u32` maximum side.
-Strip keys also fold the little-endian **`usize`** page index, including page zero.
-`ThumbSlot::file_name` owns the filename recipe for desktop and browser stores.
-It emits 16 lowercase hex digits followed by `.qoi`.
-The golden test pins one cover and one strip filename from v1.3.0.
+`ThumbSlot::file_name` owns the FNV-1a filename recipe. Desktop names have
+the form `<path hash>-<entry hash>.qoi`, with each hash rendered as 16 lowercase
+hex digits. The path hash folds the path's platform-encoded bytes. The entry
+hash continues from the path hash with the content stamp in order: modification
+seconds (`i64`), nanoseconds (`u32`), and file length (`u64`). It then folds
+the maximum side (`u32`) and, for strips, the page index (`u64`), including page
+zero. All integer fields are little-endian. Changing the fold order or widths
+orphans existing entries.
+
+Browser covers keep the original `<entry hash>.qoi` recipe, folding the immutable
+book ID's UTF-8 bytes and the maximum side. Desktop upgrade orphans the old
+single-hash QOI names. Thumbnails regenerate on first use, and `prune` reclaims
+the untouched legacy entries as the cache exceeds its budget. `clear` removes
+them immediately.
 
 ### Durable cache writes are temp-file-then-rename for reader atomicity
 
@@ -1452,7 +1459,12 @@ Two glass-pill components now demonstrate the two valid escapes from Slint's pre
 
 **Why `restore` and NOT `add()`.** `Library::add(path)` derives a FRESH `Book` from the path: `last_page` = 0, `page_count` = 0, `overrides` = none. A `restore` after a rolled-back add would silently reset reading progress and per-book view modes. The byte-identical `to_json` test (`restore_round_trips_to_byte_identical_json`) pins this contract.
 
-**Purge is best-effort warn-only (step 3 in `RemoveBooksUseCase::run`).** The persistent cover is keyed by `path + mtime + max_side`. An mtime drift (the file moved or was overwritten between cover-generation and removal) means the store finds zero entries and the UI logs `tracing::warn!` — a harmless orphan the startup `prune` sweep reclaims later (issue #143: orphans are never `get`-touched, so they age to the front of the eviction order). This is never surfaced to the user. The worst-case failure mode from reversing the order (purge BEFORE save) is: the library registration survives (save failed, shelf rolled back) but the cover is gone — a broken-cover placeholder for a book the user never asked to delete.
+**Purge is best-effort warn-only (step 3 in `RemoveBooksUseCase::run`).** The
+desktop store unlinks QOI files with the removed book's path-hash prefix,
+including all content stamps, sizes, and pages. Purge works even after the
+source has changed or disappeared. If no entries are removed, the UI logs
+`tracing::warn!`. Purging before a successful save could leave a restored library
+entry with its thumbnails already gone.
 
 **On `SaveFailed` the selection is PRESERVED** — `RemoveBooksUseCase::run` returns `RemoveOutcome::SaveFailed` without clearing the selection, so the user can retry without rebuilding the selection from scratch.
 
