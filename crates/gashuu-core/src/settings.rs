@@ -59,7 +59,11 @@ pub struct Settings {
     /// Last window geometry (size + position, physical pixels). `None` on a fresh
     /// install → the Slint `preferred-*` boot size applies. `skip_serializing_if`
     /// keeps a `None` out of the document, so the default snapshot is unchanged.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::window_geometry::deserialize_validated"
+    )]
     pub window: Option<WindowGeometry>,
     /// When `true` (the default), check GitHub Releases for a newer version on
     /// startup (throttled to once per 24h). `default_true` so files written
@@ -187,7 +191,6 @@ impl Settings {
         // push_recent caps recent_sources on write, but a hand-edited file could exceed
         // MAX_RECENT_SOURCES and persist forever (exit-save writes in-memory state); cap here.
         self.recent_sources.truncate(MAX_RECENT_SOURCES);
-        self.window = self.window.and_then(WindowGeometry::sanitized);
     }
 
     /// Record `path` as most-recently-opened when tracking is enabled. Dedups

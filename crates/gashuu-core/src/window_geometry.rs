@@ -29,17 +29,56 @@ pub const MAX_WINDOW_HEIGHT: u32 = 16384;
 /// always draggable even when its body extends past a screen edge.
 const TITLE_BAR_GRAB: i32 = 16;
 
-/// Persisted window geometry in physical pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WindowGeometry {
-    pub width: u32,
-    pub height: u32,
-    pub x: i32,
-    pub y: i32,
+/// A validated window frame in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(into = "WindowRecord")]
+pub struct WindowGeometry(Rect);
+
+/// Version 1 settings representation, in serialization order.
+#[derive(Serialize, Deserialize)]
+struct WindowRecord {
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
 }
 
-/// A monitor's bounds in physical pixels. The UI crate builds these from winit;
-/// `gashuu-core` stays headless and owns its own type.
+impl From<WindowGeometry> for WindowRecord {
+    fn from(geometry: WindowGeometry) -> Self {
+        let frame = geometry.frame();
+        Self {
+            width: frame.width,
+            height: frame.height,
+            x: frame.x,
+            y: frame.y,
+        }
+    }
+}
+
+pub(crate) fn deserialize_validated<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<WindowGeometry>, D::Error> {
+    let record = Option::<WindowRecord>::deserialize(deserializer)?;
+    Ok(record.and_then(|record| {
+        WindowGeometry::new(Rect {
+            x: record.x,
+            y: record.y,
+            width: record.width,
+            height: record.height,
+        })
+    }))
+}
+
+/// Size and placement to apply to a restored window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Restore {
+    pub width: u32,
+    pub height: u32,
+    /// Without a known monitor, the OS chooses the position.
+    pub position: Option<(i32, i32)>,
+}
+
+/// An axis-aligned rectangle in physical pixels for a monitor or window frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rect {
     pub x: i32,
@@ -61,53 +100,58 @@ impl Rect {
 }
 
 impl WindowGeometry {
-    /// Size to apply, floored to the legible minimum. Only a lower floor is
-    /// applied — there is no upper clamp (an over-large size is rejected wholesale
-    /// by `is_size_within_max`, not clamped here).
-    pub fn floored_size(&self) -> (u32, u32) {
-        (
-            self.width.max(MIN_WINDOW_WIDTH),
-            self.height.max(MIN_WINDOW_HEIGHT),
-        )
-    }
-
-    /// True when the stored size is within the maximum bound. A larger value means
-    /// the persisted geometry is corrupt (e.g. inflated by a HiDPI scale-factor
-    /// round-trip) and should be discarded for the default boot size. The lower
-    /// bound is intentionally NOT a sanity failure: a too-small size is floored by
-    /// `floored_size` rather than thrown away.
-    pub fn is_size_within_max(&self) -> bool {
-        self.width <= MAX_WINDOW_WIDTH && self.height <= MAX_WINDOW_HEIGHT
-    }
-
-    /// Discard a geometry above the maximum size. Otherwise floor the size to
-    /// the legible minimum and keep the position.
-    pub fn sanitized(self) -> Option<Self> {
-        if !self.is_size_within_max() {
+    /// Discard oversized frames and floor smaller sides to the restore minimum.
+    pub fn new(frame: Rect) -> Option<Self> {
+        if frame.width > MAX_WINDOW_WIDTH || frame.height > MAX_WINDOW_HEIGHT {
             return None;
         }
-        let (width, height) = self.floored_size();
-        Some(Self {
+        Some(Self(Rect {
+            width: frame.width.max(MIN_WINDOW_WIDTH),
+            height: frame.height.max(MIN_WINDOW_HEIGHT),
+            ..frame
+        }))
+    }
+
+    pub fn frame(&self) -> Rect {
+        self.0
+    }
+
+    /// Keep a reachable title bar or center on the first (primary) monitor.
+    /// With no known monitors, leave placement to the OS.
+    pub fn restore_on(&self, monitors: &[Rect]) -> Restore {
+        let Rect {
             width,
             height,
-            ..self
-        })
+            x,
+            y,
+        } = self.frame();
+        let position = monitors.first().map(|primary| {
+            if self.is_position_visible(monitors) {
+                (x, y)
+            } else {
+                center_in(*primary, (width, height))
+            }
+        });
+        Restore {
+            width,
+            height,
+            position,
+        }
     }
 
     /// Top-center grab point a little below the window's top edge. Uses
     /// saturating/u32-first arithmetic so absurd hand-edited values cannot
     /// overflow (and panic in debug).
     fn grab_point(&self) -> (i32, i32) {
-        let half_w = (self.width / 2) as i32;
+        let half_w = (self.0.width / 2) as i32;
         (
-            self.x.saturating_add(half_w),
-            self.y.saturating_add(TITLE_BAR_GRAB),
+            self.0.x.saturating_add(half_w),
+            self.0.y.saturating_add(TITLE_BAR_GRAB),
         )
     }
 
     /// True when the title-bar grab point falls on some monitor (the window can
-    /// be grabbed and moved). An empty monitor list returns `false` so the
-    /// caller falls back to centering.
+    /// be grabbed and moved). An empty monitor list returns `false`.
     pub fn is_position_visible(&self, monitors: &[Rect]) -> bool {
         let (gx, gy) = self.grab_point();
         monitors.iter().any(|m| m.contains(gx, gy))
@@ -117,7 +161,7 @@ impl WindowGeometry {
 /// Top-left position centering `size` on `monitor`, clamped so the window never
 /// starts above/left of the monitor origin (a window larger than the monitor
 /// still keeps a grabbable title bar).
-pub fn center_in(monitor: Rect, size: (u32, u32)) -> (i32, i32) {
+fn center_in(monitor: Rect, size: (u32, u32)) -> (i32, i32) {
     let center_axis = |origin, extent, window| {
         let offset = ((i64::from(extent) - i64::from(window)) / 2).max(0);
         (i64::from(origin) + offset).clamp(i32::MIN.into(), i32::MAX.into()) as i32
@@ -132,8 +176,8 @@ pub fn center_in(monitor: Rect, size: (u32, u32)) -> (i32, i32) {
 mod tests {
     use super::*;
 
-    fn geom(width: u32, height: u32, x: i32, y: i32) -> WindowGeometry {
-        WindowGeometry {
+    fn frame(width: u32, height: u32, x: i32, y: i32) -> Rect {
+        Rect {
             width,
             height,
             x,
@@ -141,27 +185,34 @@ mod tests {
         }
     }
 
-    #[test]
-    fn sanitized_discards_corrupt_size_and_floors_small_size() {
-        assert_eq!(geom(20_000, 768, 0, 0).sanitized(), None);
-        assert_eq!(
-            geom(100, 100, 5, -7).sanitized(),
-            Some(geom(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, 5, -7))
-        );
-        let sane = geom(1024, 768, 50, -70);
-        assert_eq!(sane.sanitized(), Some(sane));
+    fn geom(width: u32, height: u32, x: i32, y: i32) -> WindowGeometry {
+        WindowGeometry::new(frame(width, height, x, y)).unwrap()
     }
 
     #[test]
-    fn floored_size_floors_below_minimum() {
-        let g = geom(100, 200, 0, 0);
-        assert_eq!(g.floored_size(), (MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT));
+    fn new_discards_corrupt_size_and_floors_small_size() {
+        assert_eq!(WindowGeometry::new(frame(20_000, 768, 0, 0)), None);
+        assert_eq!(geom(100, 100, 5, -7).frame(), frame(480, 600, 5, -7));
+        let sane = frame(1024, 768, 50, -70);
+        assert_eq!(WindowGeometry::new(sane).unwrap().frame(), sane);
     }
 
     #[test]
-    fn floored_size_passes_through_above_minimum() {
-        let g = geom(1024, 768, 0, 0);
-        assert_eq!(g.floored_size(), (1024, 768));
+    fn new_checks_each_size_bound() {
+        for invalid in [
+            frame(110592, 1982, 0, 66),
+            frame(1400, MAX_WINDOW_HEIGHT + 1, 0, 0),
+        ] {
+            assert_eq!(WindowGeometry::new(invalid), None);
+        }
+        for valid in [
+            frame(MAX_WINDOW_WIDTH, MAX_WINDOW_HEIGHT, 0, 0),
+            frame(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, 0, 0),
+            frame(1400, 900, 100, 100),
+        ] {
+            assert_eq!(WindowGeometry::new(valid).unwrap().frame(), valid);
+        }
+        assert_eq!(geom(10, 10, 0, 0).frame(), frame(480, 600, 0, 0));
     }
 
     #[test]
@@ -219,40 +270,82 @@ mod tests {
     }
 
     #[test]
-    fn center_in_centers_window_on_monitor() {
-        let monitor = Rect {
-            x: 0,
-            y: 0,
-            width: 1920,
-            height: 1080,
-        };
-        // (1920-800)/2 = 560 ; (1080-600)/2 = 240
-        assert_eq!(center_in(monitor, (800, 600)), (560, 240));
+    fn restore_on_centres_an_off_screen_window_on_the_primary_monitor() {
+        let restore = geom(1024, 768, 5000, 100)
+            .restore_on(&[frame(1920, 1080, 0, 0), frame(1280, 800, -1280, 0)]);
+        assert_eq!(
+            restore,
+            Restore {
+                width: 1024,
+                height: 768,
+                position: Some((448, 156))
+            }
+        );
     }
 
     #[test]
-    fn center_in_offsets_by_monitor_origin() {
-        let monitor = Rect {
-            x: -1280,
-            y: 100,
-            width: 1280,
-            height: 1024,
-        };
-        // x = -1280 + (1280-800)/2 = -1280 + 240 = -1040
-        // y =   100 + (1024-600)/2 =   100 + 212 =   312
-        assert_eq!(center_in(monitor, (800, 600)), (-1040, 312));
+    fn restore_on_offsets_by_monitor_origin() {
+        let restore = geom(800, 600, 5000, 0).restore_on(&[frame(1280, 1024, -1280, 100)]);
+        assert_eq!(
+            restore,
+            Restore {
+                width: 800,
+                height: 600,
+                position: Some((-1040, 312))
+            }
+        );
     }
 
     #[test]
-    fn center_in_clamps_when_window_larger_than_monitor() {
-        let monitor = Rect {
-            x: 10,
-            y: 20,
-            width: 640,
-            height: 480,
-        };
-        // Window wider/taller than the monitor → clamp to the monitor origin.
-        assert_eq!(center_in(monitor, (1024, 768)), (10, 20));
+    fn restore_on_clamps_to_monitor_origin() {
+        let restore = geom(1024, 768, 5000, 0).restore_on(&[frame(640, 480, 10, 20)]);
+        assert_eq!(
+            restore,
+            Restore {
+                width: 1024,
+                height: 768,
+                position: Some((10, 20))
+            }
+        );
+    }
+
+    #[test]
+    fn restore_on_keeps_an_oversized_window_larger_than_the_monitor_today() {
+        let restore = geom(3000, 1600, 5000, 0).restore_on(&[frame(1280, 800, 0, 0)]);
+        assert_eq!(
+            restore,
+            Restore {
+                width: 3000,
+                height: 1600,
+                position: Some((0, 0))
+            }
+        );
+    }
+
+    #[test]
+    fn restore_on_keeps_a_visible_position() {
+        let restore = geom(800, 600, 100, 100).restore_on(&[frame(1920, 1080, 0, 0)]);
+        assert_eq!(
+            restore,
+            Restore {
+                width: 800,
+                height: 600,
+                position: Some((100, 100))
+            }
+        );
+    }
+
+    #[test]
+    fn restore_on_without_monitors_leaves_placement_to_the_os() {
+        let restore = geom(800, 600, 100, 100).restore_on(&[]);
+        assert_eq!(
+            restore,
+            Restore {
+                width: 800,
+                height: 600,
+                position: None
+            }
+        );
     }
 
     #[test]
@@ -274,15 +367,9 @@ mod tests {
     }
 
     #[test]
-    fn floored_size_passes_through_at_minimum() {
-        let g = geom(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, 0, 0);
-        assert_eq!(g.floored_size(), (MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT));
-    }
-
-    #[test]
     fn grab_point_does_not_overflow_on_extreme_values() {
         // Hand-edited garbage must not panic (debug) when computing the grab point.
-        let g = geom(u32::MAX, 600, i32::MAX, 0);
+        let g = geom(MAX_WINDOW_WIDTH, 600, i32::MAX, 0);
         let monitors = [Rect {
             x: 0,
             y: 0,
@@ -312,35 +399,5 @@ mod tests {
             height: u32::MAX,
         };
         assert!(rect.contains(i32::MAX, i32::MAX));
-    }
-
-    #[test]
-    fn size_within_max_accepts_a_normal_window() {
-        assert!(geom(1400, 900, 100, 100).is_size_within_max());
-    }
-
-    #[test]
-    fn size_within_max_accepts_a_tiny_window() {
-        // Below the legible minimum is still "sane" — `floored_size` floors it rather than
-        // discarding; only an absurdly large size is treated as corrupt.
-        assert!(geom(10, 10, 0, 0).is_size_within_max());
-    }
-
-    #[test]
-    fn size_within_max_rejects_a_scale_factor_inflated_width() {
-        // The real corruption that blanked the window: a HiDPI round-trip inflated
-        // the width across launches until it reached 110592 (= 1728 * 2^6).
-        let g = geom(110592, 1982, 0, 66);
-        assert!(!g.is_size_within_max());
-    }
-
-    #[test]
-    fn size_within_max_rejects_a_height_above_the_maximum() {
-        assert!(!geom(1400, MAX_WINDOW_HEIGHT + 1, 0, 0).is_size_within_max());
-    }
-
-    #[test]
-    fn size_within_max_accepts_exactly_the_maximum() {
-        assert!(geom(MAX_WINDOW_WIDTH, MAX_WINDOW_HEIGHT, 0, 0).is_size_within_max());
     }
 }

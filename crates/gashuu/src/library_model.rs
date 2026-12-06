@@ -10,10 +10,8 @@
 //! display mapping lives (mirrors the "one chokepoint maps domain → display
 //! row" discipline of the private `thumbnail_item` fn in `thumbnail_strip.rs`).
 //!
-//! Progress is derived from `Book::progress()` which returns a `ReadingProgress`
-//! value object. `ReadingProgress::current()` is 1-based (`last_viewed + 1`,
-//! saturating, >= 1); `ReadingProgress::fraction()` guards `total == 0` to
-//! `0.0` (no NaN/inf); `ReadingProgress::total()` is the persisted page count.
+//! Each book supplies its display position, fraction, and optional nonzero page
+//! count through `Book::progress()`. The carousel displays an unknown count as zero.
 
 use gashuu_core::{book_matches, Book, BookId, Library};
 
@@ -27,14 +25,10 @@ pub struct CarouselData {
     /// 1-based current page for display = `ReadingProgress::current()` (`last_viewed + 1`,
     /// saturating). A fresh book (`last_viewed == 0`) shows `1`.
     pub current: i32,
-    /// Total page count for display = `ReadingProgress::total() -> Option<usize>` mapped
-    /// through `Book::page_count_opt()`. `None` (unknown) is displayed as `0` until the
-    /// book has been opened at least once; back-filled and saved on open (see
-    /// `set_page_count` in the open path), so an opened book shows its real total
-    /// and a `ReadingProgress::fraction()`-based progress bar.
+    /// Measured page count from `ReadingProgress::total()`, or zero while unknown.
     pub total: i32,
     /// Reading progress in `0.0..=1.0` = `ReadingProgress::fraction()` (`0.0` when
-    /// `total == 0`, never NaN/inf). Ambient per-cover bar; accent fill, green when `>= 1.0`.
+    /// the total is unknown or one). Ambient per-cover bar; accent fill, green when `>= 1.0`.
     pub progress: f32,
     /// Derived by the caller-supplied availability predicate (desktop:
     /// `book_availability::book_path_exists`). Unavailable books stay in the shelf, rendered
@@ -47,13 +41,8 @@ pub struct CarouselData {
 
 /// Derive one carousel display row from a single `Book`.
 ///
-/// Each row is derived from `Book::progress()`, which returns a
-/// `ReadingProgress` value object. `current = progress.current()` (1-based,
-/// `>= 1`, saturating); `progress = progress.fraction()` is guarded so
-/// `total == 0` yields `0.0` (never NaN/inf); `total` comes from
-/// `ReadingProgress::total() -> Option<usize>` via `Book::page_count_opt()` —
-/// `None` (unknown) is mapped to `0` when the book has never been opened,
-/// the real persisted count once it has been opened. `bookmarked` is the
+/// `Book::progress()` supplies the 1-based current page, reading fraction, and
+/// optional nonzero count. An unknown count displays as zero. `bookmarked` is the
 /// caller-supplied flag (`Some(book.id()) == library.last_opened()`), derived at
 /// the `carousel_data_for_indices` call site where the `Library` is available.
 /// This is the single construction site for a `CarouselData`, shared by both
@@ -62,7 +51,7 @@ fn carousel_data_for_book(book: &Book, bookmarked: bool, available: bool) -> Car
     let progress = book.progress();
     // 1-based display page; saturate the i32 cast for a pathological value.
     let current = clamp_to_i32(progress.current());
-    let total = progress.total().map_or(0, clamp_to_i32);
+    let total = progress.total().map_or(0, |t| clamp_to_i32(t.get()));
     let fraction = progress.fraction();
     // Pin the documented invariants at the single construction site (debug-only).
     debug_assert!(current >= 1, "current is 1-based and must be >= 1");
@@ -486,8 +475,7 @@ mod tests {
                     }
                 }
                 let expected: Vec<_> = library.books().iter().enumerate().filter_map(|(index, book)| {
-                    let matches = book.title().to_ascii_lowercase().contains(&query)
-                        || book.id().as_str().to_ascii_lowercase().contains(&query);
+                    let matches = book.title().to_ascii_lowercase().contains(&query);
                     (matches || forced.contains(book.id())).then_some(index)
                 }).collect();
                 prop_assert_eq!(state.visible_indices(), expected.as_slice());

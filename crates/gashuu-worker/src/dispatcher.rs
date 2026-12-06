@@ -107,10 +107,7 @@ impl Dispatcher {
             return None;
         };
         let store = self.cover_store.as_ref()?;
-        Some(crate::cover_store::cover_file_name(
-            store.fingerprint(&BookId::new(id)),
-            *max_side,
-        ))
+        Some(ThumbSlot::Cover.file_name(store.fingerprint(&BookId::new(id)), *max_side))
     }
 
     /// Report the primary error when the fallback successfully decodes a page.
