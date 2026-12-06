@@ -168,10 +168,10 @@ reconciliation is a no-op.
 
 ## Amendment 2026-12-06: "clean open" means the container opened (FD-01, FD-02) and cover-time removal keeps the viewer (U-47)
 
-A clean open in Decision 2 means the archive container or folder opened. Per-entry skips do not make an open unclean: ZIP entries can be skipped for zip-slip, oversized content, encryption, unsupported compression methods, or `by_index` errors, and a RAR listing can be truncated by a corrupt header.
+A clean open in Decision 2 means the archive container or folder opened. Per-entry skips do not make an open unclean: ZIP entries can be skipped for zip-slip, oversized content, encryption, unsupported compression methods, or `by_index` errors, and a RAR listing can be truncated by a corrupt header. For a folder, `FolderSource::open_with_limit` counts a failure to list the root directory (for example, denied read permission) as a skipped entry and the open still succeeds with zero entries. An unreadable but populated folder is therefore classified as `EmptyBook` and removed. This is a known limitation of the current behaviour and is tracked outside this ADR.
 
-A password-protected CBZ, a ZIP whose images are all skipped, and a RAR whose first header is corrupt can therefore have zero pages and be classified as `EmptyBook`. Such a book is automatically removed from the Library together with its bookmark and per-book overrides; files on disk are never touched. A container that fails to open, including a `ZipArchive::new` error, an I/O error, or `UnsupportedFormat`, is never reclassified as empty.
+A password-protected CBZ, a ZIP whose images are all skipped, and a RAR whose first header is corrupt can therefore have zero pages and be classified as `EmptyBook`. Such a book is automatically removed from the Library together with its bookmark and per-book overrides. The user's original archive or source folder is never touched. Removal purges the app-managed cover cache (see the earlier cover-purge text), and on web it discards the imported copy held in browser origin-private storage (`importer.discard`) unless a live reader still holds it. An archive container (ZIP/RAR) that fails to open, including a `ZipArchive::new` error, an I/O error, or `UnsupportedFormat`, is never reclassified as empty.
 
 When the cover check removes a book currently open in the viewer, the viewer stays open. Open-time rejection (Amendment 2026-07-25) and bulk delete close it.
 
-Accepted as spec; do not change, and do not write tests asserting the opposite.
+Accepted as spec; do not change, and do not write tests asserting the opposite of the classification and removal rules above. Tests of the cover-cache purge are unaffected.
