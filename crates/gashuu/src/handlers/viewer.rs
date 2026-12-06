@@ -1,6 +1,7 @@
 use super::report_save_error;
 use crate::carousel::{thumb_state_at, ThumbState};
 use crate::keymap::{map_key, KeyCommand};
+use crate::page_index;
 use crate::page_jump::parse_page_jump;
 use crate::screen_nav::ScreenNav;
 use crate::stores::PersistenceContext;
@@ -22,15 +23,15 @@ pub(crate) fn wire_viewer_input_handlers(ui: &ViewerWindow, viewer: &ViewerPrese
         ui.on_spread_anchored(
             move |content_w, content_h, single, trailing_failed, leading_idx, trailing_idx| {
                 with_ui(&ui_weak, |ui| {
-                    let leading = crate::page_index::from_slint(leading_idx).unwrap_or_default();
-                    let trailing = crate::page_index::from_slint(trailing_idx);
+                    let leading = page_index::from_slint(leading_idx).unwrap_or_default();
+                    let trailing = page_index::from_slint(trailing_idx);
                     viewer.pages().clear_dispatched_spread(leading, trailing);
                     ui.set_leading_loading(false);
                     ui.set_trailing_loading(false);
                     // Unmounting the LoadingSlot perturbs PageView's TouchArea hit-testing
                     // (see the presenter's cache-miss path); suppress the phantom pointer-reveal on decode finish.
                     ui.invoke_arm_pointer_reveal_suppression();
-                    let failed = crate::page_index::from_slint(trailing_failed);
+                    let failed = page_index::from_slint(trailing_failed);
                     viewer.apply_spread_geometry(&ui, content_w, content_h, single, failed);
                 })
             },
@@ -44,10 +45,10 @@ pub(crate) fn wire_viewer_input_handlers(ui: &ViewerWindow, viewer: &ViewerPrese
         let ui_weak = ui.as_weak();
         ui.on_page_decode_error(move |failed, leading_idx, trailing_idx| {
             with_ui(&ui_weak, |ui| {
-                let leading = crate::page_index::from_slint(leading_idx).unwrap_or_default();
-                let trailing = crate::page_index::from_slint(trailing_idx);
+                let leading = page_index::from_slint(leading_idx).unwrap_or_default();
+                let trailing = page_index::from_slint(trailing_idx);
                 viewer.pages().clear_dispatched_spread(leading, trailing);
-                let page = crate::page_index::from_slint(failed).unwrap_or_default();
+                let page = page_index::from_slint(failed).unwrap_or_default();
                 ui.set_status_text(
                     crate::i18n::dynamic::page_decode_error(viewer.localizer().loader(), page)
                         .into(),
@@ -67,7 +68,7 @@ pub(crate) fn wire_viewer_input_handlers(ui: &ViewerWindow, viewer: &ViewerPrese
         let ui_weak = ui.as_weak();
         ui.on_thumbnail_clicked(move |page| {
             with_ui(&ui_weak, |ui| {
-                let Some(page) = crate::page_index::from_slint(page) else {
+                let Some(page) = page_index::from_slint(page) else {
                     return;
                 };
                 if viewer.state().borrow_mut().jump_to(page) {

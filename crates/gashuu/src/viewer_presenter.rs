@@ -4,6 +4,7 @@ use crate::{
     CarouselRefresh, ViewerWindow,
 };
 use crate::{
+    page_index,
     page_loader::{PageController, PageSlot, SpreadDecodeRequest},
     slint_image::to_slint_image,
     thumbnail_strip::ThumbnailController,
@@ -79,16 +80,13 @@ impl ViewerPresenter {
         let state = self.state.borrow();
         // Keep the thumbnail-strip highlight in sync with the current spread's
         // leading page after every navigation/refresh.
-        ui.set_current_index(crate::page_index::to_slint(state.index()));
+        ui.set_current_index(page_index::to_slint(state.index()));
 
         // Seed the scrubber chrome (1-based) from the current spread; `double` mirrors
         // whether it has a trailing page. Display-only — does NOT change the page body.
-        let total = state.page_count();
         let current_1based = self.current_page_1based();
-        ui.set_scrubber_total_pages(crate::page_index::count_to_slint(
-            gashuu_core::PageCount::new(total),
-        ));
-        ui.set_scrubber_current_page(crate::page_index::to_slint(current_1based));
+        ui.set_scrubber_total_pages(page_index::count_to_slint(state.page_count_opt()));
+        ui.set_scrubber_current_page(page_index::to_slint(current_1based));
         // `preview_is_double` resolves the trailing page with the SAME layout as the body
         // (decode-free), so it's the exact "has a trailing page" predicate without decoding.
         let is_double = state.preview_is_double(state.index());
@@ -266,7 +264,7 @@ impl ViewerPresenter {
         if state.page_count() == 0 {
             0
         } else {
-            crate::page_index::display_number(state.index())
+            page_index::display_number(state.index())
         }
     }
 

@@ -31,7 +31,6 @@ pub(crate) fn display_number(index: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gashuu_core::PageCount;
     use proptest::prelude::*;
 
     #[test]

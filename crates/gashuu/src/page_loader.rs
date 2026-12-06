@@ -1,6 +1,7 @@
 //! Tracks in-flight spread requests and applies the current target's pages together.
 
 use crate::backend::{BookBackend, SessionId, SpreadPages};
+use crate::page_index;
 use crate::slint_image::to_slint_image;
 use crate::ui_marshal::{ui_done, Epoch, EpochCounter};
 use crate::viewer_presenter::apply_spread_images;
@@ -242,9 +243,9 @@ fn finish_decode_spread(ui: &ViewerWindow, pages: SpreadPages, requested_single:
                 tracing::error!(index = trailing_idx, error = %e, "failed to decode trailing page");
             }
             ui.invoke_page_decode_error(
-                crate::page_index::to_slint(leading_idx),
-                crate::page_index::to_slint(leading_idx),
-                crate::page_index::optional_to_slint(trailing.as_ref().map(|(index, _)| *index)),
+                page_index::to_slint(leading_idx),
+                page_index::to_slint(leading_idx),
+                page_index::optional_to_slint(trailing.as_ref().map(|(index, _)| *index)),
             );
             return;
         }
@@ -268,9 +269,9 @@ fn finish_decode_spread(ui: &ViewerWindow, pages: SpreadPages, requested_single:
         content_w,
         content_h,
         final_single,
-        crate::page_index::optional_to_slint(failed_trailing_page),
-        crate::page_index::to_slint(leading_idx),
-        crate::page_index::optional_to_slint(trailing_idx),
+        page_index::optional_to_slint(failed_trailing_page),
+        page_index::to_slint(leading_idx),
+        page_index::optional_to_slint(trailing_idx),
     );
 }
 
