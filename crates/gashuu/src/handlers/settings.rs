@@ -313,16 +313,13 @@ pub(crate) fn wire_settings_handlers(
                 // empty below, and stale decoded entries are harmless and LRU-evicted.
                 // Recompute the (now empty) search projection, drop the selection, and
                 // project into the carousel. In-memory state is cleared regardless of save.
-                carousel.search
+                carousel
+                    .search
                     .borrow_mut()
                     .set_query(String::new(), &carousel.library.borrow());
                 ui.set_library_search_query("".into());
                 carousel.selection.borrow_mut().clear();
-                refresh_library_carousel(
-                    &ui,
-                    &carousel,
-                    crate::CarouselFocus::First,
-                );
+                refresh_library_carousel(&ui, &carousel, crate::CarouselFocus::First);
                 // Show failure status if either save failed; success only when both
                 // persisted cleanly.
                 let status = if lib_err.is_some() || set_err.is_some() {

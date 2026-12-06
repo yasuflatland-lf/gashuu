@@ -112,7 +112,7 @@ pub(crate) fn wire_open_handlers(
     }
     {
         let weak = ui.as_weak();
-        let adder = adder.clone();
+        let adder = Rc::clone(adder);
         let picked_slot = picked_slot.clone();
         let pending_folder = pending_folder.clone();
         #[cfg(target_arch = "wasm32")]

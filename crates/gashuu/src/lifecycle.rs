@@ -1,8 +1,7 @@
-use crate::CarouselRefresh;
 use crate::{
     cover_loader,
     stores::{LibraryStoreHandle, PersistenceContext},
-    LeavePointService, ViewModeRoute,
+    CarouselRefresh, LeavePointService, ViewModeRoute,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{
