@@ -5,6 +5,7 @@
 - Amendment (2026-11-23): Set the capacity floor to `2 * radius + 2` to hold the prefetch window and a double spread (F12). Corrected the resident memory bound (F10).
 - Amendment (2026-12-05): Derive the default byte budget as `CacheConfig::default_max_bytes(radius)`, 256 MiB at the default radius. Window residency is what matters; re-decoding takes about 10 to 20 ms off the UI thread.
 - Amendment (2026-12-06): In-flight prefetch is capped at radius pages across all running prefetches, nearest first. Only the latest prefetch request promotes pages; an older request's pages enter at the LRU end without evicting anything (FD-07, FD-08).
+- Amendment (2026-12-06): When a decoded page is so large that the prefetch window exceeds the byte budget, prefetch can evict the next page and decode pages it then drops. Eviction remains LRU; this is accepted (FC-05, T-01, T-02).
 - Related: [ADR-0001](0001-gui-framework-slint.md) (native memory control), [ADR-0004](0004-archive-abstraction-and-extraction.md) (`PageSource`)
 
 ## Context

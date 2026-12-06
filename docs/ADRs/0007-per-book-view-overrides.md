@@ -232,3 +232,9 @@ of which controls the user touched.
   still emits no `overrides` key.
 - Existing full four-field overrides require no migration and receive no load-time rewrite. They
   narrow naturally to the fields that differ from global on their next leave point.
+
+### Sub-amendment 2026-12-06: opening and closing the Library dialog may move the bookmark (FC-03)
+
+When an open book's spread or cover mode differs from the global mode, entering the Library, opening Settings, and closing it without changes re-normalizes the runtime position under the global layout and then the book's layout. The runtime leading page can move back by up to two pages. The saved bookmark also follows the final-page rule: when the spread contains the last page, the last page is saved. Consequently, the bookmark can move back further. For example, in a six-page book in double-page mode with a paired cover for the book and a standalone cover globally, the Library leave saves page 6 on the last spread (pages 5–6). Opening Settings moves the leading page from 5 to 4; closing Settings restores the paired layout and moves it to 3. Dialog close itself does not write the position back; a later position-writing leave point, such as exiting, saves page 3, three pages back.
+
+This is accepted and is not a target of any issue. The view-mode anchor rule (#844) may change it incidentally; if it does, a later docs edit updates this note.

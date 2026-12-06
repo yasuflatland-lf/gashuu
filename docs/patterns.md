@@ -82,6 +82,8 @@ adapter renames the file as `<name>.corrupt-<now_secs>` without reading or parsi
 settings repair returns immediately when `stored_text` reports that the blob is absent. Before
 quarantine was added, the startup repair could overwrite a file that failed to load with defaults.
 
+The accepted exception is a failed quarantine: startup still uses defaults, and repair or later saves may overwrite the original, including a future-schema file. See the [ADR-0005 startup amendment](ADRs/0005-settings-persistence.md#amendment-2026-12-06-startup-is-always-fail-safe-fd-05-fd-06).
+
 `Settings::normalize` stamps `SETTINGS_VERSION` on save — the `version` field is a schema label OWNED BY THE BINARY, never echoed back from disk — restoring the symmetry `Library::to_json` already had via `LibraryDocument`. `normalize ∘ normalize = normalize` still holds (an assignment is a projection). `SETTINGS_VERSION` and `LIBRARY_VERSION` both stay `1`; no migration step was added.
 
 ### Enforce read-path invariants on load, but only the ones with no valid alternative
@@ -447,6 +449,8 @@ Each `EntryMeta.seq_index` is the 0-based position in the FULL sequential header
 ### RAR per-entry listing error = TRUNCATE (a distinct signal), NOT a counted skip, NOT interior-skip, NOT whole-archive hard-fail
 
 `unrar`'s `List` iterator is NON-RESUMABLE: after any per-entry error it sets `damaged` and yields `None` forever, so (unlike `ZipSource`'s random-access `by_index` skip+count of an INTERIOR entry) RAR can only drop the TRAILING remainder. The open loop therefore does `Err => { truncated = true; break; }` — the `break` stays, but the error arm sets a flag and does **not** increment `skipped`.
+
+Truncation before the first image leaves zero pages and is `EmptyBook`; see the [ADR-0009 amendment](ADRs/0009-reject-empty-books.md#amendment-2026-12-06-clean-open-means-the-container-opened-fd-01-fd-02-and-cover-time-removal-keeps-the-viewer-u-47).
 
 **The two signals are independent and must never be conflated.** `skipped_count()` counts individual entries dropped from an otherwise COMPLETE listing; `listing_truncated()` says the listing was CUT SHORT, so an unknown number of later pages are missing. Counting the truncation as "1 skipped entry" was meaningless: the listing stopped, so the true number of lost entries is unknowable — reporting `1` was a number the code could not justify. `listing_truncated` is a defaulted trait method on `PageSource` (`false`), so `FolderSource`/`ZipSource` — whose walks are resumable — are unaffected, and the contrast with `zip.rs`'s `continue`-based INTERIOR skip stands: that is genuinely a per-entry skip and must NOT gain a truncation flag.
 
