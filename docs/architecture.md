@@ -394,8 +394,9 @@ or `ViewOverride::resolve(ResolvedView) -> ResolvedView` (the single definition 
 write-back (`Some` only for fields that differ from global), with the round-trip invariant
 `differences_from(view, global).resolve(global) == view`. Re-exported from the crate root
 (`pub use view_override::{ResolvedView, ViewOverride}`).
-The UI installs this view through `RuntimeView::apply`. See [ADR-0007](ADRs/0007-per-book-view-overrides.md) for the design
-decision and [patterns.md](patterns.md) ("Partial/total override pair") for the value-object flavor.
+The UI installs this view through `RuntimeView::apply`. See
+[ADR-0007](ADRs/0007-per-book-view-overrides.md) for the design decision and
+[patterns.md](patterns.md) ("Partial/total override pair") for the value-object flavor.
 
 ### Library aggregate
 
@@ -781,15 +782,15 @@ save-injection seam used by `OpenBookUseCase` and exit staging; `persist` suppli
 stored `LibraryStoreHandle` for production handler calls.
 
 `LeavePointService::persist(route)` is the ONE leave-point persistence chokepoint. The service owns
-the state, runtime view, dialog session, settings, library, and store handles once; `persist` delegates
-to `persist_with` by injecting `save_library(&library_store, …)`. The transaction stages the
-applicable position write-back, delegates view-mode routing
+the state, runtime view, dialog session, settings, library, and store handles once; `persist`
+delegates to `persist_with` by injecting `save_library(&library_store, …)`. The transaction stages
+the applicable position write-back, delegates view-mode routing
 to `stage_view_modes_to_sink`, and saves the library at most once. `stage_view_modes_to_sink`'s
 `match route` selects the sink: `DialogClosedOnLibrary` → global reconcile;
 `DialogClosedOnViewer` / `LeaveViewer` / `OpenDifferentBook` → per-book write-back; `AppExit` →
-per-book write-back first, then a global reconcile when `RuntimeView::has_open_book` is false. `Suspend` uses the
-same view-mode sinks when no dialog is open. With an active dialog, suspend writes back the reading
-position and preserves the dialog session and its unconfirmed edits
+per-book write-back first, then a global reconcile when `RuntimeView::has_open_book` is false.
+`Suspend` uses the same view-mode sinks when no dialog is open. With an active dialog, suspend
+writes back the reading position and preserves the dialog session and its unconfirmed edits
 ([issue #664](https://github.com/yasuflatland-lf/gashuu/issues/664)).
 The global sink runs on Library-dialog close and when no book is open at exit or dialog-free
 suspend. Both the global sink and a Library-scope `DialogSession::end` use

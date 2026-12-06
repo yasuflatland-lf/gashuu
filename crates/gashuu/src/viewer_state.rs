@@ -379,7 +379,8 @@ impl ViewerState {
         true
     }
 
-    /// Change both spread modes with one normalization of the reading page.
+    /// Set the reading direction, then the spread and cover modes with one
+    /// normalization of the reading page.
     pub(crate) fn set_layout_modes(
         &mut self,
         direction: ReadingDirection,
