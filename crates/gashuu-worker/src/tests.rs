@@ -847,50 +847,6 @@ fn import_names_are_safe_and_keep_the_archive_extension() {
 }
 
 #[test]
-fn sanitise_truncated_name_without_extension_has_no_trailing_whitespace() {
-    use crate::import::sanitise_upload_name;
-
-    let out = sanitise_upload_name(&"a ".repeat(65));
-    assert!(out.len() <= 120);
-    assert!(!out.ends_with(char::is_whitespace));
-    assert_eq!(sanitise_upload_name(&out), out);
-}
-
-#[test]
-fn sanitise_truncated_stem_with_extension_has_no_trailing_whitespace() {
-    use crate::import::sanitise_upload_name;
-
-    let out = sanitise_upload_name(&format!("{}.cbz", "a ".repeat(100)));
-    let stem = out.strip_suffix(".cbz").unwrap();
-    assert!(out.len() <= 120);
-    assert!(!stem.ends_with(char::is_whitespace));
-    assert_eq!(sanitise_upload_name(&out), out);
-}
-
-#[test]
-fn sanitise_upload_name_is_idempotent_on_existing_cases() {
-    use crate::import::sanitise_upload_name;
-
-    for (raw, _) in upload_name_cases() {
-        let out = sanitise_upload_name(&raw);
-        assert_eq!(sanitise_upload_name(&out), out, "{raw:?}");
-    }
-}
-
-#[test]
-fn sanitised_name_parses_as_a_stored_book_id() {
-    use crate::import::sanitise_upload_name;
-
-    let uuid = "6b7463ec-32e1-4ba7-99e0-88df6ac5f568";
-    let cases = upload_name_cases().into_iter().map(|(raw, _)| raw);
-    for raw in cases.chain(["a ".repeat(65), format!("{}.cbz", "a ".repeat(100))]) {
-        let out = sanitise_upload_name(&raw);
-        let id = BookId::for_stored_book(uuid, &out).unwrap();
-        assert!(id.stored_book().is_some(), "{id:?}");
-    }
-}
-
-#[test]
 fn upload_titles_follow_the_desktop_file_rule() {
     use crate::import::upload_title;
     assert_eq!(upload_title("One Piece 01.cbz"), "One Piece 01");
@@ -915,6 +871,54 @@ fn quota_preflight_accounts_for_usage_and_unknown_estimates() {
 mod props {
     use super::*;
     use proptest::prelude::*;
+
+    fn upload_name() -> impl Strategy<Value = String> {
+        prop_oneof![
+            ".{0,160}",
+            r"[a-zA-Z0-9./\\ \x00-\x1f]{0,150}",
+            "(本|é|a| ){0,100}\\.(cbz|zip|CBZ)",
+            "(a ){61,110}(\\.cbz)?",
+            proptest::sample::select(upload_name_cases().map(|(raw, _)| raw).to_vec()),
+        ]
+    }
+
+    proptest! {
+        /// Sanitising produces a stable stored basename with a title and no trailing whitespace.
+        #[test]
+        fn prop_sanitised_upload_name_is_a_valid_stable_basename(raw in upload_name()) {
+            use crate::import::{sanitise_upload_name, upload_title};
+            let name = sanitise_upload_name(&raw);
+            prop_assert!(!name.is_empty() && name.len() <= 120);
+            prop_assert_eq!(sanitise_upload_name(&name), &*name);
+            let id = BookId::new(format!("books/0123/{name}"));
+            prop_assert!(id.stored_book().is_some());
+            prop_assert!(!upload_title(&name).is_empty());
+            prop_assert!(!name.ends_with(char::is_whitespace));
+            if let Some((stem, _)) = name.rsplit_once('.').filter(|(_, ext)| {
+                ["cbz", "zip", "cbr", "rar"].iter().any(|e| ext.eq_ignore_ascii_case(e))
+            })
+            {
+                prop_assert!(!stem.ends_with(char::is_whitespace));
+            }
+        }
+
+        /// Short safe archive names retain both their stem and their extension verbatim.
+        #[test]
+        fn prop_short_archive_name_keeps_extension(stem in "[A-Za-z0-9_-]{2,52}", ext in "(cbz|zip|CBZ)") {
+            let name = format!("{stem}.{ext}");
+            prop_assert_eq!(crate::import::sanitise_upload_name(&name), name);
+        }
+
+        /// Fingerprint samples cover both ends, each up to one MiB.
+        #[test]
+        fn prop_head_tail_ranges_cover_both_ends(size in prop_oneof![0u64..4_000_000, Just(u64::MAX), (1u64 << 20) - 2..=(1u64 << 20) + 2]) {
+            let (head, tail) = crate::lifecycle::head_tail_ranges(size);
+            let n = size.min(1 << 20);
+            prop_assert_eq!(head, 0..n);
+            prop_assert_eq!(tail.end, size);
+            prop_assert_eq!(tail.end.checked_sub(tail.start), Some(n));
+        }
+    }
 
     proptest! {
         /// Quota checks always return, and if an upload fits, any smaller upload fits under the same estimates.
@@ -1110,16 +1114,8 @@ fn failed_cover_write_does_not_prevent_reply() {
 }
 
 #[test]
-fn upload_fingerprint_and_ranges() {
-    use crate::lifecycle::head_tail_ranges;
+fn content_key_is_the_sha256_of_size_head_and_tail() {
     use sha2::{Digest, Sha256};
-    let m = 1u64 << 20;
-    for size in [0, 1, m, m + m / 2, 2 * m, 2 * m + 1, 300 * m] {
-        assert_eq!(
-            head_tail_ranges(size),
-            (0..size.min(m), size.saturating_sub(m)..size)
-        );
-    }
     let key = ContentKey::of_samples(3, b"abc", b"abc");
     let expected = Sha256::digest([&3u64.to_le_bytes()[..], b"abc", b"abc"].concat());
     assert_eq!(

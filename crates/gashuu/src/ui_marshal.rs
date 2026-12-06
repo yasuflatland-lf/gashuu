@@ -211,59 +211,6 @@ mod tests {
         );
     }
 
-    proptest! {
-        #[test]
-        fn generation_tickets_match_the_current_slot(
-            ops in proptest::collection::vec(
-                prop_oneof![
-                    Just(GenerationOp::Begin),
-                    (0usize..40, any::<u32>()).prop_map(|(index, value)| GenerationOp::Deliver(index, value)),
-                    (0usize..40).prop_map(GenerationOp::Take),
-                ],
-                0..=39,
-            ),
-        ) {
-            let generation = Generation::<Option<u32>>::new();
-            let mut tickets = Vec::new();
-            let mut latest = None;
-            for op in std::iter::once(GenerationOp::Begin).chain(ops) {
-                match op {
-                    GenerationOp::Begin => {
-                        tickets.push(generation.begin());
-                        prop_assert_eq!(tickets.last().unwrap().epoch().get(), 1 + tickets.len() as u32);
-                        latest = None;
-                    }
-                    GenerationOp::Deliver(index, value) => {
-                        let index = tickets.len() - 1 - index % tickets.len();
-                        let current = index + 1 == tickets.len();
-                        let mut called = false;
-                        let delivered = tickets[index].deliver(|slot| {
-                            called = true;
-                            *slot = Some(value);
-                        });
-                        prop_assert_eq!(delivered, current);
-                        prop_assert_eq!(called, current);
-                        if current {
-                            latest = Some(value);
-                        }
-                    }
-                    GenerationOp::Take(index) => {
-                        let index = tickets.len() - 1 - index % tickets.len();
-                        let epoch = tickets[index].epoch();
-                        let current = index + 1 == tickets.len();
-                        // The current generation still exists after a take, with an empty slot.
-                        let expected = if current { Some(latest.take()) } else { None };
-                        prop_assert_eq!(generation.take(epoch), expected);
-                        if current {
-                            prop_assert_eq!(generation.take(epoch), Some(None));
-                        }
-                    }
-                }
-            }
-            prop_assert_eq!(generation.take(tickets.last().unwrap().epoch()), Some(latest));
-        }
-    }
-
     #[test]
     fn from_slint_rejects_zero_and_negative() {
         for raw in [0, -1, i32::MIN] {
@@ -312,6 +259,60 @@ mod tests {
 
     mod props {
         use super::*;
+
+        proptest! {
+            /// Only the current generation ticket can deliver or take a value.
+            #[test]
+            fn prop_generation_tickets_match_the_current_slot(
+                ops in proptest::collection::vec(
+                    prop_oneof![
+                        Just(GenerationOp::Begin),
+                        (0usize..40, any::<u32>()).prop_map(|(index, value)| GenerationOp::Deliver(index, value)),
+                        (0usize..40).prop_map(GenerationOp::Take),
+                    ],
+                    0..=39,
+                ),
+            ) {
+                let generation = Generation::<Option<u32>>::new();
+                let mut tickets = Vec::new();
+                let mut latest = None;
+                for op in std::iter::once(GenerationOp::Begin).chain(ops) {
+                    match op {
+                        GenerationOp::Begin => {
+                            tickets.push(generation.begin());
+                            prop_assert_eq!(tickets.last().unwrap().epoch().get(), 1 + tickets.len() as u32);
+                            latest = None;
+                        }
+                        GenerationOp::Deliver(index, value) => {
+                            let index = tickets.len() - 1 - index % tickets.len();
+                            let current = index + 1 == tickets.len();
+                            let mut called = false;
+                            let delivered = tickets[index].deliver(|slot| {
+                                called = true;
+                                *slot = Some(value);
+                            });
+                            prop_assert_eq!(delivered, current);
+                            prop_assert_eq!(called, current);
+                            if current {
+                                latest = Some(value);
+                            }
+                        }
+                        GenerationOp::Take(index) => {
+                            let index = tickets.len() - 1 - index % tickets.len();
+                            let epoch = tickets[index].epoch();
+                            let current = index + 1 == tickets.len();
+                            // The current generation still exists after a take, with an empty slot.
+                            let expected = if current { Some(latest.take()) } else { None };
+                            prop_assert_eq!(generation.take(epoch), expected);
+                            if current {
+                                prop_assert_eq!(generation.take(epoch), Some(None));
+                            }
+                        }
+                    }
+                }
+                prop_assert_eq!(generation.take(tickets.last().unwrap().epoch()), Some(latest));
+            }
+        }
 
         proptest! {
             /// Every positive Slint `int` is a valid epoch and round-trips unchanged.

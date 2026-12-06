@@ -477,43 +477,48 @@ mod tests {
         );
     }
 
-    proptest::proptest! {
-        #[test]
-        fn record_page_counts_updates_only_added_ids_with_probed_counts(
-            books in proptest::collection::vec((
-                proptest::num::u32::ANY,
-                proptest::bool::ANY,
-                proptest::option::of(1usize..10),
-                proptest::option::of(10usize..50),
-            ), 0..=12),
-        ) {
-            let mut library = Library::new();
-            let mut added = Vec::new();
-            let mut counts = HashMap::new();
-            let mut expected = Vec::new();
-            for (index, (order, is_added, previous, probed)) in books.into_iter().enumerate() {
-                let id = BookId::new(format!("/manga/{index}.cbz"));
-                assert!(library.add(id.clone(), format!("Book {index}")).is_some());
-                let previous = previous.and_then(PageCount::new);
-                let probed = probed.and_then(PageCount::new);
-                if let Some(count) = previous {
-                    assert!(library.set_page_count(&id, count));
-                }
-                if is_added {
-                    added.push((order, id.clone()));
-                }
-                if let Some(count) = probed {
-                    counts.insert(id.clone(), count);
-                }
-                expected.push((id, if is_added { probed.or(previous) } else { previous }));
-            }
-            added.sort_unstable_by_key(|(order, _)| *order);
-            let added: Vec<_> = added.into_iter().map(|(_, id)| id).collect();
+    mod props {
+        use super::*;
 
-            record_page_counts(&mut library, &added, &counts);
+        proptest::proptest! {
+            /// Only newly added books with a probed page count receive an update.
+            #[test]
+            fn prop_record_page_counts_updates_only_added_ids_with_probed_counts(
+                books in proptest::collection::vec((
+                    proptest::num::u32::ANY,
+                    proptest::bool::ANY,
+                    proptest::option::of(1usize..10),
+                    proptest::option::of(10usize..50),
+                ), 0..=12),
+            ) {
+                let mut library = Library::new();
+                let mut added = Vec::new();
+                let mut counts = HashMap::new();
+                let mut expected = Vec::new();
+                for (index, (order, is_added, previous, probed)) in books.into_iter().enumerate() {
+                    let id = BookId::new(format!("/manga/{index}.cbz"));
+                    assert!(library.add(id.clone(), format!("Book {index}")).is_some());
+                    let previous = previous.and_then(PageCount::new);
+                    let probed = probed.and_then(PageCount::new);
+                    if let Some(count) = previous {
+                        assert!(library.set_page_count(&id, count));
+                    }
+                    if is_added {
+                        added.push((order, id.clone()));
+                    }
+                    if let Some(count) = probed {
+                        counts.insert(id.clone(), count);
+                    }
+                    expected.push((id, if is_added { probed.or(previous) } else { previous }));
+                }
+                added.sort_unstable_by_key(|(order, _)| *order);
+                let added: Vec<_> = added.into_iter().map(|(_, id)| id).collect();
 
-            for (id, count) in expected {
-                proptest::prop_assert_eq!(library.book(&id).unwrap().progress().total(), count, "{}", id);
+                record_page_counts(&mut library, &added, &counts);
+
+                for (id, count) in expected {
+                    proptest::prop_assert_eq!(library.book(&id).unwrap().progress().total(), count, "{}", id);
+                }
             }
         }
     }

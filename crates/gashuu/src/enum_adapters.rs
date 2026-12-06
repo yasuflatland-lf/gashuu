@@ -195,41 +195,6 @@ mod tests {
     }
 
     #[test]
-    fn reading_direction_index_round_trips() {
-        for d in [ReadingDirection::Ltr, ReadingDirection::Rtl] {
-            assert_eq!(index_to_reading_direction(reading_direction_to_index(d)), d);
-        }
-    }
-
-    #[test]
-    fn spread_mode_index_round_trips() {
-        for m in [SpreadMode::Single, SpreadMode::Double, SpreadMode::Auto] {
-            assert_eq!(index_to_spread_mode(spread_mode_to_index(m)), m);
-        }
-    }
-
-    #[test]
-    fn cover_mode_index_round_trips() {
-        for m in [CoverMode::Standalone, CoverMode::Paired] {
-            assert_eq!(index_to_cover_mode(cover_mode_to_index(m)), m);
-        }
-    }
-
-    #[test]
-    fn fit_mode_index_round_trips() {
-        for m in [FitMode::Whole, FitMode::Width, FitMode::Actual] {
-            assert_eq!(index_to_fit_mode(fit_mode_to_index(m)), m);
-        }
-    }
-
-    #[test]
-    fn language_index_round_trips() {
-        for l in [Language::En, Language::Ja] {
-            assert_eq!(index_to_language(language_to_index(l)), l);
-        }
-    }
-
-    #[test]
     fn out_of_range_indices_clamp_to_first_variant() {
         for bad in [-1, 3, 99, i32::MIN, i32::MAX] {
             assert_eq!(index_to_reading_direction(bad), ReadingDirection::Ltr);
@@ -237,6 +202,38 @@ mod tests {
             assert_eq!(index_to_cover_mode(bad), CoverMode::Standalone);
             assert_eq!(index_to_fit_mode(bad), FitMode::Whole);
             assert_eq!(index_to_language(bad), Language::En);
+        }
+    }
+
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn check_indices<T: Copy + std::fmt::Debug + PartialEq>(
+            variants: &[T],
+            encode: fn(T) -> i32,
+            decode: fn(i32) -> T,
+            index: i32,
+        ) -> Result<(), TestCaseError> {
+            for (position, &variant) in variants.iter().enumerate() {
+                prop_assert_eq!(encode(variant), position as i32);
+                prop_assert_eq!(decode(position as i32), variant);
+            }
+            let expected = variants.get(index as usize).unwrap_or(&variants[0]);
+            prop_assert_eq!(decode(index), *expected);
+            Ok(())
+        }
+
+        proptest! {
+            /// Combo indices identify distinct variants in order and unknown indices select the first.
+            #[test]
+            fn prop_index_decodes_to_the_variant_at_that_index_else_the_first(i in any::<i32>()) {
+                check_indices(&[ReadingDirection::Ltr, ReadingDirection::Rtl], reading_direction_to_index, index_to_reading_direction, i)?;
+                check_indices(&[SpreadMode::Single, SpreadMode::Double, SpreadMode::Auto], spread_mode_to_index, index_to_spread_mode, i)?;
+                check_indices(&[CoverMode::Standalone, CoverMode::Paired], cover_mode_to_index, index_to_cover_mode, i)?;
+                check_indices(&[FitMode::Whole, FitMode::Width, FitMode::Actual], fit_mode_to_index, index_to_fit_mode, i)?;
+                check_indices(&[Language::En, Language::Ja], language_to_index, index_to_language, i)?;
+            }
         }
     }
 }
