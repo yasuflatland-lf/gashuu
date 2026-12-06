@@ -757,7 +757,7 @@ persists the outgoing book's position and view overrides. A failed open preserve
 session. On success it installs the canonical identity, closes the superseded session and
 clears the settings dialog's pending inherit intent.
 
-An empty book goes through the shared removal, save and cover-purge transaction. The use case
+An empty book goes through the shared transaction in `empty_book.rs`. The use case
 then closes its session and returns `EmptyBookRejected` before recording a recent or registering
 the book (ADR-0009). For a nonempty book it records the requested location when tracking is enabled,
 registers the canonical ID and page count, applies the resolved view, jumps to the resume page,
@@ -787,7 +787,7 @@ data and touches no Slint; the UI tail lives in `carousel_refresh::finalize_remo
   (success only; `SaveFailed` preserves it so the user can retry). Returns
   `RemoveOutcome::NoSelection` (empty selection guard), `RemoveOutcome::SaveFailed { error }` (shelf
   rolled back byte-identically via `Library::restore`; selection preserved), or
-  `RemoveOutcome::Removed { n, closed_open_book }`. The caller (`handlers/library.rs`'s
+  `RemoveOutcome::Removed { n, closed_open_book }`. The caller (`handlers/selection.rs`'s
   `wire_selection_handlers`) hands the outcome to `carousel_refresh::finalize_remove`, which rebuilds
   the carousel, clamps the focused index, invokes the presenter to clear the viewer when
   `closed_open_book`, and composes the status line.
@@ -797,13 +797,29 @@ data and touches no Slint; the UI tail lives in `carousel_refresh::finalize_remo
   books and bookmark makes serialization byte-identical after rollback.
 - `removed_contains_open(open_book, removed) -> bool` — pure decision helper: whether the currently
   open book is among the removed IDs.
-- `confirm_delete_content(loader, selection, search, library, open_book) -> ConfirmDeleteContent`
-  — pure (no I/O, no Slint) builder for the confirm dialog body: title with total count, up to 10
-  book titles in ID order, an overflow line when count > 10, a line for books selected outside the
-  current search, and a warning
-  when the open book is selected. The struct (`title`, `body_lines`, `info`, `warning`) holds
-  fully localized strings — each field is resolved via `i18n::dynamic` inside the builder and is
-  display-ready.
+- `confirm_delete_model` counts the full selection and collects up to ten resolvable titles
+  in selection order. It also reports the overflow count, how many selected books are outside
+  the search, and whether the selection includes the open book. The selection handler formats
+  these values for the confirmation dialog.
+
+### empty_book
+
+`remove_empty_book` captures the display title, removes the library entry, saves the library
+and purges storage for the removed book. Both open-time rejection and cover-time detection
+use the returned `EmptyBookOutcome`. Only the open path closes its viewer session.
+
+### clear_history
+
+`ClearReadingHistoryUseCase` clears the library and recent sources, attempts each save
+independently, and cancels any active import. A successful library save permits an importer
+sweep and thumbnail cleanup. It then resets the search and selection. The settings handler
+uses `ClearOutcome` to update the carousel, import progress and dialog status.
+
+### reset_overrides
+
+`ResetOverridesUseCase` clears the open book's override and saves the library when a book
+is open. It always resets the dialog session to the global view. The settings handler
+refreshes the viewer and mode indices before reporting any save error from `ResetOutcome`.
 
 ### view-mode persistence seam (`view_sync.rs`)
 
@@ -866,7 +882,7 @@ not name.
   from both close-handler branches, exit persistence before `AppExit`, and `on_open_finalize`
   before `apply_opened`. The latter two live inside window-bound code, so each is paired with its
   leave point in one window-free function — `lifecycle::stage_exit_state` and
-  `handlers/library.rs::end_session_and_apply_opened` — which is what the regression tests call.
+  `handlers/open.rs::end_session_and_apply_opened` — which is what the regression tests call.
 - `inherit_pending(current) -> bool` is
   `pending_inherit == Some(current)`, so any runtime mode change disables the guard without a
   setter-side clear; returning to the exact reset view deliberately re-arms it.
@@ -958,7 +974,7 @@ separate, composable concern:
 - `all_visible_selected(&selection, search, library) -> bool` — whether every visible book is
   selected (`false` for an empty projection); drives the Select-all toggle direction.
 - `visible_selected_count(&selection, search, library) -> usize` — how many selected IDs appear in
-  the current visible projection (the toolbar's "N outside search" indicator and `confirm_delete_content`).
+  the current visible projection (the toolbar's "N outside search" indicator and `confirm_delete_model`).
 
 All four share a private `visible_paths(search, library)` join and are headlessly unit-tested in-module.
 
@@ -1043,12 +1059,15 @@ viewer updates, `CarouselRefresh` for library projection and refresh, and
 `PersistenceContext` for saves and leave points. See the
 [Wiring contexts convention](conventions.md#wiring-contexts).
 
-- **`handlers/library.rs`**: `wire_open_handlers` (add-books,
-  add-folder), `wire_carousel_handlers` (carousel search/open/continue-reading/move/back),
-  `wire_selection_handlers` (toggle/cover-click/select-all/exit selection; bulk-delete confirm +
-  confirm-accepted; empty-book-detected auto-removal). Also constructs the `RemoveBooksUseCase`
-  instance inline (the use case's full collaborator list is only available here) and owns the
-  `on_empty_book_detected` UI thread handler.
+- **`handlers/add.rs`** wires file and folder picks, import progress and batch completion
+  through `wire_add_handlers`. It formats web picker notices.
+- **`handlers/open.rs`** wires open, continue-reading and open completion through
+  `wire_open_book_handlers`. It closes an active settings session before applying the new book.
+- **`handlers/carousel.rs`** wires library search, carousel movement and back navigation
+  through `wire_carousel_handlers`.
+- **`handlers/selection.rs`** wires selection, delete confirmation and cover-time empty-book
+  removal through `wire_selection_handlers`. Open and selection callbacks resolve visible
+  rows through `handlers::resolve_visible_or_warn`.
 - **`handlers/settings.rs`**: `wire_settings_handlers` (settings dialog open/close, shortcuts
   overlay open/close, reset-overrides),
   `wire_view_mode_handlers` (view-mode setter callbacks — reading direction, spread, cover, fit,
