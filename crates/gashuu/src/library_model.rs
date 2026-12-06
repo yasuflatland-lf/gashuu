@@ -328,6 +328,12 @@ mod tests {
         use proptest::prelude::*;
         use std::collections::BTreeSet;
 
+        #[derive(Debug)]
+        enum SearchOp {
+            SetQuery(String),
+            ForceVisible(Vec<usize>),
+        }
+
         proptest! {
             /// Page counts stay nonnegative and saturate at the largest value the UI can display.
             #[test]
@@ -338,15 +344,7 @@ mod tests {
                 prop_assert_eq!(i64::from(clamped), expected);
                 prop_assert!(clamped >= 0);
             }
-        }
 
-        #[derive(Debug)]
-        enum SearchOp {
-            SetQuery(String),
-            ForceVisible(Vec<usize>),
-        }
-
-        proptest! {
             /// The search projection includes query matches and forced books in library order.
             #[test]
             fn prop_search_projection_matches_query_union_forced_ids_in_library_order(
