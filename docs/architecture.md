@@ -174,14 +174,14 @@ propagates read and decode errors. It returns
 implementation, `FsThumbStore` in `thumbnail_cache.rs`, fingerprints the
 canonical path in a desktop book ID and the current source mtime. The resulting
 `BookFingerprint` is the FNV-1a state shared by that book's cover and page
-keys. `cache_key` and `page_cache_key` preserve the existing filename recipe.
+keys. `ThumbSlot::file_name` produces the persistent filename for both slots.
 `NullThumbStore` fingerprints the ID's UTF-8 bytes, always misses and reports
 zero removals.
 
 `FsThumbStore` stores files under the platform cache directory in `thumbnails/`.
 It writes QOI images atomically to `<key>.qoi`. A successful read refreshes the
-file's mtime. `prune(max_bytes)` evicts images in ascending (mtime, filename)
-order and reclaims legacy PNGs and stale temporary files. Both `clear` and
+file's mtime. `prune(max_bytes)` uses the shared `PrunePlan` to evict images in
+ascending (mtime, filename) order and reclaims legacy PNGs and stale temporary files. Both `clear` and
 `prune` report the bytes and files actually removed. The UI owns the retention
 limit of 256 MiB in `CoverCachePolicy::DEFAULT`.
 
@@ -218,11 +218,13 @@ Intentionally not `Deserialize` (that would bypass the clamp). See
 
 `SpreadNavigation` is the public entry point for spread navigation. It owns
 `(total, spread_mode, cover_mode, viewport_aspect, index)` and keeps `index` at a valid leading
-page after every mutation. Jumps, next/previous, previews, and resume positions all use the
-same crate-private pairing functions (`spread_at`, `next_leading`, `prev_leading`, and
-`normalize_leading`). The crate-private `SpreadContext` bundles the page count, resolved layout,
-and cover mode for those calls. A `Spread` contains a leading page index and an optional trailing
-index in reading order. Pairing is independent of reading direction and page placement.
+page after every mutation. `set_page_count(Option<NonZeroUsize>)` resets `index` to 0.
+Jumps, next/previous, previews, and resume positions all use the same crate-private pairing
+functions (`spread_at`, `next_leading`, `prev_leading`, and `normalize_leading`). The crate-private
+`SpreadContext` bundles the page count, resolved layout, and cover mode for those calls. On a
+`Spread`, `leading()` and `trailing()` return the leading and optional trailing page indices in
+reading order, `is_double()` reports whether the spread shows two pages, and `contains(page)`
+checks whether it shows that page. Pairing is independent of reading direction and page placement.
 
 `scrub_fraction_to_page(fraction, page_count, direction: ReadingDirection)` maps the on-screen
 scrub position to a raw page index. It reverses the fraction for right-to-left reading before
@@ -853,7 +855,7 @@ keeps the derivation table-testable without a display backend. Each row is built
 `Book::progress()`: 1-based `current = ReadingProgress::current()` (`last_viewed + 1`, saturating);
 `progress = ReadingProgress::fraction()` (position-normalized over `total - 1`; an unknown or
 one-page total → `0.0`, final page and overshoot clamp to `1.0`);
-`total = ReadingProgress::total() -> Option<usize>`. The free derivation no longer lives in `library_model`
+`total = ReadingProgress::total() -> Option<NonZeroUsize>`. The free derivation no longer lives in `library_model`
 — it is centralised in `ReadingProgress` (see core entry below). `available` is derived by an injected predicate, keeping the availability decision outside core. `bookmarked: bool` is a pure derivation computed in
 `carousel_data_for_indices`: `Some(book.id()) == library.last_opened()` — true for at most one row
 (the last-opened book); the `BookmarkRibbon` atom in `CoverCard` shows when this is `true`.
@@ -1112,9 +1114,11 @@ winit event handler and cannot collide with the single `on_winit_window_event` s
 Everything is in physical pixels (matching `gashuu_core::WindowGeometry`). `restore_geometry(ui,
 settings)` is a no-op when nothing was saved; otherwise it arms a zero-delay single-shot timer
 (`arm_apply`) that defers the apply until the lazily-created winit window exists (winit 0.30 creates
-it only after `run()` spins), re-arming up to ~30 ticks. `apply_geometry` always applies the clamped
-size (`WindowGeometry::floored_size`) and applies the saved position only when it still lands on a
-monitor (`is_position_visible`), else centers on the primary monitor (`center_in`).
+it only after `run()` spins), re-arming up to ~30 ticks. Capture and deserialization both use
+`WindowGeometry::new` to discard oversized frames and floor undersized dimensions.
+`WindowGeometry::restore_on` returns the validated size and keeps the saved position when its
+title-bar grab point falls on any monitor. Otherwise it centers the window on the primary monitor,
+or leaves placement to the OS if no monitors are known. `apply_geometry` applies that decision.
 `capture_geometry(ui, &mut settings)` snapshots the live `size()`/`position()` into
 `settings.window` after `run()` returns, or from the relaunch bridge just before the self-update
 `exit(0)`. `monitor_rects` enumerates monitor bounds (primary first) via `with_winit_window`,
@@ -1372,8 +1376,10 @@ startup and after inventory changes; desktop does not construct this status.
 
 ### Web cover persistence
 
-The worker stores QOI covers at `covers/<cover_key>.qoi` in OPFS alongside `books/`.
+The worker stores QOI covers in the OPFS `covers/` directory alongside `books/`,
+using the filename from `ThumbSlot::Cover.file_name(..)`.
 The OPFS bridge preloads cover bytes before dispatch and applies the writes and removals
 queued by the staged `ThumbStore`. Reads and writes are best-effort. At startup, the
-worker prunes the oldest cover files to a 64 MiB budget. A `DeleteBook` request purges
+worker uses the same `PrunePlan` as desktop to prune covers to a 64 MiB budget.
+Only successful removals count toward that budget. A `DeleteBook` request purges
 the carousel cover at `COVER_MAX_SIDE`, the same size the UI requests.
