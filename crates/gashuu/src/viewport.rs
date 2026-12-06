@@ -425,6 +425,27 @@ mod tests {
                 let before = state.offset;
                 state.zoom_step(true);
                 let peak = state.offset;
+                let new_scale = f64::from(state.scale());
+                let displayed = state.displayed();
+                for (anchor, start, peak, size, extent) in [
+                    (cx, before.x, peak.x, displayed.width, viewport.0),
+                    (cy, before.y, peak.y, displayed.height, viewport.1),
+                ] {
+                    let anchor = f64::from(anchor);
+                    let point_before = (anchor - f64::from(start)) / f64::from(scale);
+                    let ideal_offset = anchor - point_before * new_scale;
+                    if size > extent && (f64::from(extent - size)..=0.0).contains(&ideal_offset) {
+                        let point_after = (anchor - f64::from(peak)) / new_scale;
+                        // Allow for f32 rounding in the scale ratio and offset arithmetic.
+                        // The peak offset is rounded at the magnitude of the anchor too,
+                        // so scale the bound by it, not only by the content point.
+                        let magnitude = point_before.abs() + anchor.abs() / new_scale;
+                        let tolerance = 8.0 * f64::from(f32::EPSILON) * magnitude;
+                        prop_assert!((point_after - point_before).abs() <= tolerance,
+                            "center content point moved from {} to {} (tolerance {})",
+                            point_before, point_after, tolerance);
+                    }
+                }
                 state.zoom_step(false);
 
                 // Allow four f32 epsilons of relative error in zoom and scale.
