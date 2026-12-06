@@ -264,8 +264,7 @@ impl LibrarySelectionState {
 mod tests {
     use super::*;
     use crate::book_availability::book_path_exists;
-    use gashuu_core::Library;
-    use gashuu_core::PageCount;
+    use gashuu_core::{Library, PageCount};
     use proptest::{prop_assert_eq, prop_oneof, proptest, strategy::Strategy};
     use std::collections::BTreeSet;
     use std::path::PathBuf;

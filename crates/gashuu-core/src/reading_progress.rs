@@ -91,7 +91,6 @@ impl ReadingProgress {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::PageCount;
 
     fn nz(value: usize) -> Option<PageCount> {
         PageCount::new(value)

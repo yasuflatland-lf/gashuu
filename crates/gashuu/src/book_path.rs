@@ -4,9 +4,7 @@
 //! that the Worker resolves asynchronously.
 
 #[cfg(test)]
-use gashuu_core::PageCount;
-#[cfg(test)]
-use gashuu_core::{ArchiveLoader, ArchivePolicy, PageSource};
+use gashuu_core::{ArchiveLoader, ArchivePolicy, PageCount, PageSource};
 use gashuu_core::{BookId, CoreError};
 use std::path::{Path, PathBuf};
 #[cfg(test)]

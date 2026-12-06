@@ -5,8 +5,7 @@
 
 use crate::reading_progress::ReadingProgress;
 use crate::view_override::ViewOverride;
-use crate::BookId;
-use crate::PageCount;
+use crate::{BookId, PageCount};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};

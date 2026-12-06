@@ -1,5 +1,6 @@
 #[cfg(target_arch = "wasm32")]
 mod input;
+
 use std::path::Path;
 
 pub(crate) fn accept_filter(user_agent: &str, max_touch_points: u32) -> Option<&'static str> {

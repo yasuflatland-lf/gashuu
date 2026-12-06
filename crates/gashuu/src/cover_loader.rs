@@ -18,8 +18,6 @@ use slint::{Model, VecModel};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
-#[cfg(test)]
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::Arc;
 
 /// Cover size for generation and desktop startup cache budget for pruning.
@@ -282,9 +280,9 @@ pub(crate) fn test_window() -> ViewerWindow {
 mod tests {
     use super::*;
     use crate::backend::fake::{Call, FakeBackend};
-    use gashuu_core::CoreError;
-    use gashuu_core::PageCount;
+    use gashuu_core::{CoreError, PageCount};
     use slint::{ComponentHandle, SharedString};
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
     /// The cover-cache policy values are load-bearing for on-disk compatibility:
     /// `max_side` (512) is a cover-key ingredient, so the

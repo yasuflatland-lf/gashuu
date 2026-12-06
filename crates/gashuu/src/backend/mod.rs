@@ -1,8 +1,7 @@
 //! Asynchronous access to books from the UI thread.
 
-use gashuu_core::PageCount;
 use gashuu_core::{
-    ArchiveKind, ArchivePolicy, BookId, CacheConfig, CoreError, DecodedImage, ThumbStore,
+    ArchiveKind, ArchivePolicy, BookId, CacheConfig, CoreError, DecodedImage, PageCount, ThumbStore,
 };
 use std::fmt;
 #[cfg(not(target_arch = "wasm32"))]
