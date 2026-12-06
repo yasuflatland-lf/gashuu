@@ -83,7 +83,7 @@ mod tests {
     use crate::view_modes::{
         CoverMode, FitMode, KeyBindings, Language, ReadingDirection, SpreadMode,
     };
-    use crate::window_geometry::WindowGeometry;
+    use crate::window_geometry::{Rect, WindowGeometry};
     use crate::SETTINGS_VERSION;
 
     fn non_default_settings() -> Settings {
@@ -103,7 +103,7 @@ mod tests {
             recent_sources: vec![PathBuf::from("/a"), PathBuf::from("/b")],
             language: Language::Ja,
             allow_rar_archives: false,
-            window: Some(WindowGeometry {
+            window: WindowGeometry::new(Rect {
                 width: 1024,
                 height: 768,
                 x: 120,

@@ -1,6 +1,7 @@
 use super::*;
 use crate::page_source::PageEntry;
 use std::io::Cursor;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
@@ -9,6 +10,10 @@ fn get(cache: &ImageCache, i: usize) -> Result<Arc<DecodedImage>, CoreError> {
         return Ok(img);
     }
     cache.dispatch_handle().decode_and_cache(i)
+}
+
+fn request(cache: &ImageCache, center: usize, radius: usize) -> PrefetchRequest {
+    cache.inner.request_prefetch(center, radius)
 }
 
 /// A tiny valid 2x3 PNG so reads decode to a real image.
@@ -62,6 +67,7 @@ fn counting(pages: usize) -> (Arc<dyn PageSource>, Arc<AtomicUsize>) {
 struct HookedSource {
     pages: usize,
     hook: OnceLock<Box<dyn Fn(usize) + Send + Sync>>,
+    fail_index: Option<usize>,
 }
 
 impl PageSource for HookedSource {
@@ -73,8 +79,33 @@ impl PageSource for HookedSource {
         if let Some(hook) = self.hook.get() {
             hook(index);
         }
-        Ok(tiny_png())
+        if Some(index) == self.fail_index {
+            Ok(vec![1, 2, 3])
+        } else {
+            Ok(tiny_png())
+        }
     }
+}
+
+fn hooked(pages: usize) -> Arc<HookedSource> {
+    Arc::new(HookedSource {
+        pages,
+        hook: OnceLock::new(),
+        fail_index: None,
+    })
+}
+
+/// Run one prefetch on a one-thread pool so its tasks run in FIFO queue order.
+fn prefetch_on_one_thread(cache: &ImageCache, center: usize, radius: usize) {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap()
+        .install(|| {
+            cache
+                .inner
+                .prefetch_blocking(request(cache, center, radius))
+        });
 }
 
 mod props {
@@ -100,6 +131,51 @@ mod props {
     }
 
     proptest! {
+        /// A stale insertion preserves every page that is already resident.
+        #[test]
+        fn prop_stale_insert_never_evicts_a_resident_page(
+            capacity in 1usize..=8,
+            max_bytes in (1u64..=16).prop_map(|pixels| pixels * 4),
+            entries in proptest::collection::btree_map(
+                0usize..16, (1usize..=4).prop_map(|pixels| pixels * 4), 0..=8,
+            ),
+            start_key in 0usize..16,
+            new_bytes in (1usize..=4).prop_map(|pixels| pixels * 4),
+        ) {
+            let mut cache = store(capacity, max_bytes);
+            for (key, bytes) in entries {
+                cache.put(key, sized_image(bytes));
+            }
+            let residents: Vec<_> = cache.lru.iter().map(|(&key, _)| key).collect();
+            let key = (start_key..16)
+                .chain(0..start_key)
+                .find(|key| !cache.contains(key))
+                .unwrap();
+            cache.put_least_recent(key, sized_image(new_bytes));
+            for resident in residents {
+                prop_assert!(cache.contains(&resident));
+            }
+        }
+
+        /// Prefetch reads as many neighbours as fit in the shared free slots.
+        #[test]
+        fn prop_prefetch_reads_at_most_the_free_radius(
+            (len, center) in (1usize..=60).prop_flat_map(|len| (Just(len), 0..len)),
+            radius in 1usize..=4,
+            k in 0usize..=5,
+        ) {
+            let (source, reads) = counting(len);
+            let cache = ImageCache::new(source, CacheConfig::new(50, radius));
+            let foreign = 1000..1000 + k;
+            cache.inner.in_flight.lock().unwrap().extend(foreign.clone());
+
+            cache.inner.prefetch_blocking(request(&cache, center, radius));
+
+            let neighbours = PrefetchWindow::new(center, radius, len).neighbours();
+            prop_assert_eq!(reads.load(Ordering::SeqCst), radius.saturating_sub(k).min(neighbours.len()));
+            prop_assert_eq!(&*cache.inner.in_flight.lock().unwrap(), &foreign.collect::<HashSet<_>>());
+        }
+
         /// C2-2: Prefetch visits the in-book neighbours in ascending order.
         /// Replaces `prefetch_range_excludes_center_and_clamps_low`,
         /// `prefetch_range_clamps_high_at_last_page`, `prefetch_range_single_page_is_empty`,
@@ -313,6 +389,46 @@ fn dispatch_decode_and_cache_stores_then_get_cached_hits() {
 }
 
 #[test]
+fn slow_foreground_decode_does_not_outrank_a_newer_request() {
+    let source = hooked(6);
+    let cache = ImageCache::new(source.clone(), CacheConfig::new(4, 1));
+    for index in [0, 4, 5] {
+        cache.inner.cache_decoded(index, sized_image(4));
+    }
+
+    let inner = Arc::downgrade(&cache.inner);
+    let newer_generation = Arc::new(OnceLock::new());
+    let recorded = Arc::clone(&newer_generation);
+    assert!(source
+        .hook
+        .set(Box::new(move |index| {
+            if index == 1 {
+                let inner = inner.upgrade().unwrap();
+                let newer = inner.request_prefetch(5, 1);
+                recorded.set(newer.generation).unwrap();
+                inner.prefetch_blocking(newer);
+            }
+        }))
+        .is_ok());
+
+    // The scoped pool joins its worker after the spawned prefetch completes.
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build_scoped(
+            |worker| worker.run(),
+            |pool| pool.install(|| cache.dispatch_handle().decode_and_cache(1).unwrap()),
+        )
+        .unwrap();
+
+    let latest = cache.inner.latest_request.load(Ordering::SeqCst);
+    let displayed_page_cached = cache.inner.cache.lock().unwrap().contains(&4);
+    assert_eq!(
+        (latest, displayed_page_cached),
+        (*newer_generation.get().unwrap(), true)
+    );
+}
+
+#[test]
 fn miss_reads_and_decodes() {
     let (src, reads) = counting(5);
     let cache = ImageCache::new(src, CacheConfig::new(50, 0));
@@ -389,7 +505,7 @@ fn prefetch_skips_pages_already_in_flight() {
         in_flight.insert(1);
         in_flight.insert(2);
     }
-    cache.inner.prefetch_blocking(0, 3); // candidates 1,2,3 -> only 3 is fetched
+    cache.inner.prefetch_blocking(request(&cache, 0, 3)); // candidates 1,2,3 -> only 3 is fetched
     assert_eq!(
         reads.load(Ordering::SeqCst),
         1,
@@ -419,11 +535,80 @@ fn capacity_is_never_exceeded() {
 // ---- prefetch: synchronous core, deterministic ----
 
 #[test]
-fn prefetch_reads_pages_nearest_first() {
-    let source = Arc::new(HookedSource {
-        pages: 100,
-        hook: OnceLock::new(),
-    });
+fn stale_prefetch_completion_keeps_the_displayed_spread() {
+    let (source, _) = counting(6);
+    let cache = ImageCache::new(source, CacheConfig::new(4, 1));
+    for index in [1, 0, 5, 4] {
+        cache.inner.cache_decoded(index, sized_image(4));
+    }
+    let stale = request(&cache, 1, 1);
+    let current = request(&cache, 4, 1);
+    cache.inner.insert_prefetched(stale, 2, sized_image(4));
+    cache.inner.insert_prefetched(current, 3, sized_image(4));
+
+    let store = cache.inner.cache.lock().unwrap();
+    for index in [3, 4, 5, 0] {
+        assert!(store.contains(&index), "page {index} should remain cached");
+    }
+    assert!(!store.contains(&2));
+}
+
+#[test]
+fn stale_prefetch_page_enters_at_the_lru_end() {
+    let (source, _) = counting(10);
+    let cache = ImageCache::new(source, CacheConfig::new(8, 1));
+    cache.inner.cache_decoded(0, sized_image(4));
+    cache.inner.cache_decoded(1, sized_image(4));
+    let stale = request(&cache, 1, 1);
+    let current = request(&cache, 4, 1);
+    cache.inner.cache_decoded(4, sized_image(4));
+
+    for (request, index) in [(stale, 2), (current, 5)] {
+        cache
+            .inner
+            .insert_prefetched(request, index, sized_image(4));
+        let store = cache.inner.cache.lock().unwrap();
+        assert_eq!(store.lru.peek_lru().map(|(&key, _)| key), Some(2));
+        assert_eq!(store.lru.iter().next().map(|(&key, _)| key), Some(4));
+    }
+}
+
+#[test]
+fn stale_request_reserves_and_reads_nothing() {
+    let (source, reads) = counting(10);
+    let cache = ImageCache::new(source, CacheConfig::new(50, 3));
+    let stale = request(&cache, 0, 3);
+    let _current = request(&cache, 5, 3);
+
+    cache.inner.prefetch_blocking(stale);
+
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+    assert!(cache.inner.in_flight.lock().unwrap().is_empty());
+    assert!(cache.inner.cache.lock().unwrap().lru.is_empty());
+}
+
+#[test]
+fn stale_request_with_resident_pages_promotes_nothing() {
+    let (source, reads) = counting(10);
+    let cache = ImageCache::new(source, CacheConfig::new(50, 3));
+    for index in [0, 1, 5] {
+        cache.inner.cache_decoded(index, sized_image(4));
+    }
+    let stale = request(&cache, 0, 3);
+    let _current = request(&cache, 5, 3);
+
+    cache.inner.prefetch_blocking(stale);
+
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+    assert!(cache.inner.in_flight.lock().unwrap().is_empty());
+    let store = cache.inner.cache.lock().unwrap();
+    let order: Vec<_> = store.lru.iter().map(|(&index, _)| index).collect();
+    assert_eq!(order, [5, 1, 0]);
+}
+
+#[test]
+fn prefetch_reserves_at_most_the_radius() {
+    let source = hooked(100);
     let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
     let reads = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&reads);
@@ -432,21 +617,153 @@ fn prefetch_reads_pages_nearest_first() {
         .set(Box::new(move |index| recorded.lock().unwrap().push(index)))
         .is_ok());
 
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap()
-        .install(|| cache.inner.prefetch_blocking(5, 3));
+    prefetch_on_one_thread(&cache, 50, 3);
 
-    assert_eq!(*reads.lock().unwrap(), [6, 4, 7, 3, 8, 2]);
+    assert_eq!(*reads.lock().unwrap(), [51, 49, 52]);
+}
+
+#[test]
+fn overlapping_prefetch_shares_the_radius() {
+    let source = hooked(100);
+    let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
+    let inner = Arc::downgrade(&cache.inner);
+    let observations = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&observations);
+    assert!(source
+        .hook
+        .set(Box::new(move |index| {
+            let inner = inner.upgrade().unwrap();
+            let reserved = inner.in_flight.lock().unwrap().len();
+            let first_read = {
+                let mut observations = recorded.lock().unwrap();
+                observations.push((index, reserved));
+                observations.len() == 1
+            };
+            if first_read {
+                inner.prefetch_blocking(inner.request_prefetch(9, 3));
+            }
+        }))
+        .is_ok());
+
+    prefetch_on_one_thread(&cache, 5, 3);
+
+    let observations = observations.lock().unwrap();
+    let reads: Vec<_> = observations.iter().map(|&(index, _)| index).collect();
+    assert_eq!(reads, [6, 4, 7]);
+    assert_eq!(
+        observations.iter().map(|&(_, reserved)| reserved).max(),
+        Some(3)
+    );
+}
+
+#[test]
+fn finished_task_frees_its_reservation() {
+    let source = hooked(100);
+    let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
+    let inner = Arc::downgrade(&cache.inner);
+    let reads = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&reads);
+    assert!(source
+        .hook
+        .set(Box::new(move |index| {
+            recorded.lock().unwrap().push(index);
+            if index == 4 {
+                assert!(!inner
+                    .upgrade()
+                    .unwrap()
+                    .in_flight
+                    .lock()
+                    .unwrap()
+                    .contains(&6));
+            }
+        }))
+        .is_ok());
+
+    prefetch_on_one_thread(&cache, 5, 3);
+
+    assert_eq!(*reads.lock().unwrap(), [6, 4, 7]);
+}
+
+#[test]
+fn failed_task_frees_its_reservation() {
+    let mut source = hooked(100);
+    Arc::get_mut(&mut source).unwrap().fail_index = Some(6);
+    let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
+    let inner = Arc::downgrade(&cache.inner);
+    assert!(source
+        .hook
+        .set(Box::new(move |index| {
+            if index == 4 {
+                let inner = inner.upgrade().unwrap();
+                let reserved = inner.in_flight.lock().unwrap().contains(&6);
+                assert!(!reserved, "page 6's reservation should be released");
+            }
+        }))
+        .is_ok());
+
+    prefetch_on_one_thread(&cache, 5, 3);
+
+    assert!(cache.get_cached(6).is_none());
+}
+
+#[test]
+fn finished_task_reservation_reused_by_a_newer_request_survives_the_old_guard() {
+    let mut source = hooked(100);
+    Arc::get_mut(&mut source).unwrap().fail_index = Some(6);
+    let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
+    let inner = Arc::downgrade(&cache.inner);
+    assert!(source
+        .hook
+        .set(Box::new(move |index| {
+            if index == 4 {
+                // Simulate a newer request reserving page 6 after its task failed.
+                let inserted = inner.upgrade().unwrap().in_flight.lock().unwrap().insert(6);
+                assert!(inserted);
+            }
+        }))
+        .is_ok());
+
+    prefetch_on_one_thread(&cache, 5, 3);
+
+    assert_eq!(*cache.inner.in_flight.lock().unwrap(), HashSet::from([6]));
+}
+
+#[test]
+fn panicking_prefetch_task_leaves_no_reservation() {
+    let source = hooked(100);
+    let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
+    assert!(source
+        .hook
+        .set(Box::new(|index| {
+            assert_ne!(index, 4, "page 4 read panicked");
+        }))
+        .is_ok());
+
+    let result = catch_unwind(AssertUnwindSafe(|| prefetch_on_one_thread(&cache, 5, 3)));
+
+    assert!(result.is_err());
+    assert!(cache.inner.in_flight.lock().unwrap().is_empty());
+}
+
+#[test]
+fn prefetch_reads_pages_nearest_first() {
+    let source = hooked(100);
+    let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
+    let reads = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&reads);
+    assert!(source
+        .hook
+        .set(Box::new(move |index| recorded.lock().unwrap().push(index)))
+        .is_ok());
+
+    prefetch_on_one_thread(&cache, 5, 3);
+
+    assert_eq!(*reads.lock().unwrap(), [6, 4, 7]);
 }
 
 #[test]
 fn prefetched_page_is_cached_before_the_next_page_is_read() {
-    let source = Arc::new(HookedSource {
-        pages: 100,
-        hook: OnceLock::new(),
-    });
+    let source = hooked(100);
     let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 3));
     let inner = Arc::downgrade(&cache.inner);
     let reads = Arc::new(Mutex::new(Vec::new()));
@@ -468,11 +785,7 @@ fn prefetched_page_is_cached_before_the_next_page_is_read() {
         }))
         .is_ok());
 
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap()
-        .install(|| cache.inner.prefetch_blocking(5, 3));
+    prefetch_on_one_thread(&cache, 5, 3);
 
     let observations: Vec<_> = reads
         .lock()
@@ -480,17 +793,7 @@ fn prefetched_page_is_cached_before_the_next_page_is_read() {
         .iter()
         .map(|&(_, cached)| cached)
         .collect();
-    assert_eq!(
-        observations,
-        [
-            None,
-            Some(true),
-            Some(true),
-            Some(true),
-            Some(true),
-            Some(true)
-        ]
-    );
+    assert_eq!(observations, [None, Some(true), Some(true)]);
 }
 
 #[test]
@@ -499,24 +802,21 @@ fn prefetch_keeps_the_center_most_recently_used() {
     let cache = ImageCache::new(source, CacheConfig::new(8, 3));
     let dispatch = cache.dispatch_handle();
     dispatch.insert_decoded(5, decode(&tiny_png()).unwrap());
-    cache.inner.prefetch_blocking(5, 3);
-    assert_eq!(cache.inner.cache.lock().unwrap().lru.len(), 7);
+    cache.inner.prefetch_blocking(request(&cache, 5, 3));
+    assert_eq!(cache.inner.cache.lock().unwrap().lru.len(), 4);
 
-    for index in [0, 1] {
+    for index in [0, 1, 10, 11, 12] {
         dispatch.insert_decoded(index, decode(&tiny_png()).unwrap());
     }
 
     let store = cache.inner.cache.lock().unwrap();
     assert!(store.contains(&5));
-    assert!(!store.contains(&2));
+    assert!(!store.contains(&7));
 }
 
 #[test]
 fn prefetch_does_not_replace_a_page_cached_during_the_decode() {
-    let source = Arc::new(HookedSource {
-        pages: 100,
-        hook: OnceLock::new(),
-    });
+    let source = hooked(100);
     let cache = ImageCache::new(source.clone(), CacheConfig::new(8, 0));
     let dispatch = Arc::new(cache.dispatch_handle());
     let dispatch_for_hook = Arc::downgrade(&dispatch);
@@ -536,7 +836,7 @@ fn prefetch_does_not_replace_a_page_cached_during_the_decode() {
         }))
         .is_ok());
 
-    cache.inner.prefetch_blocking(5, 3);
+    cache.inner.prefetch_blocking(request(&cache, 5, 3));
 
     assert!(Arc::ptr_eq(
         &cache.get_cached(6).unwrap(),
@@ -550,23 +850,23 @@ fn prefetch_keeps_an_already_cached_next_page() {
     let cache = ImageCache::new(src, CacheConfig::new(6, 2));
     let visit = |center| {
         cache.inner.cache_decoded(center, sized_image(4));
-        cache.inner.prefetch_blocking(center, 2);
+        cache.inner.prefetch_blocking(request(&cache, center, 2));
     };
 
     visit(5);
-    assert!(cache.inner.cache.lock().unwrap().contains(&3));
-    visit(2);
+    assert!(cache.inner.cache.lock().unwrap().contains(&4));
+    visit(3);
     let cache = cache.inner.cache.lock().unwrap();
-    assert!(cache.contains(&3));
-    let window: Vec<_> = cache.lru.iter().take(5).map(|(&key, _)| key).collect();
-    assert_eq!(window, [2, 3, 1, 4, 0]);
+    assert!(cache.contains(&4));
+    let window: Vec<_> = cache.lru.iter().map(|(&key, _)| key).collect();
+    assert_eq!(window, [3, 4, 2, 5, 1, 6]);
 }
 
 #[test]
 fn prefetch_warms_neighbours_in_range() {
     let (src, reads) = counting(10);
     let cache = ImageCache::new(src, CacheConfig::new(50, 3));
-    cache.inner.prefetch_blocking(0, 3); // warms 1, 2, 3
+    cache.inner.prefetch_blocking(request(&cache, 0, 3)); // warms 1, 2, 3
     assert_eq!(reads.load(Ordering::SeqCst), 3);
     let guard = cache.inner.cache.lock().unwrap();
     assert!(guard.contains(&1));
@@ -578,9 +878,9 @@ fn prefetch_warms_neighbours_in_range() {
 fn prefetch_skips_cached_and_clears_in_flight() {
     let (src, reads) = counting(10);
     let cache = ImageCache::new(src, CacheConfig::new(50, 3));
-    cache.inner.prefetch_blocking(0, 3); // reads 1, 2, 3
+    cache.inner.prefetch_blocking(request(&cache, 0, 3)); // reads 1, 2, 3
     assert_eq!(reads.load(Ordering::SeqCst), 3);
-    cache.inner.prefetch_blocking(0, 3); // all cached ⇒ no new reads
+    cache.inner.prefetch_blocking(request(&cache, 0, 3)); // all cached ⇒ no new reads
     assert_eq!(reads.load(Ordering::SeqCst), 3);
     assert!(cache.inner.in_flight.lock().unwrap().is_empty());
 }
@@ -594,7 +894,7 @@ fn prefetch_decode_failure_is_uncached_and_get_surfaces_error() {
         fail_index: Some(2),
     }) as Arc<dyn PageSource>;
     let cache = ImageCache::new(src, CacheConfig::new(50, 3));
-    cache.inner.prefetch_blocking(0, 3); // reads 1, 2, 3; page 2 fails to decode
+    cache.inner.prefetch_blocking(request(&cache, 0, 3)); // reads 1, 2, 3; page 2 fails to decode
     assert!(
         !cache.inner.cache.lock().unwrap().contains(&2),
         "a failed decode must not be cached"
@@ -621,6 +921,39 @@ type PageStore = DecodedLru<usize>;
 
 fn store(capacity: usize, max_bytes: u64) -> PageStore {
     PageStore::new(NonZeroUsize::new(capacity).unwrap(), max_bytes)
+}
+
+#[test]
+fn put_least_recent_drops_the_page_when_the_count_is_full() {
+    let mut cache = store(2, u64::MAX);
+    cache.put(1, sized_image(4));
+    cache.put(2, sized_image(4));
+
+    assert!(!cache.put_least_recent(3, sized_image(4)));
+    assert!(cache.contains(&1));
+    assert!(cache.contains(&2));
+}
+
+#[test]
+fn put_least_recent_evicts_only_itself_over_the_byte_budget() {
+    let mut cache = store(4, 12);
+    cache.put(1, sized_image(4));
+    cache.put(2, sized_image(4));
+
+    assert!(!cache.put_least_recent(3, sized_image(8)));
+    assert!(cache.contains(&1));
+    assert!(cache.contains(&2));
+    assert_eq!(cache.total_bytes, 8);
+}
+
+#[test]
+fn put_least_recent_keeps_an_existing_entry() {
+    let mut cache = store(2, u64::MAX);
+    let original = sized_image(4);
+    cache.put(1, Arc::clone(&original));
+
+    assert!(!cache.put_least_recent(1, sized_image(8)));
+    assert!(Arc::ptr_eq(cache.get(&1).unwrap(), &original));
 }
 
 #[test]

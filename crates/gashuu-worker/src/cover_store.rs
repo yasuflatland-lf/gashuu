@@ -1,30 +1,48 @@
 //! Synchronous staging for the worker's asynchronous OPFS cover storage.
 use gashuu_core::{
-    BookFingerprint, BookId, ClearCacheReport, CoreError, DecodedImage, PruneReport, ThumbSlot,
-    ThumbStore,
+    BookFingerprint, BookId, ClearCacheReport, CoreError, DecodedImage, PruneCandidate, PrunePlan,
+    PruneReport, ThumbSlot, ThumbStore,
 };
-use std::{collections::HashMap, sync::Mutex};
+use std::{cmp::Ordering, collections::HashMap, sync::Mutex};
 
-/// Returns the OPFS file name of a cover in the covers directory.
-pub fn cover_file_name(fp: BookFingerprint, max_side: u32) -> String {
-    format!("{}.qoi", fp.cover_key(max_side))
+/// OPFS File.lastModified milliseconds, including signed zero and NaNs.
+#[derive(Debug, Clone, Copy)]
+pub struct LastModifiedMs(pub f64);
+
+impl PartialEq for LastModifiedMs {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
 }
 
-/// Returns names to delete from `(name, size, last_modified_ms)` entries, oldest
-/// first with name as the tiebreaker, until the total size fits `max_bytes`.
-pub fn plan_cover_prune(files: &[(String, u64, f64)], max_bytes: u64) -> Vec<String> {
-    let mut total: u128 = files.iter().map(|(_, size, _)| u128::from(*size)).sum();
-    let mut sorted: Vec<_> = files.iter().collect();
-    sorted.sort_by(|a, b| a.2.total_cmp(&b.2).then_with(|| a.0.cmp(&b.0)));
-    let mut removed = Vec::new();
-    for (name, size, _) in sorted {
-        if total <= u128::from(max_bytes) {
-            break;
-        }
-        total -= u128::from(*size);
-        removed.push(name.clone());
+impl Eq for LastModifiedMs {}
+
+impl PartialOrd for LastModifiedMs {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
     }
-    removed
+}
+
+impl Ord for LastModifiedMs {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.0.total_cmp(&other.0)
+    }
+}
+
+/// Build the shared eviction plan from an OPFS directory listing.
+pub fn cover_prune_plan(
+    files: Vec<(String, u64, f64)>,
+    max_bytes: u64,
+) -> PrunePlan<String, LastModifiedMs> {
+    let candidates = files
+        .into_iter()
+        .map(|(name, size, time)| PruneCandidate {
+            name,
+            size,
+            modified: LastModifiedMs(time),
+        })
+        .collect();
+    PrunePlan::new(candidates, max_bytes)
 }
 
 #[derive(Default)]
@@ -80,7 +98,7 @@ impl ThumbStore for StagedCoverStore {
             .lock()
             .unwrap()
             .reads
-            .get(&cover_file_name(fp, side))
+            .get(&ThumbSlot::Cover.file_name(fp, side))
             .and_then(|bytes| gashuu_core::decode(bytes).ok())
     }
 
@@ -92,11 +110,10 @@ impl ThumbStore for StagedCoverStore {
         img: &DecodedImage,
     ) -> Result<(), CoreError> {
         if slot == ThumbSlot::Cover {
-            self.0
-                .lock()
-                .unwrap()
-                .writes
-                .push((cover_file_name(fp, side), gashuu_core::encode_qoi(img)?));
+            self.0.lock().unwrap().writes.push((
+                ThumbSlot::Cover.file_name(fp, side),
+                gashuu_core::encode_qoi(img)?,
+            ));
         }
         Ok(())
     }
@@ -104,7 +121,7 @@ impl ThumbStore for StagedCoverStore {
     fn purge_cover(&self, fp: BookFingerprint, sides: &[u32]) -> usize {
         let mut state = self.0.lock().unwrap();
         for side in sides {
-            let name = cover_file_name(fp, *side);
+            let name = ThumbSlot::Cover.file_name(fp, *side);
             state.reads.remove(&name);
             state.writes.retain(|(n, _)| n != &name);
             state.removals.push(name);
