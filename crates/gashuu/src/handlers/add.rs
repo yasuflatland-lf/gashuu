@@ -3,7 +3,7 @@ use crate::{
     backend::BookServices,
     picker::{forget_uploads, BookPicker, PickedBook, UploadHandle},
     stores::PersistenceContext,
-    ui_marshal::with_ui,
+    ui_marshal::{with_ui, Epoch},
     CarouselRefresh, ViewerWindow,
 };
 #[cfg(target_arch = "wasm32")]
@@ -99,7 +99,7 @@ pub(crate) fn wire_add_handlers(
     }
     {
         let weak = ui.as_weak();
-        let adder = adder.clone();
+        let adder = Rc::clone(adder);
         let picked_slot = picked_slot.clone();
         let pending_folder = pending_folder.clone();
         #[cfg(target_arch = "wasm32")]
@@ -184,7 +184,7 @@ pub(crate) fn wire_add_handlers(
         let adder = Rc::clone(adder);
         let carousel = carousel.clone();
         ui.on_add_finalize(move |epoch| {
-            let Some(epoch) = crate::ui_marshal::Epoch::from_slint(epoch) else {
+            let Some(epoch) = Epoch::from_slint(epoch) else {
                 return;
             };
             with_ui(&ui_weak, |ui| {

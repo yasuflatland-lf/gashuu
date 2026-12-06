@@ -6,6 +6,7 @@ use gashuu_web_decode::NativePageDecoder;
 use gashuu_worker::{
     cover_store::StagedCoverStore,
     dispatcher::{Dispatcher, Lane, Reply},
+    lifecycle::ContentKey,
     protocol::{self, ImportedMeta, WireResult, WorkerRequest, WorkerResponse},
     wire_error::WireError,
 };
@@ -54,7 +55,7 @@ impl Inbox {
 
 struct Worker {
     dispatcher: Dispatcher,
-    content_index: Option<HashMap<String, String>>,
+    content_index: Option<HashMap<ContentKey, BookId>>,
     cover_store: Arc<StagedCoverStore>,
 }
 
@@ -149,7 +150,7 @@ async fn drain(
                 }
                 // Covers are always requested at COVER_MAX_SIDE; purge that side.
                 let store = &worker.cover_store;
-                store.purge_book(&BookId::new(&id));
+                store.purge_book(&id);
                 flush_covers(store).await;
             }
             WorkerRequest::ClearCovers => {
@@ -194,7 +195,7 @@ async fn drain(
     }
 }
 
-async fn open_reader(worker: &Dispatcher, id: &str) -> WireResult<Arc<dyn ReadAt>> {
+async fn open_reader(worker: &Dispatcher, id: &BookId) -> WireResult<Arc<dyn ReadAt>> {
     match worker.reader_for(id) {
         Some(reader) => Ok(reader),
         None => opfs::open_book(id)
@@ -255,10 +256,10 @@ async fn import(
         let duplicate = open_reader(&worker.dispatcher, id)
             .await
             .and_then(|reader| {
-                let path = gashuu_worker::book_path::parse(id)?;
-                gashuu_worker::import::probe_upload(&path.name, reader).map(|pages| ImportedMeta {
+                let stored_name = gashuu_worker::wire_error::stored_book(id)?.name();
+                gashuu_worker::import::probe_upload(stored_name, reader).map(|pages| ImportedMeta {
                     id: id.clone(),
-                    title: gashuu_worker::import::upload_title(&path.name),
+                    title: gashuu_worker::import::upload_title(stored_name),
                     page_count: pages.get() as u32,
                     duplicate: true,
                 })
@@ -321,7 +322,7 @@ async fn build_index(
     worker: &mut Dispatcher,
     store: &StagedCoverStore,
     inbox: &RefCell<Inbox>,
-) -> WireResult<HashMap<String, String>> {
+) -> WireResult<HashMap<ContentKey, BookId>> {
     let mut index = HashMap::new();
     let map_error = |e| opfs::map_error("books", e);
     if let Some(dirs) = opfs::BookDirs::open(scope).await.map_err(map_error)? {
@@ -344,7 +345,7 @@ async fn sweep(
     worker: &mut Worker,
     inbox: &RefCell<Inbox>,
     req: gashuu_worker::protocol::ReqId,
-    keep: HashSet<String>,
+    keep: HashSet<BookId>,
     now_ms: Option<f64>,
 ) -> Result<WorkerResponse, JsValue> {
     let mut inventory = gashuu_worker::lifecycle::SweepInventory::default();
@@ -370,11 +371,11 @@ async fn sweep(
             } else {
                 None
             };
-            if !inventory.should_delete(id.as_deref(), modified, &keep, now_ms) {
+            if !inventory.should_delete(id.as_ref(), modified, &keep, now_ms) {
                 continue;
             }
             if id
-                .as_deref()
+                .as_ref()
                 .is_some_and(|id| worker.dispatcher.reader_for(id).is_some())
             {
                 inventory.locked(id);

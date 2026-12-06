@@ -1,18 +1,17 @@
 //! Tracks in-flight spread requests and applies the current target's pages together.
 
 use crate::backend::{BookBackend, SessionId, SpreadPages};
+use crate::page_index;
 use crate::slint_image::to_slint_image;
 use crate::ui_marshal::{ui_done, Epoch, EpochCounter};
 use crate::viewer_presenter::apply_spread_images;
 use crate::ViewerWindow;
-use gashuu_core::DecodedImage;
+use gashuu_core::{DecodedImage, Spread};
 use std::cell::RefCell;
 use std::collections::HashSet;
 #[cfg(not(target_arch = "wasm32"))]
 use std::marker::PhantomData;
 use std::rc::Rc;
-#[cfg(test)]
-use std::sync::Arc;
 
 /// Owns viewer page-decode dispatch bookkeeping.
 ///
@@ -22,17 +21,54 @@ use std::sync::Arc;
 pub struct PageController {
     epoch: EpochCounter,
     dispatched: RefCell<HashSet<usize>>,
-    target: RefCell<Option<SpreadTarget>>,
+    target: RefCell<Option<Spread>>,
     #[cfg(not(target_arch = "wasm32"))]
     _ui_thread: PhantomData<Rc<()>>,
     backend: Rc<dyn BookBackend>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct SpreadTarget {
-    leading_idx: usize,
-    trailing_idx: Option<usize>,
-    single: bool,
+/// Per-page data for a spread in reading order.
+/// The trailing slot exists exactly when the spread is double.
+#[derive(Debug, Clone)]
+pub(crate) struct SpreadSlots<T> {
+    spread: Spread,
+    leading: T,
+    trailing: Option<T>,
+}
+
+impl<T> SpreadSlots<T> {
+    pub(crate) fn new(spread: Spread, mut value: impl FnMut(usize) -> T) -> Self {
+        let leading = value(spread.leading());
+        let trailing = spread.trailing().map(value);
+        Self {
+            spread,
+            leading,
+            trailing,
+        }
+    }
+    pub(crate) fn spread(&self) -> Spread {
+        self.spread
+    }
+    pub(crate) fn is_single(&self) -> bool {
+        !self.spread.is_double()
+    }
+    pub(crate) fn leading(&self) -> (usize, &T) {
+        (self.spread.leading(), &self.leading)
+    }
+    pub(crate) fn trailing(&self) -> Option<(usize, &T)> {
+        self.spread.trailing().zip(self.trailing.as_ref())
+    }
+    pub(crate) fn map<U>(self, mut f: impl FnMut(usize, T) -> U) -> SpreadSlots<U> {
+        SpreadSlots {
+            spread: self.spread,
+            leading: f(self.spread.leading(), self.leading),
+            trailing: self
+                .spread
+                .trailing()
+                .zip(self.trailing)
+                .map(|(i, v)| f(i, v)),
+        }
+    }
 }
 
 impl PageController {
@@ -75,17 +111,7 @@ impl PageController {
 
     /// Set the currently targeted spread, advancing the epoch on a real target
     /// change so late decode marshals from the previous spread are dropped.
-    pub fn set_target(
-        &self,
-        leading_idx: usize,
-        trailing_idx: Option<usize>,
-        single: bool,
-    ) -> Epoch {
-        let next = SpreadTarget {
-            leading_idx,
-            trailing_idx,
-            single,
-        };
+    pub(crate) fn set_target(&self, next: Spread) -> Epoch {
         let mut target = self.target.borrow_mut();
         if target.as_ref() == Some(&next) {
             return self.current_epoch();
@@ -151,22 +177,15 @@ impl PageController {
     }
 
     /// Dispatch an atomic spread decode for any cache-missing slots.
-    pub fn dispatch_spread(
+    pub(crate) fn dispatch_spread(
         &self,
         ui_weak: slint::Weak<ViewerWindow>,
         session: SessionId,
-        request: SpreadDecodeRequest,
+        request: SpreadSlots<bool>,
     ) -> DispatchStatus {
-        let leading_missing = request.leading.missing;
-
-        let status = self.reserve_missing_slots(
-            request.leading.index,
-            leading_missing,
-            request
-                .trailing
-                .as_ref()
-                .map(|slot| (slot.index, slot.missing)),
-        );
+        let (leading_idx, leading_missing) = request.leading();
+        let trailing = request.trailing().map(|(index, missing)| (index, *missing));
+        let status = self.reserve_missing_slots(leading_idx, *leading_missing, trailing);
 
         if !status.any_reserved() {
             return status;
@@ -174,46 +193,13 @@ impl PageController {
 
         self.backend.decode_spread(
             session,
-            request.leading.index,
-            request.trailing.as_ref().map(|slot| slot.index),
+            leading_idx,
+            trailing.map(|(index, _)| index),
             ui_done(ui_weak, self.epoch.current(), move |ui, pages| {
-                finish_decode_spread(ui, pages, request.single)
+                finish_decode_spread(ui, pages, request.is_single())
             }),
         );
         status
-    }
-}
-
-/// One page slot in a spread-classification result.
-#[derive(Clone)]
-pub struct PageSlot {
-    pub index: usize,
-    pub missing: bool,
-}
-
-/// A currently targeted spread whose MISS slots should be decoded off-thread.
-#[derive(Clone)]
-pub struct SpreadDecodeRequest {
-    pub leading: PageSlot,
-    pub trailing: Option<PageSlot>,
-    pub single: bool,
-}
-
-impl SpreadDecodeRequest {
-    pub fn single(leading: PageSlot) -> Self {
-        Self {
-            leading,
-            trailing: None,
-            single: true,
-        }
-    }
-
-    pub fn double(leading: PageSlot, trailing: PageSlot) -> Self {
-        Self {
-            leading,
-            trailing: Some(trailing),
-            single: false,
-        }
     }
 }
 
@@ -242,9 +228,9 @@ fn finish_decode_spread(ui: &ViewerWindow, pages: SpreadPages, requested_single:
                 tracing::error!(index = trailing_idx, error = %e, "failed to decode trailing page");
             }
             ui.invoke_page_decode_error(
-                crate::page_index::to_slint(leading_idx),
-                crate::page_index::to_slint(leading_idx),
-                crate::page_index::optional_to_slint(trailing.as_ref().map(|(index, _)| *index)),
+                page_index::to_slint(leading_idx),
+                page_index::to_slint(leading_idx),
+                page_index::optional_to_slint(trailing.as_ref().map(|(index, _)| *index)),
             );
             return;
         }
@@ -260,7 +246,7 @@ fn finish_decode_spread(ui: &ViewerWindow, pages: SpreadPages, requested_single:
     };
     let final_single = requested_single || trailing.is_none();
 
-    let (content_w, content_h) = content_size(&leading, trailing.as_deref());
+    let (content_w, content_h) = spread_content_size(&leading, trailing.as_deref());
     let leading = to_slint_image(&leading);
     let trailing = trailing.as_deref().map(to_slint_image);
     apply_spread_images(ui, leading, trailing, final_single);
@@ -268,13 +254,16 @@ fn finish_decode_spread(ui: &ViewerWindow, pages: SpreadPages, requested_single:
         content_w,
         content_h,
         final_single,
-        crate::page_index::optional_to_slint(failed_trailing_page),
-        crate::page_index::to_slint(leading_idx),
-        crate::page_index::optional_to_slint(trailing_idx),
+        page_index::optional_to_slint(failed_trailing_page),
+        page_index::to_slint(leading_idx),
+        page_index::optional_to_slint(trailing_idx),
     );
 }
 
-fn content_size(leading: &DecodedImage, trailing: Option<&DecodedImage>) -> (f32, f32) {
+pub(crate) fn spread_content_size(
+    leading: &DecodedImage,
+    trailing: Option<&DecodedImage>,
+) -> (f32, f32) {
     match trailing {
         Some(trailing) => (
             leading.width().saturating_add(trailing.width()) as f32,
@@ -292,6 +281,49 @@ mod tests {
     use proptest::prelude::*;
     use slint::ComponentHandle;
     use std::cell::RefCell;
+    use std::sync::Arc;
+
+    #[test]
+    fn spread_content_size_cases() {
+        let leading = image(100, 200);
+        let trailing = image(50, 300);
+        assert_eq!(spread_content_size(&leading, None), (100.0, 200.0));
+        assert_eq!(
+            spread_content_size(&leading, Some(&trailing)),
+            (150.0, 300.0)
+        );
+    }
+
+    fn spread(index: usize, double: bool) -> Spread {
+        use gashuu_core::{CoverMode, PageCount, SpreadMode, SpreadNavigation};
+        let mut nav = SpreadNavigation::new(
+            if double {
+                SpreadMode::Double
+            } else {
+                SpreadMode::Single
+            },
+            CoverMode::Paired,
+        );
+        nav.set_page_count(PageCount::new(10));
+        nav.jump_to(index);
+        nav.spread().unwrap()
+    }
+
+    #[test]
+    fn spread_slots_new_follows_the_spread() {
+        use gashuu_core::{CoverMode, PageCount, SpreadMode, SpreadNavigation};
+        let mut nav = SpreadNavigation::new(SpreadMode::Double, CoverMode::Standalone);
+        nav.set_page_count(PageCount::new(6));
+        let slots = SpreadSlots::new(nav.spread().unwrap(), |i| i * 10);
+        assert_eq!(slots.leading(), (0, &0));
+        assert_eq!(slots.trailing(), None);
+        assert!(slots.is_single());
+        nav.next();
+        let slots = SpreadSlots::new(nav.spread().unwrap(), |i| i * 10);
+        assert_eq!(slots.leading(), (1, &10));
+        assert_eq!(slots.trailing(), Some((2, &20)));
+        assert!(!slots.is_single());
+    }
 
     fn headless_window() -> ViewerWindow {
         struct HeadlessPlatform;
@@ -346,13 +378,13 @@ mod tests {
                         reserved.remove(&page);
                     }
                     DispatchOp::SetTarget(leading, trailing) => {
-                        let next = Some((leading, trailing));
-                        if target != next {
+                        let next = spread(leading, trailing.is_some());
+                        if target != Some(next) {
                             changes += 1;
                             reserved.clear();
-                            target = next;
+                            target = Some(next);
                         }
-                        prop_assert_eq!(controller.set_target(leading, trailing, trailing.is_none()).get(), 1 + changes);
+                        prop_assert_eq!(controller.set_target(next).get(), 1 + changes);
                     }
                     DispatchOp::ResetSource => {
                         changes += 1;
@@ -386,12 +418,12 @@ mod tests {
         let controller = PageController::new(FakeBackend::new());
         let epoch = controller.current_epoch();
 
-        let first = controller.set_target(1, None, true);
+        let first = controller.set_target(spread(1, false));
         assert_ne!(first, epoch);
-        assert_eq!(controller.set_target(1, None, true), first);
+        assert_eq!(controller.set_target(spread(1, false)), first);
 
         assert!(controller.reserve_dispatch(1));
-        let second = controller.set_target(2, Some(3), false);
+        let second = controller.set_target(spread(2, true));
 
         assert_ne!(second, first);
         assert!(!controller.dispatched.borrow().contains(&1));
@@ -403,16 +435,7 @@ mod tests {
         let backend = FakeBackend::new();
         let pages = PageController::new(backend.clone());
         let session = backend.new_session();
-        let request = SpreadDecodeRequest::double(
-            PageSlot {
-                index: 0,
-                missing: true,
-            },
-            PageSlot {
-                index: 1,
-                missing: true,
-            },
-        );
+        let request = SpreadSlots::new(spread(0, true), |_| true);
         assert!(pages
             .dispatch_spread(ui.as_weak(), session, request.clone())
             .any_reserved());
@@ -435,16 +458,13 @@ mod tests {
 
         let backend = FakeBackend::new();
         let pages = PageController::new(backend.clone());
-        let epoch = pages.set_target(0, None, true);
+        let epoch = pages.set_target(spread(0, false));
         pages.dispatch_spread(
             ui.as_weak(),
             backend.new_session(),
-            SpreadDecodeRequest::single(PageSlot {
-                index: 0,
-                missing: true,
-            }),
+            SpreadSlots::new(spread(0, false), |_| true),
         );
-        assert!(pages.set_target(1, None, true).get() > epoch.get());
+        assert!(pages.set_target(spread(1, false)).get() > epoch.get());
         assert!(pages.reserve_dispatch(1));
         backend.complete_spread(
             0,
@@ -466,14 +486,11 @@ mod tests {
 
         let backend = FakeBackend::new();
         let pages = PageController::new(backend.clone());
-        pages.set_target(3, None, true);
+        pages.set_target(spread(3, false));
         pages.dispatch_spread(
             ui.as_weak(),
             backend.new_session(),
-            SpreadDecodeRequest::single(PageSlot {
-                index: 3,
-                missing: true,
-            }),
+            SpreadSlots::new(spread(3, false), |_| true),
         );
         backend.complete_spread(
             0,
@@ -513,20 +530,11 @@ mod tests {
     }
 
     fn dispatch_double(ui: &ViewerWindow, backend: &FakeBackend, pages: &PageController) {
-        pages.set_target(4, Some(5), false);
+        pages.set_target(spread(4, true));
         pages.dispatch_spread(
             ui.as_weak(),
             backend.new_session(),
-            SpreadDecodeRequest::double(
-                PageSlot {
-                    index: 4,
-                    missing: true,
-                },
-                PageSlot {
-                    index: 5,
-                    missing: true,
-                },
-            ),
+            SpreadSlots::new(spread(4, true), |_| true),
         );
     }
 
@@ -537,14 +545,11 @@ mod tests {
 
         let backend = FakeBackend::new();
         let pages = PageController::new(backend.clone());
-        pages.set_target(0, None, true);
+        pages.set_target(spread(0, false));
         pages.dispatch_spread(
             ui.as_weak(),
             backend.new_session(),
-            SpreadDecodeRequest::single(PageSlot {
-                index: 0,
-                missing: true,
-            }),
+            SpreadSlots::new(spread(0, false), |_| true),
         );
         backend.complete_spread(
             0,

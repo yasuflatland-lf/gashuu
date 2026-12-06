@@ -6,8 +6,7 @@ use crate::image_slot::patch_row;
 use crate::library_model::clamp_to_i32;
 use crate::stores::{save_library, LibraryStoreHandle};
 use crate::ViewerWindow;
-use gashuu_core::PageCount;
-use gashuu_core::{BookId, Library};
+use gashuu_core::{BookId, Library, PageCount};
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 

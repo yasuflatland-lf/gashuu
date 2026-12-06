@@ -2,9 +2,9 @@
 
 use crate::{
     dialog_session::DialogSession, open_book, open_controller::OpenController,
-    thumbnail_strip::ThumbnailController, ViewerWindow,
+    thumbnail_strip::ThumbnailController, CarouselRefresh, ViewerWindow,
 };
-use gashuu_core::CoreError;
+use gashuu_core::{BookId, CoreError};
 use std::{cell::RefCell, rc::Rc};
 
 mod add;
@@ -44,10 +44,10 @@ pub(crate) struct OpenFlow {
 
 /// Resolve a visible carousel row, logging the projection sizes on a desync.
 pub(super) fn resolve_visible_or_warn(
-    carousel: &crate::CarouselRefresh,
+    carousel: &CarouselRefresh,
     index: i32,
     context: &'static str,
-) -> Option<gashuu_core::BookId> {
+) -> Option<BookId> {
     let id = crate::visible_index_to_id(&carousel.library, &carousel.search, index);
     if id.is_none() {
         tracing::warn!(
@@ -105,7 +105,7 @@ mod tests {
         use crate::backend::fake::FakeBackend;
         use crate::cover_loader::CoverController;
         use crate::library_model::LibrarySearchState;
-        use gashuu_core::{BookId, Library};
+        use gashuu_core::Library;
 
         let mut library = Library::new();
         for (id, title) in [("a", "Another"), ("b", "Match B"), ("c", "Match C")] {
@@ -113,7 +113,7 @@ mod tests {
         }
         let mut search = LibrarySearchState::default();
         search.set_query("Match".into(), &library);
-        let carousel = crate::CarouselRefresh {
+        let carousel = CarouselRefresh {
             library: Rc::new(RefCell::new(library)),
             library_store: Rc::new(None),
             covers: Rc::new(CoverController::new(FakeBackend::new(), Default::default())),

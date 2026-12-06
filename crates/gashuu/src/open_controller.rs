@@ -113,6 +113,7 @@ impl OpenController {
 mod tests {
     use super::*;
     use crate::backend::fake::{Call, FakeBackend};
+    use gashuu_core::PageCount;
 
     #[test]
     fn take_outcome_before_any_open_is_none() {
@@ -138,7 +139,7 @@ mod tests {
             Ok(OpenedBook {
                 session: backend.new_session(),
                 id: a,
-                page_count: gashuu_core::PageCount::new(3),
+                page_count: PageCount::new(3),
                 skipped: 0,
                 listing_truncated: false,
                 is_dir: true,
@@ -169,7 +170,7 @@ mod tests {
             Ok(OpenedBook {
                 session: current,
                 id: b.clone(),
-                page_count: gashuu_core::PageCount::new(5),
+                page_count: PageCount::new(5),
                 skipped: 0,
                 listing_truncated: false,
                 is_dir: true,
@@ -192,7 +193,7 @@ mod tests {
             Ok(OpenedBook {
                 session: old,
                 id: a,
-                page_count: gashuu_core::PageCount::new(3),
+                page_count: PageCount::new(3),
                 skipped: 0,
                 listing_truncated: false,
                 is_dir: true,
@@ -234,7 +235,7 @@ mod tests {
             Ok(OpenedBook {
                 session,
                 id: id.clone(),
-                page_count: gashuu_core::PageCount::new(5),
+                page_count: PageCount::new(5),
                 skipped: 0,
                 listing_truncated: false,
                 is_dir: true,
@@ -311,7 +312,7 @@ mod tests {
                 Ok(OpenedBook {
                     session,
                     id,
-                    page_count: gashuu_core::PageCount::new(page_count),
+                    page_count: PageCount::new(page_count),
                     skipped: 0,
                     listing_truncated: false,
                     is_dir: true,
@@ -326,7 +327,7 @@ mod tests {
         let opened = result.unwrap();
         assert_eq!(request, b);
         assert_eq!(opened.session, current);
-        assert_eq!(opened.page_count.map_or(0, gashuu_core::PageCount::get), 0);
+        assert_eq!(opened.page_count.map_or(0, PageCount::get), 0);
         assert!(ctrl.take_outcome(Epoch::from_slint(3).unwrap()).is_none());
         assert_eq!(
             backend
@@ -355,7 +356,7 @@ mod tests {
             Ok(OpenedBook {
                 session: old,
                 id: first,
-                page_count: gashuu_core::PageCount::new(3),
+                page_count: PageCount::new(3),
                 skipped: 0,
                 listing_truncated: false,
                 is_dir: true,
@@ -374,7 +375,7 @@ mod tests {
             Ok(OpenedBook {
                 session,
                 id: next.clone(),
-                page_count: gashuu_core::PageCount::new(5),
+                page_count: PageCount::new(5),
                 skipped: 1,
                 listing_truncated: true,
                 is_dir: false,
@@ -389,7 +390,7 @@ mod tests {
         assert_eq!(request, next);
         assert_eq!(opened.id, next);
         assert_eq!(opened.session, session);
-        assert_eq!(opened.page_count.map_or(0, gashuu_core::PageCount::get), 5);
+        assert_eq!(opened.page_count.map_or(0, PageCount::get), 5);
         assert_eq!(opened.skipped, 1);
         assert!(opened.listing_truncated);
         assert!(ctrl.take_outcome(Epoch::from_slint(3).unwrap()).is_none());

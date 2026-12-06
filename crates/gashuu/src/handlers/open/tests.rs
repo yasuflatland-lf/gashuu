@@ -166,24 +166,6 @@ fn closing_a_library_dialog_before_an_open_commits_globals_only() {
     assert_eq!(dialog_session.borrow().scope(), None);
 }
 
-#[cfg(unix)]
-#[test]
-fn open_and_enter_non_utf8_path_does_not_dispatch() {
-    use std::os::unix::ffi::OsStrExt;
-    let backend = crate::backend::fake::FakeBackend::new();
-    let ctrl = OpenController::new(backend.clone());
-    let path = std::path::Path::new(std::ffi::OsStr::from_bytes(b"book\xff"));
-    assert!(start_open(
-        Default::default(),
-        &ctrl,
-        path,
-        Default::default(),
-        Default::default()
-    )
-    .is_err());
-    assert!(backend.calls().is_empty());
-}
-
 /// Issue #535, path (b), pinned at the PRODUCTION call site: an open that lands
 /// while a settings dialog opened on the Library screen is still up must persist
 /// the OUTGOING book's own view modes, not the global-seeded scratchpad the

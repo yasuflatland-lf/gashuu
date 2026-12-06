@@ -1,6 +1,7 @@
 use super::report_save_error;
 use crate::image_slot::ImageSlot;
 use crate::keymap::{map_key, KeyCommand};
+use crate::page_index;
 use crate::page_jump::parse_page_jump;
 use crate::screen_nav::ScreenNav;
 use crate::stores::PersistenceContext;
@@ -23,15 +24,15 @@ pub(crate) fn wire_viewer_input_handlers(ui: &ViewerWindow, viewer: &ViewerPrese
         ui.on_spread_anchored(
             move |content_w, content_h, single, trailing_failed, leading_idx, trailing_idx| {
                 with_ui(&ui_weak, |ui| {
-                    let leading = crate::page_index::from_slint(leading_idx).unwrap_or_default();
-                    let trailing = crate::page_index::from_slint(trailing_idx);
+                    let leading = page_index::from_slint(leading_idx).unwrap_or_default();
+                    let trailing = page_index::from_slint(trailing_idx);
                     viewer.pages().clear_dispatched_spread(leading, trailing);
                     ui.set_leading_loading(false);
                     ui.set_trailing_loading(false);
                     // Unmounting the LoadingSlot perturbs PageView's TouchArea hit-testing
                     // (see the presenter's cache-miss path); suppress the phantom pointer-reveal on decode finish.
                     ui.invoke_arm_pointer_reveal_suppression();
-                    let failed = crate::page_index::from_slint(trailing_failed);
+                    let failed = page_index::from_slint(trailing_failed);
                     viewer.apply_spread_geometry(&ui, content_w, content_h, single, failed);
                 })
             },
@@ -45,10 +46,10 @@ pub(crate) fn wire_viewer_input_handlers(ui: &ViewerWindow, viewer: &ViewerPrese
         let ui_weak = ui.as_weak();
         ui.on_page_decode_error(move |failed, leading_idx, trailing_idx| {
             with_ui(&ui_weak, |ui| {
-                let leading = crate::page_index::from_slint(leading_idx).unwrap_or_default();
-                let trailing = crate::page_index::from_slint(trailing_idx);
+                let leading = page_index::from_slint(leading_idx).unwrap_or_default();
+                let trailing = page_index::from_slint(trailing_idx);
                 viewer.pages().clear_dispatched_spread(leading, trailing);
-                let page = crate::page_index::from_slint(failed).unwrap_or_default();
+                let page = page_index::from_slint(failed).unwrap_or_default();
                 ui.set_status_text(
                     crate::i18n::dynamic::page_decode_error(viewer.localizer().loader(), page)
                         .into(),
@@ -68,7 +69,7 @@ pub(crate) fn wire_viewer_input_handlers(ui: &ViewerWindow, viewer: &ViewerPrese
         let ui_weak = ui.as_weak();
         ui.on_thumbnail_clicked(move |page| {
             with_ui(&ui_weak, |ui| {
-                let Some(page) = crate::page_index::from_slint(page) else {
+                let Some(page) = page_index::from_slint(page) else {
                     return;
                 };
                 if viewer.state().borrow_mut().jump_to(page) {
@@ -86,14 +87,24 @@ pub(crate) fn wire_viewer_input_handlers(ui: &ViewerWindow, viewer: &ViewerPrese
         let ui_weak = ui.as_weak();
         ui.on_page_jump_request(move |text: slint::SharedString| {
             with_ui(&ui_weak, |ui| {
-                let total = viewer.state().borrow().page_count();
+                let Some(total) = viewer.state().borrow().page_count() else {
+                    return;
+                };
                 let did_jump = if let Some(page_0based) = parse_page_jump(text.as_str(), total) {
                     let moved = viewer.state().borrow_mut().jump_to(page_0based);
                     if moved {
                         viewer.refresh(&ui);
                         // Belt-and-suspenders: if refresh gains an early-return path,
                         // the field still shows the canonical post-jump page.
-                        ui.set_page_jump_text(format!("{}", viewer.current_page_1based()).into());
+                        ui.set_page_jump_text(
+                            format!("{}", {
+                                let state = viewer.state().borrow();
+                                state
+                                    .page_count()
+                                    .map_or(0, |_| page_index::display_number(state.index()))
+                            })
+                            .into(),
+                        );
                     }
                     moved
                 } else {
@@ -101,7 +112,15 @@ pub(crate) fn wire_viewer_input_handlers(ui: &ViewerWindow, viewer: &ViewerPrese
                     false
                 };
                 if !did_jump {
-                    ui.set_page_jump_text(format!("{}", viewer.current_page_1based()).into());
+                    ui.set_page_jump_text(
+                        format!("{}", {
+                            let state = viewer.state().borrow();
+                            state
+                                .page_count()
+                                .map_or(0, |_| page_index::display_number(state.index()))
+                        })
+                        .into(),
+                    );
                 }
                 ui.invoke_focus_pages();
             })
@@ -114,7 +133,15 @@ pub(crate) fn wire_viewer_input_handlers(ui: &ViewerWindow, viewer: &ViewerPrese
         let ui_weak = ui.as_weak();
         ui.on_page_jump_cancel(move || {
             with_ui(&ui_weak, |ui| {
-                ui.set_page_jump_text(format!("{}", viewer.current_page_1based()).into());
+                ui.set_page_jump_text(
+                    format!("{}", {
+                        let state = viewer.state().borrow();
+                        state
+                            .page_count()
+                            .map_or(0, |_| page_index::display_number(state.index()))
+                    })
+                    .into(),
+                );
                 ui.invoke_focus_pages();
             })
         });
@@ -138,15 +165,14 @@ pub(crate) fn wire_viewer_input_handlers(ui: &ViewerWindow, viewer: &ViewerPrese
         let ui_weak = ui.as_weak();
         ui.on_scrub_preview(move |frac| {
             with_ui(&ui_weak, |ui| {
-                let total = viewer.state().borrow().page_count();
-                if total == 0 {
+                let Some(total) = viewer.state().borrow().page_count() else {
                     return;
-                }
+                };
                 // Single source of rounding: resolve the knob fraction to a 0-based page via
                 // `scrub_fraction_to_page` (clamp, RTL inversion, round-half-up).
                 let lead = scrub_fraction_to_page(
                     frac,
-                    total,
+                    total.get(),
                     viewer.state().borrow().reading_direction(),
                 );
                 // Resolve the exact spread the commit path would land on through the same
@@ -186,7 +212,11 @@ pub(crate) fn wire_viewer_input_handlers(ui: &ViewerWindow, viewer: &ViewerPrese
             with_ui(&ui_weak, |ui| {
                 // Single source of rounding: resolve the release fraction to a page via
                 // `scrub_fraction_to_page` (same helper as preview), then jump.
-                let total = viewer.state().borrow().page_count();
+                let total = viewer
+                    .state()
+                    .borrow()
+                    .page_count()
+                    .map_or(0, gashuu_core::PageCount::get);
                 let page = scrub_fraction_to_page(
                     frac,
                     total,
@@ -217,7 +247,7 @@ pub(crate) fn wire_viewer_input_handlers(ui: &ViewerWindow, viewer: &ViewerPrese
 /// Wiring dependencies follow the Wiring contexts section in docs/conventions.md.
 pub(crate) fn wire_viewport_handlers(ui: &ViewerWindow, viewer: &ViewerPresenter) {
     // Zoom/pan callbacks from PageView: update ViewportState, then re-push geometry.
-    // Borrow rule: never hold `borrow_mut()` while building `&viewport.borrow()` for apply.
+    // Borrow rule: release `borrow_mut()` before `apply_viewport`, which borrows the viewport itself.
     {
         let viewer = viewer.clone();
         let ui_weak = ui.as_weak();
@@ -410,6 +440,20 @@ mod tests {
     use gashuu_core::{Language, Settings};
     use std::{cell::RefCell, rc::Rc};
 
+    fn test_spread(index: usize, double: bool) -> gashuu_core::Spread {
+        let mut nav = gashuu_core::SpreadNavigation::new(
+            if double {
+                gashuu_core::SpreadMode::Double
+            } else {
+                gashuu_core::SpreadMode::Single
+            },
+            gashuu_core::CoverMode::Paired,
+        );
+        nav.set_page_count(gashuu_core::PageCount::new(6));
+        nav.jump_to(index);
+        nav.spread().unwrap()
+    }
+
     fn wired_viewer() -> (ViewerWindow, Rc<PageController>, Rc<i18n::Localizer>) {
         let ui = crate::cover_loader::test_window();
         let state = Rc::new(RefCell::new(ViewerState::new()));
@@ -428,7 +472,7 @@ mod tests {
     #[test]
     fn page_decode_error_releases_both_reservations_of_the_spread() {
         let (ui, pages, _) = wired_viewer();
-        pages.set_target(4, Some(5), false);
+        pages.set_target(test_spread(4, true));
         assert!(pages.reserve_dispatch(4));
         assert!(pages.reserve_dispatch(5));
 
@@ -443,7 +487,7 @@ mod tests {
     #[test]
     fn page_decode_error_on_a_single_page_releases_it() {
         let (ui, pages, localizer) = wired_viewer();
-        pages.set_target(3, None, true);
+        pages.set_target(test_spread(3, false));
         assert!(pages.reserve_dispatch(3));
 
         ui.invoke_page_decode_error(3, 3, -1);

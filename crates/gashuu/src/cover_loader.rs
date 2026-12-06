@@ -14,8 +14,6 @@ use gashuu_core::{ArchivePolicy, BookId, Library, Settings, ThumbStore, COVER_MA
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
-#[cfg(test)]
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// Cover size for generation and desktop startup cache budget for pruning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -244,6 +242,7 @@ mod tests {
     use crate::CarouselItem;
     use gashuu_core::{CoreError, DecodedImage, PageCount};
     use slint::{ComponentHandle, Model, SharedString, VecModel};
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     use std::sync::Arc;
 
     /// The cover-cache policy values are load-bearing for on-disk compatibility:
@@ -293,7 +292,7 @@ mod tests {
         let id = BookId::new(format!("/manga/{row}.cbz"));
         CoverRequest {
             row,
-            path: PathBuf::from(id.as_str()),
+            path: id.location().to_path_buf(),
             id,
             needs_count: false,
         }
@@ -314,7 +313,7 @@ mod tests {
             let ordered = prioritize_by_focus(requests, focus);
             let mut actual = Vec::new();
             for request in ordered {
-                let index = request.id.as_str().strip_prefix("/request/").unwrap()
+                let index = request.id.location().strip_prefix("/request").unwrap().to_str().unwrap()
                     .parse::<usize>().unwrap();
                 proptest::prop_assert_eq!(&request.path, &req(request.row).path);
                 proptest::prop_assert_eq!(request.needs_count, index % 2 == 0);

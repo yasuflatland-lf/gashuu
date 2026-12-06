@@ -173,9 +173,9 @@ fn demo_cleanup_leaves_opfs_and_desktop_ids_alone() {
     let demo = gashuu_core::BookId::new("gashuu-web:s/a.cbz");
     let stored = gashuu_core::BookId::new("books/uuid/a.cbz");
     let desktop = gashuu_core::BookId::new("/manga/a.cbz");
-    assert!(is_session_only_id(&demo));
-    assert!(!is_session_only_id(&stored));
-    assert!(!is_session_only_id(&desktop));
+    assert!(demo.is_session_only());
+    assert!(!stored.is_session_only());
+    assert!(!desktop.is_session_only());
     let mut library = Library::new();
     library.add(demo, "Demo".into());
     library.add(stored.clone(), "Stored".into());
