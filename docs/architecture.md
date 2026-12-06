@@ -201,7 +201,8 @@ in `thumbnails/`. A successful read refreshes the cache file's mtime.
 `purge_book` unlinks every QOI with the desktop book's path-hash prefix, even
 after the source has changed or disappeared. Legacy single-hash desktop QOIs
 are orphaned once and reclaimed by `prune` or `clear`. `prune(max_bytes)` uses
-the shared `PrunePlan` to evict images in ascending (mtime, filename) order
+the shared `PrunePlan` to evict the shortest prefix of images in ascending
+(mtime, filename) order that brings the retained bytes within the cap
 and reclaims legacy PNGs and stale temporary files. Both `clear` and `prune`
 report the bytes and files actually removed. The UI owns the 256 MiB
 retention limit in `CoverCachePolicy::DEFAULT`.
