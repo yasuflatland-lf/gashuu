@@ -434,9 +434,9 @@ the local module is also named `zip`, so the extern-prelude name is shadowed; th
 
 `open_with_limit(path, max)` / `read_entry(index, max)` let the limit be exercised deterministically with a tiny archive (same "exercise the synchronous core" philosophy as cache `radius = 0`). CBZ fixtures are synthesized in a tempfile via `::zip::ZipWriter` + `SimpleFileOptions` + `CompressionMethod::Stored` (predictable byte length) — **no committed binaries** (same rule as folder PNG synthesis; core dev-deps already have `tempfile` + `image`).
 
-### The UI crate (`gashuu`) deliberately has NO `tempfile`/`zip`/`base64`/`rar` dev-dep
+### The UI crate has no archive dev-dependencies
 
-so `ViewerState::open_path` tests (CBZ and CBR alike) use the error-path/default-state strategy; CBZ/ZipSource AND CBR/RarSource correctness is owned by core's `zip.rs`/`rar.rs`/`archive_loader.rs` tests.
+The UI crate tests open behavior through `OpenBookUseCase` in `open_book.rs`. CBZ and CBR archive correctness is tested in core's `zip.rs`, `rar.rs`, and `archive_loader.rs`.
 
 ### `RarSource` is lock-free via reopen + sequential-skip (RAR has NO random access)
 
@@ -1292,9 +1292,9 @@ The Fluent `.ftl` values were pinned byte-identical to the legacy `messages.rs` 
 
 ### i18n test harness: the legacy catalog as a byte oracle; floors and loud catch-alls against vacuous passes (#112)
 
-While both i18n systems coexisted during the migration, the legacy catalogs were LIVE ORACLES for migration fidelity — richer than shape tests. `messages.rs` was later deleted (#114); the byte pins remain as standalone FTL-content tests (see "Test guarantee migration discipline" below):
+While both i18n systems coexisted during the migration, the legacy catalogs were LIVE ORACLES for migration fidelity — richer than shape tests. After `messages.rs` was deleted (#114), the standalone byte pins and catalog-wide Japanese translation check became the successors (see [Fluent catalog and dynamic formatting tests](#fluent-catalog-and-dynamic-formatting-tests)).
 
-- **`messages.rs` as a byte-identity oracle (historical).** Exact-equality tests against the `msg_*` arms pin the migration far better than line-count/shape tests (a shape test passes on a reworded translation). Keep both kinds: a line-count test localizes a diff, the byte test catches the content drift. After deletion the same byte pins live in `i18n::dynamic::tests`.
+- **`messages.rs` as a byte-identity oracle (historical).** Exact-equality tests against the `msg_*` arms pin the migration far better than line-count/shape tests (a shape test passes on a reworded translation). Keep both kinds: a line-count test localizes a diff, the byte test catches the content drift. The byte pins live in `src/i18n/mod.rs`.
 - **(HISTORICAL — test deleted with the `.po` tree, #115) A coverage test that parses an external oracle MUST carry a vacuous-pass FLOOR.** `ftl_static_channel_covers_every_po_msgid` asserted `.po`-msgids-⊆-`en.ftl`-values; it parsed the `.po` by line-prefix and asserted `po_msgids.len() >= 50` BEFORE the subset check — a reformat of the `.po` (e.g. multi-line msgids) would otherwise have broken the parser, found zero msgids, and passed a check over an empty set. The generalizable lesson outlives the test: any subset/coverage check needs a count floor or it false-passes on an empty oracle.
 - **AST-walk catch-alls in test reconstruction PANIC, never return empty.** The `_ =>`/`other =>` arm when reconstructing an `.ftl` value from its AST `panic!`s with "extend this match arm" — a silent truncation (returning `""` for an unhandled placeable kind) would false-pass the coverage test.
 - **Cross-locale `$arg`-set parity via the AST** (`message_arguments_match_across_locales`: same `$var` name set per shared ID in `en` and `ja`) closes a gap that neither `fl!()` (fallback-only compile check, can't see `ja`) nor ID-parity (`all_ftl_ids_present_in_every_locale`, IDs only, not args) covers — a `$lable`/`$label` typo in one locale would otherwise surface only as a runtime log + malformed string.
@@ -1349,33 +1349,16 @@ Two corrections since the off-thread single open landed: the `!path.exists()` de
 
 `open_error(loader, &dyn Display)` formats an error at call time and is only needed by tests that construct the message directly from an error value. Production always goes through `OpenOutcome::Error(String)` — the error was pre-captured as a `String` by `run()` — so the production path calls `open_error_str(loader, &str)` which takes the already-formatted string. The `&dyn Display` form is therefore `#[cfg(test)]`, keeping it out of the release binary and making the test/production split explicit and enforced by the compiler.
 
-### Test guarantee migration discipline: named successors for every deleted test (#114)
+### Fluent catalog and dynamic formatting tests
 
-When `messages.rs` was deleted its tests needed named successors in `i18n::dynamic::tests`. The mapping table in the PR description is the audit trail. Core obligations that MUST survive the deletion:
-- "English historical strings" — byte-exact pins for messages that carry invisible whitespace or em dashes (e.g. ` (zip-slip or oversized)`, `—`). These pins are not redundant; they guard authoring regressions in the `.ftl`.
-- "Cross-locale differ" — asserts `en_string != ja_string` per message family, proving the catalog is not English-only. A test that passes on a catalog that has only one locale is vacuous.
-- "Args are embedded" — `assert!(formatted.contains(arg_value))` per parameterized function. Covers the `fl!()` arg-name wiring without byte-pinning translated text.
+The catalog tests in `src/i18n/mod.rs` pin historical strings byte for byte and check message ID
+parity, the presence of top-level values, Japanese translation coverage, and argument parity.
+The argument check walks nested placeables and both the selector and
+variant patterns of each select expression. Locales can use different plural structures as
+long as the message uses the same set of variables in each locale.
 
-### `message_arguments_match_across_locales` does not descend into Fluent `select` expressions — wrap a top-level select in a single-variant shell to keep en/ja variable sets matching (library-chrome-polish, `feat/library-chrome-polish`)
-
-The cross-locale parity test `message_arguments_match_across_locales` (in `src/i18n/mod.rs`) walks each message's top-level AST to collect `$variable` names, then asserts that the same set appears in every locale. This walk is **shallow** — it does NOT descend into a Fluent `select` expression's arms. A message whose top-level element is a selector call (e.g. a plural select) reports an EMPTY top-level variable set, so the parity check never sees the `$variable` used inside the arms.
-
-Concrete case (`library-count`, `feat/library-chrome-polish`): the English plural select
-```
-library-count = { $n ->
-    [one] { $n } book
-   *[other] { $n } books
-}
-```
-has `$n` as its variable, but `message_arguments_match_across_locales` sees an empty set at the top level and accepts any ja counterpart — including one with a plain literal that embeds no variable at all. To keep en and ja provably in sync, the ja message uses a **single-variant select wrapper**:
-```
-library-count = { $n ->
-   *[other] { $n } 冊
-}
-```
-The rendered output is identical to a plain `{ $n } 冊`, but the select structure makes the AST surface `$n` consistently and the test passes. If the helper is ever extended to walk select selectors and arm patterns, the wrapper reverts to the simpler plain form without behavior change. RULE: any time a Fluent message's top-level construct is a select expression (plural, gender, or custom), pair every locale's message in the same select-wrapper shape so the parity test sees the variable at the AST level it inspects.
-
-Anchor: `crates/gashuu/src/i18n/mod.rs` `message_arguments_match_across_locales`; `crates/gashuu/i18n/{en,ja}/gashuu.ftl` `library-count`.
+Tests in `i18n/dynamic.rs` cover Rust-side message selection and individual formatting
+contracts such as including the book title in an auto-removal notice.
 
 ### Set sibling fields from what was STORED, not from the raw input — aggregate invariants hold by construction (continue-reading)
 

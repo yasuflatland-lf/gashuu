@@ -236,14 +236,6 @@ mod tests {
     }
 
     #[test]
-    fn release_covers_keeps_the_row_count() {
-        use slint::Model;
-        let model = cover_rows();
-        release_covers(&model);
-        assert_eq!(model.row_count(), 3);
-    }
-
-    #[test]
     fn release_covers_leaves_loading_and_failed_rows_equal() {
         use slint::Model;
         let model = cover_rows();

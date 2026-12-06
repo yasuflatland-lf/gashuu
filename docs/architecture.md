@@ -876,6 +876,9 @@ is `view_override_to_write_back(open_book, view, global, inherit_pending)`; pend
 priority and emits `ViewOverride::none()` outright. The predicate is derived from runtime equality,
 so mode setters do not participate in its maintenance.
 
+UI tests read the stored resume position through `stored_resume`, which requires the book
+to remain on the shelf even when the expected position is zero.
+
 See [Per-book view overrides: write-back-at-leave-point + screen-scoped dialog routing](patterns.md#per-book-view-overrides-write-back-at-leave-point--screen-scoped-dialog-routing-per-book-view-overrides).
 
 ### runtime_view
@@ -1046,8 +1049,9 @@ justified by `dynamic.rs` as the real consumer (per the dead-code-getter rule in
 [patterns.md](patterns.md), it was deferred until the getter had a non-test caller). `loader.rs`
 holds the `#[derive(RustEmbed)] struct Localizations` (embeds `i18n/`) and the exhaustive
 `langid_for(Language) -> LanguageIdentifier` (no wildcard — the compile-time gate replacing the
-former `messages.rs` exhaustive match). The completeness/parity/byte-oracle integration tests live
-in `mod.rs`'s `#[cfg(test)]`. The `Language` enum stays in headless `gashuu-core`; ALL Fluent
+former `messages.rs` exhaustive match). Catalog tests in `mod.rs` check message ID parity,
+argument parity through selectors and variants, and that Japanese message patterns differ from
+English except for explicitly allowlisted IDs. The `Language` enum stays in headless `gashuu-core`; ALL Fluent
 machinery is UI-crate-only, per [ADR-0002](ADRs/0002-layered-two-crate-architecture.md).
 `Localizer::push_strings_to_ui(&self, ui: &ViewerWindow)` (#113) in `mod.rs` is the single chokepoint that resolves
 every Fluent-served static string via `fl!()` and pushes it into the `Strings` global (next entry);

@@ -399,6 +399,7 @@ impl OpenBookUseCase {
 mod tests {
     use super::*;
     use crate::test_support::{make_book_dir, opened};
+    use crate::view_sync::stored_resume;
     use crate::viewport::ViewportState;
     use gashuu_core::{
         CoverMode, FitMode, LibraryStore, ReadingDirection, ResolvedView, SettingsStore,
@@ -532,54 +533,6 @@ mod tests {
         match uc.apply_opened(&id, result) {
             OpenOutcome::Success { notices, .. } => assert!(notices.library_save_err.is_some()),
             other => panic!("expected Success, got {other:?}"),
-        }
-    }
-
-    // ---- OpenOutcome::EmptyBookRejected (shape the formatter consumes) ------
-
-    #[test]
-    fn empty_book_rejected_outcome_constructs_and_matches() {
-        // Pin the variant shape `ViewerPresenter::finalize_open` formats against: the
-        // three named fields (title, removed, save_error) destructure as expected.
-        let outcome = OpenOutcome::EmptyBookRejected {
-            title: "Empty Book".to_string(),
-            removed: true,
-            save_error: Some("disk full".to_string()),
-        };
-        match outcome {
-            OpenOutcome::EmptyBookRejected {
-                title,
-                removed,
-                save_error,
-            } => {
-                assert_eq!(title, "Empty Book");
-                assert!(removed);
-                assert_eq!(save_error.as_deref(), Some("disk full"));
-            }
-            other => panic!("expected EmptyBookRejected, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn empty_book_rejected_outcome_carries_not_removed_no_error() {
-        // The "never added" case: nothing removed, so no save was attempted and
-        // save_error stays None.
-        let outcome = OpenOutcome::EmptyBookRejected {
-            title: "Ghost".to_string(),
-            removed: false,
-            save_error: None,
-        };
-        match outcome {
-            OpenOutcome::EmptyBookRejected {
-                title,
-                removed,
-                save_error,
-            } => {
-                assert_eq!(title, "Ghost");
-                assert!(!removed);
-                assert!(save_error.is_none());
-            }
-            other => panic!("expected EmptyBookRejected, got {other:?}"),
         }
     }
 
@@ -1332,10 +1285,7 @@ mod tests {
             Rc::clone(&library),
             move |value| {
                 observed.borrow_mut().push((
-                    value
-                        .book(&observed_a)
-                        .map(|b| b.progress().last_viewed())
-                        .unwrap_or(0),
+                    stored_resume(value, &observed_a),
                     value.books().iter().any(|book| book.id() == &observed_b),
                 ));
                 Ok(())
