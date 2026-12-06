@@ -124,7 +124,7 @@ impl ThumbStore for StagedCoverStore {
         state.reads.remove(&name);
         state.writes.retain(|(n, _)| n != &name);
         state.removals.push(name);
-        1
+        0
     }
 
     fn clear(&self) -> ClearCacheReport {

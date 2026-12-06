@@ -6,8 +6,8 @@ use super::{
 use crate::book_path::locate;
 use gashuu_core::{
     canonical_identity, generate_cover, generate_one_thumbnail, ArchiveLoader, ArchivePolicy,
-    BookFingerprint, BookId, CacheConfig, DecodedImage, ImageCache, OpenedSource, PageSource,
-    PageThumbContext, ThumbSlot, ThumbStore,
+    BookId, CacheConfig, CoverContext, DecodedImage, ImageCache, OpenedSource, PageSource,
+    PageThumbContext, ThumbStore,
 };
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
@@ -155,16 +155,10 @@ impl Inner {
         image
     }
 
-    fn cached_cover(
-        &self,
-        fp: BookFingerprint,
-        max_side: u32,
-        key: &str,
-    ) -> Option<Arc<DecodedImage>> {
+    fn cached_cover(&self, ctx: CoverContext<'_>, key: &str) -> Option<Arc<DecodedImage>> {
         let cached = self.cover_mem.lock().ok().and_then(|mut mem| mem.get(key));
         cached.or_else(|| {
-            self.thumbs
-                .get(fp, ThumbSlot::Cover, max_side)
+            ctx.stored()
                 .map(|image| self.cache_cover(key.to_owned(), image))
         })
     }
@@ -187,22 +181,19 @@ impl Inner {
         &self,
         path: &Path,
         policy: ArchivePolicy,
-        fp: BookFingerprint,
+        ctx: CoverContext<'_>,
         key: String,
-        max_side: u32,
     ) -> Result<(Arc<DecodedImage>, NonZeroUsize), BackendError> {
-        let (source, count) = cover_open(path, policy)?.into_parts();
-        let generated = generate_cover(source, max_side).inspect_err(|error| {
-            tracing::warn!(path = %path.display(), %error, "cover: generate failed");
-        });
-        generated
-            .map(|image| {
-                if let Err(error) = self.thumbs.put(fp, ThumbSlot::Cover, max_side, &image) {
-                    tracing::warn!(path = %path.display(), %error, "cover: cache put failed");
-                }
-                (self.cache_cover(key, image), count)
+        let book = cover_open(path, policy)?;
+        let image = generate_cover(&book, ctx.max_side())
+            .inspect_err(|error| {
+                tracing::warn!(path = %path.display(), %error, "cover: generate failed");
             })
-            .map_err(|error| BackendError::from_core(&error))
+            .map_err(|error| BackendError::from_core(&error))?;
+        if let Err(error) = ctx.store(&image) {
+            tracing::warn!(path = %path.display(), %error, "cover: cache put failed");
+        }
+        Ok((self.cache_cover(key, image), book.page_count()))
     }
 }
 
@@ -303,9 +294,9 @@ impl BookBackend for DesktopBackend {
                 return;
             }
             let path = locate(&id);
-            let fp = inner.thumbs.fingerprint(&id);
-            let key = ThumbSlot::Cover.file_name(fp, max_side);
-            if let Some(image) = inner.cached_cover(fp, max_side, &key) {
+            let ctx = CoverContext::new(&*inner.thumbs, &id, max_side);
+            let key = ctx.file_name();
+            if let Some(image) = inner.cached_cover(ctx, &key) {
                 inner.deliver_cover_result(generation, on_cover, Ok(image));
                 if let Some(on_count) = on_count.filter(|_| inner.cover_is_current(generation)) {
                     let count = cover_open(&path, policy).map(|book| book.page_count());
@@ -313,7 +304,7 @@ impl BookBackend for DesktopBackend {
                 }
                 return;
             }
-            match inner.generate_cover(&path, policy, fp, key, max_side) {
+            match inner.generate_cover(&path, policy, ctx, key) {
                 Ok((image, count)) => {
                     inner.deliver_cover_result(generation, on_cover, Ok(image));
                     if let Some(on_count) = on_count {

@@ -2,8 +2,8 @@ use super::*;
 use crate::backend::lanes::BACKGROUND_THREAD_PREFIX;
 use crate::book_path::request_id;
 use gashuu_core::{
-    ClearCacheReport, CoreError, FsThumbStore, MockPageSource, NullThumbStore, PageEntry,
-    PruneReport,
+    BookFingerprint, ClearCacheReport, CoreError, FsThumbStore, MockPageSource, NullThumbStore,
+    PageEntry, PruneReport, ThumbSlot,
 };
 use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
@@ -441,7 +441,7 @@ fn cover_hit_with_rar_disabled_reports_format_disabled_through_count() {
     let path = h.root.path().join("disabled.cbr");
     std::fs::write(&path, []).unwrap();
     let id = request_id(&path).unwrap();
-    let key = ThumbSlot::Cover.file_name(h.backend.inner.thumbs.fingerprint(&id), 512);
+    let key = CoverContext::new(&*h.backend.inner.thumbs, &id, 512).file_name();
     let image = DecodedImage::new(vec![0; 4], 1, 1).unwrap();
     h.backend.inner.cache_cover(key, image.clone());
     let (on_cover, cover) = super::super::test_callback();
@@ -498,12 +498,8 @@ fn cover_disk_hit_resolves_count() {
 fn cover_hit_reports_empty_only_through_count() {
     let h = Harness::new();
     let path = h.book(0);
-    let fp = h
-        .backend
-        .inner
-        .thumbs
-        .fingerprint(&request_id(&path).unwrap());
-    let key = ThumbSlot::Cover.file_name(fp, 512);
+    let id = request_id(&path).unwrap();
+    let key = CoverContext::new(&*h.backend.inner.thumbs, &id, 512).file_name();
     h.backend
         .inner
         .cache_cover(key, DecodedImage::new(vec![0; 4], 1, 1).unwrap());
