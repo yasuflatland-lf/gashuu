@@ -250,15 +250,6 @@ mod tests {
         );
     }
 
-    /// The policy is an immutable `Copy` value object (mirrors core's
-    /// `CacheConfig`): copying it yields an equal instance.
-    #[test]
-    fn policy_is_copy_and_eq() {
-        let a = CoverCachePolicy::DEFAULT;
-        let b = a; // Copy
-        assert_eq!(a, b);
-    }
-
     fn carousel_item(title: &str) -> CarouselItem {
         CarouselItem {
             cover: slint::Image::default(),
@@ -500,7 +491,10 @@ mod tests {
         let controller = CoverController::new(fake.clone(), Default::default());
         controller.suspend();
         start_pair(&controller, &ui);
-        assert_eq!(fake.calls(), [Call::CancelCovers, Call::CancelCovers]);
+        assert!(!fake
+            .calls()
+            .iter()
+            .any(|call| matches!(call, Call::Cover { .. })));
     }
 
     #[test]

@@ -335,6 +335,35 @@ mod tests {
         parse(src).expect(".ftl failed to parse")
     }
 
+    #[test]
+    fn every_ja_message_differs_from_en_except_allowlisted_ids() {
+        // The current catalogs have no intentionally identical message patterns.
+        const SAME_IN_BOTH: &[&str] = &[];
+
+        let en = parse_ftl(include_str!("../../i18n/en/gashuu.ftl"));
+        let ja = parse_ftl(include_str!("../../i18n/ja/gashuu.ftl"));
+        let en_patterns: HashMap<_, _> = en
+            .body
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Message(message) => Some((message.id.name, &message.value)),
+                _ => None,
+            })
+            .collect();
+
+        for entry in &ja.body {
+            if let Entry::Message(message) = entry {
+                let id = message.id.name;
+                if !SAME_IN_BOTH.contains(&id) {
+                    assert_ne!(
+                        &message.value, en_patterns[id],
+                        "Japanese message '{id}' matches the English pattern"
+                    );
+                }
+            }
+        }
+    }
+
     /// Collect message IDs from an AST in source order, so callers can detect
     /// duplicates (a set alone would silently absorb them).
     fn message_ids<'a>(ast: &'a Resource<&'a str>) -> Vec<&'a str> {
@@ -1029,32 +1058,54 @@ Selection:
         let en_ast = parse_ftl(include_str!("../../i18n/en/gashuu.ftl"));
         let ja_ast = parse_ftl(include_str!("../../i18n/ja/gashuu.ftl"));
 
-        /// Collect all `$variable` names from a pattern's elements (top-level
-        /// placeables only; attributes are not used in this catalog).
-        fn collect_vars<'a>(elements: &'a [PatternElement<&'a str>]) -> BTreeSet<String> {
-            elements
-                .iter()
-                .filter_map(|elem| {
-                    if let PatternElement::Placeable {
-                        expression: Expression::Inline(InlineExpression::VariableReference { id }),
-                    } = elem
-                    {
-                        Some(id.name.to_string())
-                    } else {
-                        None
+        fn collect_vars<'a>(elements: &[PatternElement<&'a str>], vars: &mut BTreeSet<&'a str>) {
+            for element in elements {
+                if let PatternElement::Placeable { expression } = element {
+                    collect_expression_vars(expression, vars);
+                }
+            }
+        }
+
+        fn collect_expression_vars<'a>(
+            expression: &Expression<&'a str>,
+            vars: &mut BTreeSet<&'a str>,
+        ) {
+            match expression {
+                Expression::Inline(inline) => collect_inline_vars(inline, vars),
+                Expression::Select { selector, variants } => {
+                    collect_inline_vars(selector, vars);
+                    for variant in variants {
+                        collect_vars(&variant.value.elements, vars);
                     }
-                })
-                .collect()
+                }
+            }
+        }
+
+        fn collect_inline_vars<'a>(
+            inline: &InlineExpression<&'a str>,
+            vars: &mut BTreeSet<&'a str>,
+        ) {
+            match inline {
+                InlineExpression::VariableReference { id } => {
+                    vars.insert(id.name);
+                }
+                InlineExpression::Placeable { expression } => {
+                    collect_expression_vars(expression, vars)
+                }
+                _ => {}
+            }
         }
 
         /// Build an ID → arg-set map for one locale's AST.
-        fn arg_sets<'a>(ast: &'a Resource<&'a str>) -> HashMap<&'a str, BTreeSet<String>> {
+        fn arg_sets<'a>(ast: &Resource<&'a str>) -> HashMap<&'a str, BTreeSet<&'a str>> {
             ast.body
                 .iter()
                 .filter_map(|entry| match entry {
                     Entry::Message(m) => {
                         let pattern = m.value.as_ref()?;
-                        Some((m.id.name, collect_vars(&pattern.elements)))
+                        let mut vars = BTreeSet::new();
+                        collect_vars(&pattern.elements, &mut vars);
+                        Some((m.id.name, vars))
                     }
                     _ => None,
                 })

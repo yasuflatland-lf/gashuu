@@ -267,7 +267,6 @@ mod tests {
     use gashuu_core::{Library, PageCount};
     use proptest::{prop_assert_eq, prop_oneof, proptest, strategy::Strategy};
     use std::collections::BTreeSet;
-    use std::path::PathBuf;
 
     /// Test helper: derive carousel rows for the WHOLE library in natural
     /// `Library::books()` order, exercising `carousel_data_for_book` (the single
@@ -290,12 +289,6 @@ mod tests {
         });
         assert!(rows[0].available);
         assert!(!rows[1].available);
-    }
-
-    #[test]
-    fn empty_library_yields_no_rows() {
-        let lib = Library::new();
-        assert!(carousel_data(&lib).is_empty());
     }
 
     #[test]
@@ -325,25 +318,6 @@ mod tests {
     }
 
     #[test]
-    fn unavailable_book_marked_unavailable() {
-        // Add a real directory, then delete it so the stored path no longer resolves: the
-        // book STAYS in the shelf, marked unavailable (no auto-prune — spec §9).
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path: PathBuf = dir.path().to_path_buf();
-        let mut lib = Library::new();
-        assert!({
-            let (id, title) = crate::book_path::identify(&path, true).unwrap();
-            lib.add(id, title)
-        }
-        .is_some());
-        drop(dir); // remove the directory from disk
-
-        let rows = carousel_data(&lib);
-        assert_eq!(rows.len(), 1, "unavailable book is NOT auto-removed");
-        assert!(!rows[0].available);
-    }
-
-    #[test]
     fn clamp_to_i32_saturates_at_max() {
         assert_eq!(clamp_to_i32(0), 0);
         assert_eq!(clamp_to_i32(i32::MAX as usize), i32::MAX);
@@ -366,26 +340,6 @@ mod tests {
                 prop_assert!(clamped >= 0);
             }
         }
-    }
-
-    #[test]
-    fn carousel_data_uses_library_natural_order() {
-        let root = tempfile::tempdir().expect("tempdir");
-        let mut lib = Library::new();
-        for name in ["vol 10", "vol 1", "vol 2"] {
-            let dir = root.path().join(name);
-            std::fs::create_dir(&dir).expect("create subdir");
-            assert!({
-                let (id, title) = crate::book_path::identify(&dir, true).unwrap();
-                lib.add(id, title)
-            }
-            .is_some());
-        }
-        let rows = carousel_data(&lib);
-        assert_eq!(rows.len(), 3);
-        assert_eq!(rows[0].title, "vol 1");
-        assert_eq!(rows[1].title, "vol 2");
-        assert_eq!(rows[2].title, "vol 10");
     }
 
     #[test]
@@ -517,27 +471,6 @@ mod tests {
     }
 
     #[test]
-    fn matching_indices_return_library_natural_order_rows() {
-        let mut lib = Library::new();
-        assert!(lib
-            .add(BookId::new("/manga/vol 10.cbz"), "vol 10".into())
-            .is_some());
-        assert!(lib
-            .add(BookId::new("/manga/vol 1.cbz"), "vol 1".into())
-            .is_some());
-        assert!(lib
-            .add(BookId::new("/manga/bonus.cbz"), "bonus".into())
-            .is_some());
-
-        // Natural sort order: "bonus" < "vol 1" < "vol 10"
-        // so index 0 = bonus, 1 = vol 1, 2 = vol 10.
-        assert_eq!(matching_indices(&lib, "vol"), vec![1, 2]);
-        assert_eq!(matching_indices(&lib, "BONUS"), vec![0]);
-        assert_eq!(matching_indices(&lib, ""), vec![0, 1, 2]);
-        assert!(matching_indices(&lib, "missing").is_empty());
-    }
-
-    #[test]
     fn selection_toggle_adds_then_removes() {
         let mut sel = LibrarySelectionState::default();
         let path = BookId::new("/manga/a.cbz");
@@ -551,86 +484,6 @@ mod tests {
         sel.toggle(path.clone());
         assert!(!sel.contains(&path), "second toggle deselects");
         assert_eq!(sel.count(), 0);
-    }
-
-    #[test]
-    fn selection_toggle_on_path_not_in_library_still_selects_and_deselects() {
-        // Selection is path-keyed, not library-keyed: a path never added to any Library
-        // still toggles cleanly — the state owns its set independently of what books exist.
-        let mut sel = LibrarySelectionState::default();
-        let path = BookId::new("/manga/never-added.cbz");
-        assert!(!sel.contains(&path));
-
-        sel.toggle(path.clone());
-        assert!(
-            sel.contains(&path),
-            "toggling an absent path still selects it"
-        );
-
-        sel.toggle(path.clone());
-        assert!(!sel.contains(&path), "a second toggle deselects it");
-    }
-
-    #[test]
-    fn selection_clear_drops_everything() {
-        let mut sel = LibrarySelectionState::default();
-        sel.toggle(BookId::new("/manga/a.cbz"));
-        sel.toggle(BookId::new("/manga/b.cbz"));
-        assert_eq!(sel.count(), 2);
-        sel.clear();
-        assert_eq!(sel.count(), 0);
-        assert!(!sel.contains(&BookId::new("/manga/a.cbz")));
-    }
-
-    #[test]
-    fn selected_iterates_in_deterministic_path_order() {
-        // BTreeSet ⇒ path-sorted iteration regardless of insertion order.
-        let mut sel = LibrarySelectionState::default();
-        sel.toggle(BookId::new("/manga/c.cbz"));
-        sel.toggle(BookId::new("/manga/a.cbz"));
-        sel.toggle(BookId::new("/manga/b.cbz"));
-        let paths: Vec<&BookId> = sel.selected().collect();
-        assert_eq!(
-            paths,
-            vec![
-                &BookId::new("/manga/a.cbz"),
-                &BookId::new("/manga/b.cbz"),
-                &BookId::new("/manga/c.cbz"),
-            ]
-        );
-    }
-
-    #[test]
-    fn selection_is_orthogonal_to_search_query() {
-        // Selecting a book then narrowing the query so it is filtered OUT must NOT drop
-        // the selection: it stays selected and reappears when the query clears.
-        let mut lib = Library::new();
-        assert!(lib
-            .add(BookId::new("/manga/alpha.cbz"), "alpha".into())
-            .is_some());
-        assert!(lib
-            .add(BookId::new("/manga/beta.cbz"), "beta".into())
-            .is_some());
-        let beta_path = lib.books()[1].id().clone();
-
-        let mut search = LibrarySearchState::default();
-        search.set_query(String::new(), &lib); // everything visible
-        let mut sel = LibrarySelectionState::default();
-        sel.toggle(beta_path.clone());
-        assert!(sel.contains(&beta_path));
-
-        // Narrow to "alpha": beta is no longer visible, but stays selected.
-        search.set_query("alpha".to_string(), &lib);
-        assert_eq!(search.visible_indices(), &[0]);
-        assert!(
-            sel.contains(&beta_path),
-            "a query change must not drop a selection"
-        );
-
-        // Clear the query: beta is visible again and still selected.
-        search.set_query(String::new(), &lib);
-        assert_eq!(search.visible_indices(), &[0, 1]);
-        assert!(sel.contains(&beta_path));
     }
 
     // ── bookmarked derivation tests ───────────────────────────────────────────

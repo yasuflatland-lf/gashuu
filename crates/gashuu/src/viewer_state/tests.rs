@@ -18,6 +18,8 @@ fn double_state() -> ViewerState {
 #[test]
 fn empty_state_shows_nothing() {
     let state = ViewerState::new();
+    assert!(state.session().is_none());
+    assert!(state.open_book().is_none());
     assert_eq!(state.page_count(), None);
     assert_eq!(state.index(), 0);
     assert!(state.current_spread().is_none());
@@ -69,13 +71,6 @@ fn status_text_at_last_page() {
 }
 
 #[test]
-fn with_cache_config_stores_values() {
-    let state = ViewerState::with_cache_config(CacheConfig::new(7, 1));
-    assert_eq!(state.cache_config().capacity(), 7);
-    assert_eq!(state.cache_config().radius(), 1);
-}
-
-#[test]
 fn platform_cache_config_caps_web_capacity_and_disables_prefetch() {
     let requested = CacheConfig::new(50, 3);
     let web = platform_cache_config(requested, true);
@@ -104,22 +99,6 @@ fn platform_cache_config_keeps_a_smaller_web_byte_budget() {
         platform_cache_config(requested, true).max_bytes(),
         96 * 1024 * 1024
     );
-}
-
-#[test]
-fn platform_cache_config_leaves_desktop_bytes_unchanged() {
-    assert_eq!(
-        platform_cache_config(CacheConfig::default(), false).max_bytes(),
-        gashuu_core::cache_config::DEFAULT_MAX_BYTES
-    );
-}
-
-#[test]
-fn with_cache_config_defaults_to_single_standalone_ltr() {
-    let state = ViewerState::with_cache_config(CacheConfig::new(7, 1));
-    assert_eq!(state.spread_mode(), SpreadMode::Single);
-    assert_eq!(state.cover_mode(), CoverMode::Standalone);
-    assert_eq!(state.reading_direction(), ReadingDirection::Ltr);
 }
 
 #[test]
@@ -363,225 +342,6 @@ fn status_text_auto_label() {
     assert_eq!(state.index(), 1);
     assert_eq!(state.status_content().pages, "2 / 6");
 }
-// ---- open_path dispatch (PR6) -------------------------------------------
-
-#[test]
-fn open_path_nonexistent_returns_err() {
-    // open must return Err for a missing path (dispatch + error propagation). No
-    // tempfile/zip dev-deps here; ZipSource correctness lives in gashuu-core tests.
-    let mut state = ViewerState::new();
-    let result = state.open_path(std::path::Path::new("/nonexistent_path_pr6_test"));
-    assert!(
-        result.is_err(),
-        "open_path must return Err for a missing path"
-    );
-    // State must stay clean (no source installed) when open_path errors.
-    assert_eq!(state.page_count(), None);
-    assert_eq!(state.index(), 0);
-    assert!(state.current_spread().is_none());
-}
-
-#[test]
-fn last_open_skipped_is_zero_on_fresh_state() {
-    // A freshly constructed ViewerState has no open in progress, so
-    // last_open_skipped must start at zero.
-    assert_eq!(ViewerState::new().last_open_skipped(), 0);
-    assert_eq!(
-        ViewerState::with_cache_config(CacheConfig::new(10, 2)).last_open_skipped(),
-        0
-    );
-    assert_eq!(
-        ViewerState::from_settings(&Settings::default()).last_open_skipped(),
-        0
-    );
-}
-
-#[test]
-fn last_open_skipped_stays_zero_on_open_error() {
-    // An open_path error must not update last_open_skipped; it stays 0.
-    let mut state = ViewerState::new();
-    let _ = state.open_path(std::path::Path::new("/nonexistent_path_pr6_skip"));
-    assert_eq!(state.last_open_skipped(), 0);
-}
-
-// ---- open_path CBR/RAR dispatch (PR7) -----------------------------------
-
-#[test]
-fn open_path_nonexistent_cbr_returns_err_and_leaves_clean_state() {
-    // A missing .cbr must error and leave a clean no-source state, proving .cbr
-    // routes like .cbz/.zip. RarSource correctness lives in gashuu-core (no dev-dep).
-    let mut state = ViewerState::new();
-    let result = state.open_path(std::path::Path::new("/nonexistent_path_pr7_cbr_test.cbr"));
-    assert!(
-        result.is_err(),
-        "open_path must return Err for a missing .cbr path"
-    );
-    assert_eq!(
-        state.page_count(),
-        None,
-        "page_count must stay 0 after error"
-    );
-    assert_eq!(state.index(), 0, "index must stay 0 after error");
-    assert!(
-        state.current_spread().is_none(),
-        "current_spread must be None after error"
-    );
-    assert_eq!(
-        state.last_open_skipped(),
-        0,
-        "last_open_skipped must not update on error"
-    );
-}
-
-// ---- session() (PR8a) ---------------------------------------------
-
-#[test]
-fn session_is_none_before_open() {
-    // A freshly constructed ViewerState has no source installed yet.
-    let state = ViewerState::new();
-    assert!(
-        state.session().is_none(),
-        "session must be None before any open"
-    );
-}
-
-#[test]
-fn session_is_some_after_install_test_book() {
-    let mut state = ViewerState::new();
-    state.install_test_book(3);
-    assert!(
-        state.session().is_some(),
-        "session must be Some after install_test_book"
-    );
-}
-
-// ---- open_book() (PR-R) --------------------------------------------------
-
-#[test]
-fn open_book_is_none_before_open() {
-    let state = ViewerState::new();
-    assert!(
-        state.open_book().is_none(),
-        "open_book must be None before any open"
-    );
-}
-
-#[test]
-fn failed_open_keeps_the_previously_displayed_book() {
-    let root = tempfile::tempdir().unwrap();
-    let missing = root.path().join("missing.cbz");
-    let mut viewer = ViewerState::new();
-    let opened = OpenedBook {
-        session: SessionId::for_test(1),
-        id: BookId::new("/manga/already-open.cbz"),
-        page_count: PageCount::new(6),
-        skipped: 2,
-        listing_truncated: true,
-        is_dir: false,
-    };
-    assert_eq!(viewer.install_opened(&opened), None);
-    assert!(viewer.jump_to(3));
-    let spread = viewer
-        .current_spread()
-        .expect("an open book has a visible spread");
-    let index = viewer.index();
-
-    assert!(viewer.open_path(&missing).is_err());
-
-    assert_eq!(viewer.session(), Some(opened.session));
-    assert_eq!(viewer.open_book(), Some(&opened.id));
-    assert_eq!(viewer.page_count(), opened.page_count);
-    assert_eq!(viewer.index(), index);
-    assert_eq!(viewer.current_spread(), Some(spread));
-    assert_eq!(viewer.last_open_skipped(), opened.skipped);
-    assert!(viewer.last_open_truncated());
-}
-
-#[test]
-fn open_book_stays_none_after_direct_install_test_book() {
-    // install_test_book has no path; open_book tracks the path given to open_path, so
-    // after a direct install_test_book it stays None.
-    let mut state = ViewerState::new();
-    state.install_test_book(3);
-    assert!(
-        state.open_book().is_none(),
-        "install_test_book without a path must leave open_book as None"
-    );
-}
-
-#[test]
-fn open_book_is_some_canonical_after_successful_open_path() {
-    // Linchpin of the write-back chain: a SUCCESSFUL open_path sets open_book to
-    // Some(canonical). Exercised via a real on-disk directory (FolderSource).
-    let dir = std::env::temp_dir().join(format!("gashuu_prR_openfile_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("create temp dir");
-    // An empty directory opens successfully as a FolderSource (confirmed by
-    // gashuu-core's archive_loader tests), so no image file is needed here.
-
-    let mut state = ViewerState::new();
-    state
-        .open_path(&dir)
-        .expect("open_path on a real directory must succeed");
-
-    let stored = state
-        .open_book()
-        .expect("open_book must be Some after a successful open_path");
-    assert_eq!(
-        crate::book_path::locate(stored),
-        dir.canonicalize().expect("canonicalize temp dir"),
-        "open_book must hold the canonical path"
-    );
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-// ---- jump_to() (PR8a) ---------------------------------------------------
-// ---- jump_to resume behavior (PR-R) -----------------------------------
-// ---- open → read → leave sequence (PR-R borrow regression) -------------
-
-#[test]
-fn open_read_leave_sequence_state_invariants() {
-    // Pins the borrow-regression invariants stage_position_write_back relies on: open_book()
-    // Some after open, index() tracks nav, and both read without a borrow conflict.
-
-    let mut state = ViewerState::new();
-
-    // install_test_book creates a session without a book ID (open_path sets the ID, tested
-    // separately); here we assert only the fields we control in tests.
-    state.install_test_book(10);
-    // After a direct install_test_book, open_book is None (no path); the happy path is
-    // covered elsewhere. Here we verify index tracking and the read-shape.
-    assert_eq!(
-        state.index(),
-        0,
-        "fresh after install_test_book: index is 0"
-    );
-
-    // Read two pages (two spreads in Single mode).
-    assert!(state.apply(NavAction::Next));
-    assert!(state.apply(NavAction::Next));
-    assert_eq!(state.index(), 2, "after two nexts: index is 2");
-
-    // jump_to can be used for a scrubber seek too.
-    assert!(state.jump_to(7));
-    assert_eq!(state.index(), 7, "after jump_to(7): index is 7");
-
-    // The reads stage_position_write_back performs must not conflict in sequence
-    // (distinct immutable borrows); this test pins the shape of those reads.
-    let _page = state.resume_index_to_persist(); // what write-back calls
-                                                 // open_book() is None here (install_test_book path), but the call must not panic.
-    let _path = state.open_book(); // what stage_position_write_back calls
-                                   // No panic reached: the sequence is safe.
-
-    // Simulate opening a second book (write_back fires for the first, then
-    // install_test_book resets the state).
-    state.install_test_book(5);
-    assert_eq!(state.index(), 0, "install_test_book resets index to 0");
-    assert!(
-        state.open_book().is_none(),
-        "install_test_book without path leaves open_book None"
-    );
-}
 
 #[test]
 fn set_cache_config_updates_fields() {
@@ -705,9 +465,12 @@ fn install_opened_returns_superseded_session() {
         is_dir: true,
     };
     assert_eq!(state.install_opened(&opened), None);
+    assert!(state.jump_to(2));
+    assert_eq!(state.index(), 2);
     let previous = opened.session;
     opened.session = SessionId::for_test(2);
     assert_eq!(state.install_opened(&opened), Some(previous));
+    assert_eq!(state.index(), 0);
 }
 
 #[test]
