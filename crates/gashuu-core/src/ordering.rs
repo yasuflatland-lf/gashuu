@@ -103,77 +103,9 @@ mod natural_cmp_tests {
     }
 
     #[test]
-    fn mixed_case_volumes_sort_numerically() {
-        let mut names = ["Berserk 10", "berserk 2", "Berserk 1"];
-        names.sort_by(|a, b| natural_cmp(a, b));
-        assert_eq!(names, ["Berserk 1", "berserk 2", "Berserk 10"]);
-    }
-
-    #[test]
-    fn case_insensitive_content_decides_before_raw_case() {
-        assert_eq!(natural_cmp("AA", "a0"), Ordering::Greater);
-    }
-
-    #[test]
     fn padding_tie_break_runs_after_the_whole_string() {
         assert_eq!(natural_cmp("01 b", "1 a"), Ordering::Greater);
         assert_eq!(natural_cmp("001b", "1a"), Ordering::Greater);
-    }
-
-    #[test]
-    fn raw_tie_break_is_total() {
-        for (a, b) in [
-            ("A.png", "a.png"),
-            ("001.png", "1.png"),
-            ("File01", "file1"),
-        ] {
-            assert_eq!(natural_cmp(a, b), natural_cmp(b, a).reverse());
-            assert_ne!(natural_cmp(a, b), Ordering::Equal);
-        }
-    }
-
-    #[test]
-    fn numbers_sort_by_value_not_lexically() {
-        assert_eq!(natural_cmp("2.png", "10.png"), Ordering::Less);
-        assert_eq!(natural_cmp("10.png", "2.png"), Ordering::Greater);
-    }
-
-    #[test]
-    fn mixed_text_and_numbers() {
-        assert_eq!(natural_cmp("img1.png", "img2.png"), Ordering::Less);
-        assert_eq!(natural_cmp("img2.png", "img10.png"), Ordering::Less);
-    }
-
-    #[test]
-    fn case_insensitive_with_stable_tiebreak() {
-        assert_eq!(natural_cmp("a.png", "B.png"), Ordering::Less);
-        assert_eq!(natural_cmp("A.png", "a.png"), Ordering::Less);
-    }
-
-    #[test]
-    fn equal_strings_are_equal() {
-        assert_eq!(natural_cmp("005.png", "005.png"), Ordering::Equal);
-    }
-
-    #[test]
-    fn same_value_different_padding_is_deterministic() {
-        // Equal numeric value: more leading zeros sort first (stable, total order).
-        assert_eq!(natural_cmp("001.png", "1.png"), Ordering::Less);
-    }
-
-    #[test]
-    fn bare_numeric_strings_sort_numerically() {
-        assert_eq!(natural_cmp("2", "10"), Ordering::Less);
-        assert_eq!(natural_cmp("10", "2"), Ordering::Greater);
-        assert_eq!(natural_cmp("7", "7"), Ordering::Equal);
-    }
-
-    #[test]
-    fn empty_strings() {
-        assert_eq!(natural_cmp("", ""), Ordering::Equal);
-        assert_eq!(natural_cmp("", "a"), Ordering::Less);
-        assert_eq!(natural_cmp("a", ""), Ordering::Greater);
-        assert_eq!(natural_cmp("", "1"), Ordering::Less);
     }
 
     #[test]
@@ -182,6 +114,123 @@ mod natural_cmp_tests {
         // string compares less via natural_cmp's case-insensitive char comparison.
         assert_eq!(natural_cmp("1vol", "vol1"), Ordering::Less);
         assert_eq!(natural_cmp("vol1", "1vol"), Ordering::Greater);
+    }
+
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn name() -> impl Strategy<Value = String> {
+            prop_oneof![
+                4 => "[0-9aAbB_. ]{0,8}",
+                2 => "[0-9]{0,4}[a-z]?[0-9]{0,4}",
+                1 => ".{0,6}",
+                1 => "[0-9Ａ-Ｚａ-ｚ０-９ßİı_]{0,6}",
+            ]
+        }
+
+        fn natural_key(s: &str) -> String {
+            let mut rest = s;
+            let mut key = String::new();
+            while let Some(c) = rest.chars().next() {
+                if c.is_ascii_digit() {
+                    let end = rest
+                        .find(|c: char| !c.is_ascii_digit())
+                        .unwrap_or(rest.len());
+                    let digits = rest[..end].trim_start_matches('0');
+                    key.push_str(if digits.is_empty() { "0" } else { digits });
+                    rest = &rest[end..];
+                } else {
+                    key.push(c.to_ascii_lowercase());
+                    rest = &rest[c.len_utf8()..];
+                }
+            }
+            key
+        }
+
+        fn variant(base: &str, uppercase: u8, padding: [u8; 8]) -> String {
+            let mut result = String::new();
+            let mut in_number = false;
+            for (i, c) in base.chars().enumerate() {
+                if c.is_ascii_digit() && !in_number {
+                    result.extend(std::iter::repeat_n('0', usize::from(padding[i])));
+                }
+                in_number = c.is_ascii_digit();
+                result.push(if uppercase & (1 << i) != 0 {
+                    c.to_ascii_uppercase()
+                } else {
+                    c
+                });
+            }
+            result
+        }
+
+        proptest! {
+            /// Swapping names reverses their order, and only identical names compare equal.
+            #[test]
+            fn prop_natural_cmp_is_antisymmetric_and_consistent_with_equality(a in name(), b in name()) {
+                let order = natural_cmp(&a, &b);
+                prop_assert_eq!(order, natural_cmp(&b, &a).reverse());
+                prop_assert_eq!(order == Ordering::Equal, a == b);
+                let lowercase = a.to_ascii_lowercase();
+                prop_assert_eq!(natural_cmp(&a, &lowercase) == Ordering::Equal, a == lowercase);
+            }
+
+            /// In an ordered triple, the first name also precedes or equals the last.
+            #[test]
+            fn prop_natural_cmp_is_transitive(a in name(), b in name(), c in name()) {
+                let mut names = [a, b, c];
+                names.sort_by(|a, b| natural_cmp(a, b));
+                let [a, b, c] = &names;
+                prop_assert!(!natural_cmp(a, b).is_gt());
+                prop_assert!(!natural_cmp(b, c).is_gt());
+                prop_assert!(!natural_cmp(a, c).is_gt());
+            }
+
+            /// Every earlier name in a sorted list compares at or before every later name.
+            #[test]
+            fn prop_sorted_names_are_pairwise_ordered(mut names in prop::collection::vec(name(), 0..16)) {
+                names.sort_by(|a, b| natural_cmp(a, b));
+                for (i, earlier) in names.iter().enumerate() {
+                    for later in &names[i + 1..] {
+                        prop_assert!(!natural_cmp(earlier, later).is_gt());
+                    }
+                }
+            }
+
+            /// Numbers within otherwise identical names sort by value regardless of padding.
+            #[test]
+            fn prop_embedded_numbers_compare_by_value(prefix in "[a-zA-Z _-]{0,6}", suffix in "([.a-z][a-z0-9.]{0,4})?",
+                n in any::<u64>(), m in any::<u64>(), left in 0..3usize, right in 0..3usize) {
+                prop_assume!(n != m);
+                let a = format!("{prefix}{}{n}{suffix}", "0".repeat(left));
+                let b = format!("{prefix}{}{m}{suffix}", "0".repeat(right));
+                prop_assert_eq!(natural_cmp(&a, &b), n.cmp(&m));
+            }
+
+            /// Lowercasing preserves the order of names with different natural keys.
+            #[test]
+            fn prop_ascii_case_never_orders_different_names(a in name(), b in name()) {
+                prop_assume!(natural_key(&a) != natural_key(&b));
+                prop_assert_eq!(natural_cmp(&a, &b), natural_cmp(&a.to_ascii_lowercase(), &b.to_ascii_lowercase()));
+            }
+
+            /// Raw spelling breaks ties between case and zero-padding variants of a name.
+            #[test]
+            fn prop_equal_keys_fall_back_to_the_raw_string(base in "[0-9a-z_. ]{0,8}",
+                masks in any::<[u8; 2]>(), left in prop::array::uniform8(0u8..3), right in prop::array::uniform8(0u8..3)) {
+                let a = variant(&base, masks[0], left);
+                let b = variant(&base, masks[1], right);
+                prop_assert_eq!(natural_cmp(&a, &b), a.cmp(&b));
+            }
+
+            /// The empty name comes before every non-empty name.
+            #[test]
+            fn prop_empty_name_sorts_first(s in name()) {
+                prop_assume!(!s.is_empty());
+                prop_assert_eq!(natural_cmp("", &s), Ordering::Less);
+            }
+        }
     }
 }
 

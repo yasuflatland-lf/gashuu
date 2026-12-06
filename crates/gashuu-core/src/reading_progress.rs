@@ -128,13 +128,6 @@ mod tests {
     }
 
     #[test]
-    fn with_last_viewed_is_verbatim_when_total_unknown() {
-        let progress = ReadingProgress::default().with_last_viewed(9);
-        assert_eq!(progress.last_viewed(), 9);
-        assert_eq!(progress.total(), None);
-    }
-
-    #[test]
     fn default_is_unread_unknown_total() {
         assert_eq!(ReadingProgress::default(), ReadingProgress::new(0, None));
     }
@@ -178,36 +171,9 @@ mod tests {
     // --- fraction ---
 
     #[test]
-    fn fraction_total_none_is_always_zero() {
-        let p = ReadingProgress::new(0, None);
-        assert_eq!(p.fraction(), 0.0);
-
-        let p2 = ReadingProgress::new(5, None);
-        assert_eq!(p2.fraction(), 0.0);
-    }
-
-    #[test]
-    fn fraction_unread() {
-        let p = ReadingProgress::new(0, nz(10));
-        assert_eq!(p.fraction(), 0.0);
-    }
-
-    #[test]
     fn fraction_partway() {
         let p = ReadingProgress::new(5, nz(10));
         assert_eq!(p.fraction(), 5.0 / 9.0);
-    }
-
-    #[test]
-    fn fraction_last_page_is_one() {
-        let p = ReadingProgress::new(9, nz(10));
-        assert_eq!(p.fraction(), 1.0);
-    }
-
-    #[test]
-    fn fraction_overshoot_clamps_to_one() {
-        let p = ReadingProgress::new(99, nz(10));
-        assert_eq!(p.fraction(), 1.0);
     }
 
     #[test]
@@ -217,18 +183,6 @@ mod tests {
     }
 
     // --- current ---
-
-    #[test]
-    fn current_at_zero_is_one() {
-        let p = ReadingProgress::new(0, nz(10));
-        assert_eq!(p.current(), 1);
-    }
-
-    #[test]
-    fn current_partway() {
-        let p = ReadingProgress::new(5, nz(10));
-        assert_eq!(p.current(), 6);
-    }
 
     #[test]
     fn current_saturates_at_usize_max() {
@@ -244,25 +198,61 @@ mod tests {
         assert_eq!(p.recorded(), 40);
     }
 
-    #[test]
-    fn new_leaves_position_verbatim_when_total_unknown() {
-        // An unknown total cannot bound anything, so the position is stored as-is.
-        let p = ReadingProgress::new(40, None);
-        assert_eq!(p.last_viewed(), 40);
-        assert_eq!(p.current(), 41);
-    }
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
 
-    #[test]
-    fn current_never_exceeds_total() {
-        for total in 1..=8usize {
-            for last_viewed in 0..=12usize {
-                let p = ReadingProgress::new(last_viewed, nz(total));
-                let t = p.total().expect("a Some total stays Some");
-                assert!(
-                    p.current() <= t.get(),
-                    "current {} exceeds total {t} (last_viewed {last_viewed})",
-                    p.current()
-                );
+        proptest! {
+            /// Later positions never move the display page or reading fraction backwards.
+            #[test]
+            fn prop_progress_reads_stay_in_the_book_and_grow_with_the_position(
+                count in prop::option::weighted(0.75, 1usize..=100_000),
+                a in 0usize..200_000, b in 0usize..200_000,
+            ) {
+                let total = count.and_then(PageCount::new);
+                let lo = a.min(b);
+                let hi = a.max(b);
+                let progress = |position| ReadingProgress::new(position, total);
+                prop_assert!(progress(lo).fraction() <= progress(hi).fraction());
+                prop_assert!(progress(lo).current() <= progress(hi).current());
+                if total != Some(PageCount::ONE) {
+                    prop_assert_eq!(progress(0).fraction(), 0.0);
+                }
+                for position in [0, lo, hi] {
+                    let p = progress(position);
+                    prop_assert!((0.0..=1.0).contains(&p.fraction()));
+                    if let Some(t) = count {
+                        prop_assert_eq!(p.current(), position.min(t - 1) + 1);
+                        if t >= 2 {
+                            prop_assert_eq!(p.fraction() == 1.0, p.current() == t);
+                        }
+                    } else {
+                        prop_assert_eq!(p.fraction(), 0.0);
+                        prop_assert_eq!(p.current(), position + 1);
+                        prop_assert_eq!(p.last_viewed(), position);
+                        prop_assert_eq!(p.recorded(), position);
+                    }
+                }
+            }
+
+            /// Updating the page or the measured total agrees with constructing the same bookmark.
+            #[test]
+            fn prop_builders_agree_with_new(
+                count in prop::option::of(1usize..=1000), t2 in 1usize..=1000,
+                a in 0usize..2000, b in 0usize..2000,
+            ) {
+                let total = count.and_then(PageCount::new);
+                let original = ReadingProgress::new(a, total);
+                let updated = original.with_last_viewed(b);
+                // Writing back the displayed index preserves an overshooting bookmark.
+                let expected = if b == original.last_viewed() { a } else { b };
+                prop_assert_eq!(updated, ReadingProgress::new(expected, total));
+                prop_assert_eq!(original.with_last_viewed(original.last_viewed()), original);
+
+                let measured = PageCount::new(t2).unwrap();
+                let updated = original.with_total(measured);
+                prop_assert_eq!(updated, ReadingProgress::new(original.recorded(), Some(measured)));
+                prop_assert_eq!(updated.total(), Some(measured));
             }
         }
     }
