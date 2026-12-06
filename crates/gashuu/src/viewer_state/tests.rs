@@ -147,22 +147,22 @@ fn double_standalone_spread_has_trailing_for_pairs_only() {
 
     // Cover page 0: no trailing.
     let cover = state.current_spread().unwrap();
-    assert!(cover.trailing.is_none());
+    assert!(cover.trailing().is_none());
 
     // {1,2}: trailing present.
     state.apply(NavAction::Next);
     assert_eq!(state.index(), 1);
-    assert!(state.current_spread().unwrap().trailing.is_some());
+    assert!(state.current_spread().unwrap().trailing().is_some());
 
     // {3,4}: trailing present.
     state.apply(NavAction::Next);
     assert_eq!(state.index(), 3);
-    assert!(state.current_spread().unwrap().trailing.is_some());
+    assert!(state.current_spread().unwrap().trailing().is_some());
 
     // {5}: last odd page stands alone, no trailing.
     state.apply(NavAction::Next);
     assert_eq!(state.index(), 5);
-    assert!(state.current_spread().unwrap().trailing.is_none());
+    assert!(state.current_spread().unwrap().trailing().is_none());
 }
 
 // ---- Delegation seam ---------------------------------------------------

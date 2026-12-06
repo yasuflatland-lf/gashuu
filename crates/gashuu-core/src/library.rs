@@ -51,7 +51,7 @@ impl From<Book> for BookRecord {
             path: book.id,
             title: book.title,
             last_page: book.progress.last_viewed(),
-            page_count: book.progress.total_count(),
+            page_count: book.progress.total(),
             overrides: book.overrides,
         }
     }
@@ -126,11 +126,6 @@ impl Book {
         &self.title
     }
 
-    /// Total page count cached at open time, or `None` when unknown.
-    pub fn page_count_opt(&self) -> Option<usize> {
-        self.progress.total()
-    }
-
     /// This book's stored reading progress.
     pub fn progress(&self) -> ReadingProgress {
         self.progress
@@ -163,10 +158,10 @@ fn merge_group(key: BookId, members: Vec<Book>) -> Book {
         .next()
         .expect("a resolution group has at least one member");
     let mut last_viewed = survivor.progress.last_viewed();
-    let mut total = survivor.progress.total_count();
+    let mut total = survivor.progress.total();
     for member in iter {
         last_viewed = last_viewed.max(member.progress.last_viewed());
-        total = total.or(member.progress.total_count());
+        total = total.or(member.progress.total());
         if survivor.overrides.is_empty() {
             survivor.overrides = member.overrides;
         }
@@ -267,11 +262,6 @@ impl Library {
         self.books.clear();
         self.last_opened = None;
         changed
-    }
-
-    /// The most recently opened book's ID if it is still on the shelf.
-    pub fn bookmark(&self) -> Option<&BookId> {
-        self.book(self.last_opened()?).map(Book::id)
     }
 
     /// Add a book and return its stored ID. A duplicate leaves the shelf unchanged.

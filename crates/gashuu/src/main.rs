@@ -630,7 +630,12 @@ fn run_app(
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        handlers::start_update_check(&ui, &settings, &settings_store, false);
+        handlers::start_update_check(
+            &ui,
+            &settings,
+            &settings_store,
+            handlers::CheckRequest::Automatic,
+        );
     }
 
     #[cfg(not(target_arch = "wasm32"))]
