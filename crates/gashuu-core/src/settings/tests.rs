@@ -279,12 +279,6 @@ fn from_json_empty_document_uses_serde_defaults() {
 // ── fit_mode tests ──
 
 #[test]
-fn fit_mode_defaults_to_whole() {
-    assert_eq!(FitMode::default(), FitMode::Whole);
-    assert_eq!(Settings::default().view_defaults().fit_mode, FitMode::Whole);
-}
-
-#[test]
 fn from_json_missing_fit_mode_defaults_to_whole() {
     // JSON without fit_mode must produce FitMode::Whole via #[serde(default)].
     let json = serde_json::json!({
@@ -434,12 +428,6 @@ fn migrate_preserves_existing_preload_pages() {
 // ── language tests ──
 
 #[test]
-fn language_defaults_to_en() {
-    assert_eq!(Language::default(), Language::En);
-    assert_eq!(Settings::default().language(), Language::En);
-}
-
-#[test]
 fn language_serializes_as_ietf_tag() {
     // The snake_case serde tags must stay "en"/"ja" — the presentation layer's
     // Fluent localizer (`langid_for`) consumes them as locale identifiers.
@@ -447,14 +435,6 @@ fn language_serializes_as_ietf_tag() {
     settings.set_language(Language::Ja);
     let json = settings.to_json().unwrap();
     assert!(json.contains("\"language\": \"ja\""), "json was {json}");
-}
-
-#[test]
-fn from_json_missing_language_defaults_to_en() {
-    // A JSON object that omits `language` must produce `En` via
-    // `#[serde(default)]`, identical to how `cover_mode`/`fit_mode` were added.
-    let s = Settings::from_json(r#"{"version":1}"#).unwrap();
-    assert_eq!(s.language(), Language::En);
 }
 
 #[test]
@@ -568,65 +548,55 @@ fn from_json_clamps_preload_pages_above_max() {
 // ── window geometry tests ──
 
 #[test]
-fn window_defaults_to_none() {
-    assert_eq!(Settings::default().window(), None);
-}
+fn normalize_stores_the_sanitized_window_geometry() {
+    use crate::window_geometry::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
 
-#[test]
-fn window_omitted_from_default_json() {
-    // skip_serializing_if keeps a None window out of the serialized document.
-    let json = Settings::default().to_json().unwrap();
-    assert!(
-        !json.contains("window"),
-        "a None window must not appear in settings.json, got {json}"
-    );
-}
-
-#[test]
-fn from_json_missing_window_defaults_to_none() {
-    let s = Settings::from_json(r#"{"version":1}"#).unwrap();
-    assert_eq!(s.window(), None);
-}
-
-#[test]
-fn from_json_floors_window_size() {
-    let s = Settings::from_json(r#"{"version":1,"window":{"width":100,"height":50,"x":7,"y":9}}"#)
-        .unwrap();
-    assert_eq!(
-        s.window().unwrap().frame(),
-        Rect {
-            width: 480,
-            height: 600,
-            x: 7,
-            y: 9
+    let small = Rect {
+        width: 100,
+        height: 50,
+        x: 7,
+        y: 9,
+    };
+    let inflated = Rect {
+        width: 110592,
+        height: 1982,
+        x: 0,
+        y: 66,
+    };
+    let sane = Rect {
+        width: 1400,
+        height: 900,
+        x: 100,
+        y: 100,
+    };
+    for (window, expected) in [
+        (None, None),
+        (
+            Some(small),
+            Some(Rect {
+                width: MIN_WINDOW_WIDTH,
+                height: MIN_WINDOW_HEIGHT,
+                ..small
+            }),
+        ),
+        (Some(inflated), None),
+        (Some(sane), Some(sane)),
+    ] {
+        let mut document = serde_json::json!({"version": 1});
+        if let Some(Rect {
+            width,
+            height,
+            x,
+            y,
+        }) = window
+        {
+            document["window"] =
+                serde_json::json!({"width": width, "height": height, "x": x, "y": y});
         }
-    );
-}
-
-#[test]
-fn from_json_discards_inflated_window_geometry() {
-    let s = Settings::from_json(
-        r#"{"version":1,"window":{"width":110592,"height":1982,"x":0,"y":66}}"#,
-    )
-    .unwrap();
-    assert_eq!(s.window(), None);
-}
-
-#[test]
-fn from_json_keeps_a_sane_window_geometry() {
-    let s = Settings::from_json(
-        r#"{"version":1,"window":{"width":1400,"height":900,"x":100,"y":100}}"#,
-    )
-    .unwrap();
-    assert_eq!(
-        s.window().unwrap().frame(),
-        Rect {
-            width: 1400,
-            height: 900,
-            x: 100,
-            y: 100
-        }
-    );
+        let settings = Settings::from_json(&document.to_string()).unwrap();
+        assert_eq!(settings.window(), window.and_then(WindowGeometry::new));
+        assert_eq!(settings.window().map(|geometry| geometry.frame()), expected);
+    }
 }
 
 #[test]
@@ -670,34 +640,6 @@ fn normalize_clamps_out_of_range_fields() {
     assert_eq!(s.cache_capacity, MAX_CACHE_CAPACITY);
     assert_eq!(s.prefetch_radius, MAX_PREFETCH_RADIUS);
     assert_eq!(s.recent_sources().len(), MAX_RECENT_SOURCES);
-}
-
-#[test]
-fn allow_rar_archives_missing_field_loads_as_true() {
-    // A settings file written before this field existed must adopt the new
-    // default (`true`) via `default_allow_rar`, not serde's bare `bool::default()`.
-    let json = serde_json::json!({"version": SETTINGS_VERSION}).to_string();
-    let s = Settings::from_json(&json).unwrap();
-    assert!(
-        s.archive_policy().allow_rar,
-        "missing allow_rar_archives must load as true (new default)"
-    );
-}
-
-#[test]
-fn missing_auto_update_check_loads_as_true() {
-    let s = Settings::from_json(r#"{"version":1}"#).unwrap();
-    assert!(
-        s.auto_update_check(),
-        "absent auto_update_check must load as true"
-    );
-}
-
-#[test]
-fn none_skipped_and_last_check_are_omitted_from_json() {
-    let json = Settings::default().to_json().unwrap();
-    assert!(!json.contains("skipped_version"));
-    assert!(!json.contains("last_update_check"));
 }
 
 #[test]

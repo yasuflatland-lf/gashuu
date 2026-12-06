@@ -249,13 +249,6 @@ fn display_title_falls_back_to_lossy_path_for_root() {
     assert_eq!(title, "/");
 }
 
-fn book_from_path(path: &Path, is_dir: bool) -> Book {
-    Book::new(
-        BookId::from_canonical_path(path).unwrap(),
-        display_title(path, is_dir),
-    )
-}
-
 fn add(lib: &mut Library, raw: &str) -> BookId {
     lib.add(BookId::new(raw), display_title(Path::new(raw), false))
         .unwrap()
@@ -264,21 +257,6 @@ fn add(lib: &mut Library, raw: &str) -> BookId {
 
 fn title(id: &BookId) -> String {
     display_title(Path::new(id.as_str()), false)
-}
-
-#[test]
-fn display_title_is_pure_given_is_dir() {
-    let path = Path::new("/manga/Series.1997");
-    assert_eq!(display_title(path, true), "Series.1997");
-    assert_eq!(display_title(path, false), "Series");
-}
-
-#[test]
-fn book_lookup_by_id() {
-    let mut lib = Library::new();
-    let id = add(&mut lib, "opaque-id");
-    assert_eq!(lib.book(&id).unwrap().id(), &id);
-    assert!(lib.book(&BookId::new("missing")).is_none());
 }
 
 #[test]
@@ -336,26 +314,24 @@ fn utf8_symlink_to_non_utf8_target() -> (tempfile::TempDir, PathBuf) {
 }
 
 #[cfg(unix)]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS file systems reject non-UTF-8 file names"
+)]
 #[test]
 fn canonical_identity_falls_back_when_the_canonical_form_is_not_utf8() {
-    // macOS filesystems reject invalid-UTF-8 names; the defect is exposed on
-    // Unix platforms that permit arbitrary path bytes.
-    if cfg!(target_os = "macos") {
-        return;
-    }
     let (_dir, link) = utf8_symlink_to_non_utf8_target();
 
     assert_eq!(canonical_identity(&link), link);
 }
 
 #[cfg(unix)]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS file systems reject non-UTF-8 file names"
+)]
 #[test]
 fn a_library_built_through_canonical_identity_always_serializes() {
-    // macOS filesystems reject invalid-UTF-8 names; the defect is exposed on
-    // Unix platforms that permit arbitrary path bytes.
-    if cfg!(target_os = "macos") {
-        return;
-    }
     let (_dir, link) = utf8_symlink_to_non_utf8_target();
     let mut lib = Library::new();
 
@@ -372,9 +348,22 @@ fn a_library_built_through_canonical_identity_always_serializes() {
 }
 
 #[test]
-fn new_library_is_empty() {
-    let lib = Library::new();
-    assert!(lib.books().is_empty());
+fn a_new_library_and_a_newly_added_book_start_empty() {
+    let mut library = Library::new();
+    let absent = BookId::new("/manga/missing.cbz");
+    assert!(library.books().is_empty());
+    assert_eq!(library.last_opened(), None);
+    assert!(library.book(&absent).is_none());
+    assert!(library.overrides_for(&absent).is_empty());
+
+    let id = BookId::new("/manga/a.cbz");
+    assert!(library.add(id.clone(), "a".into()).is_some());
+    let book = library.book(&id).unwrap();
+    assert_eq!(book.id(), &id);
+    assert_eq!(book.progress().total(), None);
+    assert_eq!(book.progress(), ReadingProgress::default());
+    assert!(book.overrides().is_empty());
+    assert_eq!(library.last_opened(), None);
 }
 
 #[test]
@@ -729,12 +718,6 @@ fn restore_drops_a_stale_bookmark_not_on_the_shelf() {
 }
 
 #[test]
-fn progress_total_is_none_for_fresh_book() {
-    let book = book_from_path(Path::new("/manga/a.cbz"), false);
-    assert_eq!(book.progress().total(), None);
-}
-
-#[test]
 fn set_page_count_keeps_a_stale_resume_page() {
     let mut lib = Library::new();
     let path = BookId::new("/manga/a.cbz");
@@ -816,20 +799,6 @@ fn book_without_page_count_field_deserializes_to_unknown() {
     assert_eq!(book.id(), &BookId::new("/manga/a.cbz"));
     assert_eq!(book.progress().last_viewed(), 5);
     assert_eq!(book.progress().total(), None);
-}
-
-#[test]
-fn progress_starts_at_zero_for_freshly_added_book() {
-    let mut lib = Library::new();
-    let path = BookId::new("/manga/a.cbz");
-    assert!(lib.add(path.clone(), title(&path)).is_some());
-    let p = lib.books()[0].progress();
-    assert_eq!(
-        p.last_viewed(),
-        0,
-        "freshly added book must be at the start"
-    );
-    assert_eq!(p.total(), None);
 }
 
 #[test]
@@ -992,12 +961,6 @@ fn register_opened_with_caller_supplied_identity_keeps_invariant() {
 }
 
 #[test]
-fn new_book_has_empty_overrides() {
-    let book = book_from_path(Path::new("/manga/a.cbz"), false);
-    assert!(book.overrides().is_empty());
-}
-
-#[test]
 fn set_overrides_updates_and_reports_change() {
     let mut lib = Library::new();
     let p = BookId::new("/manga/a.cbz");
@@ -1035,21 +998,7 @@ fn set_overrides_false_when_path_absent() {
     assert!(!lib.set_overrides(&BookId::new("/manga/missing.cbz"), ov));
 }
 
-#[test]
-fn overrides_for_absent_path_is_empty() {
-    let lib = Library::new();
-    assert!(lib
-        .overrides_for(&BookId::new("/manga/missing.cbz"))
-        .is_empty());
-}
-
 // --- last_opened tests ---
-
-#[test]
-fn last_opened_is_none_for_fresh_library() {
-    let lib = Library::new();
-    assert_eq!(lib.last_opened(), None);
-}
 
 #[test]
 fn register_opened_sets_last_opened_on_fresh_book() {

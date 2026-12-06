@@ -209,9 +209,14 @@ fn archive_kind_wire_round_trip() {
 
 #[test]
 fn detect_kind_table() {
-    let cases: [(&str, &[u8], Option<ArchiveKind>); 7] = [
+    let cases: [(&str, &[u8], Option<ArchiveKind>); 12] = [
         ("a.cbz", b"", Some(ArchiveKind::Zip)),
         ("A.CBR", b"", Some(ArchiveKind::Rar)),
+        ("x.cbr", b"", Some(ArchiveKind::Rar)),
+        ("x.rar", b"", Some(ArchiveKind::Rar)),
+        ("x.zip", b"", Some(ArchiveKind::Zip)),
+        ("x.txt", b"", None),
+        ("noext", b"", None),
         ("x.txt", b"PK\x03\x04", Some(ArchiveKind::Zip)),
         ("x", b"Rar!\x1A\x07\x00", Some(ArchiveKind::Rar)),
         ("x", b"PK", None),
@@ -266,41 +271,6 @@ fn probe_page_count_read_at_empty_zip_is_empty_book_with_name_label() {
         ),
         Err(CoreError::EmptyBook { label }) if label == "empty.cbz"
     ));
-}
-
-#[test]
-fn kind_from_name_cbr_lowercase_is_rar() {
-    assert_eq!(kind_from_name("x.cbr"), Some(Kind::Rar));
-}
-
-#[test]
-fn kind_from_name_rar_lowercase_is_rar() {
-    assert_eq!(kind_from_name("x.rar"), Some(Kind::Rar));
-}
-
-#[test]
-fn kind_from_name_cbr_uppercase_is_rar() {
-    assert_eq!(kind_from_name("x.CBR"), Some(Kind::Rar));
-}
-
-#[test]
-fn kind_from_name_cbz_lowercase_is_zip() {
-    assert_eq!(kind_from_name("x.cbz"), Some(Kind::Zip));
-}
-
-#[test]
-fn kind_from_name_zip_lowercase_is_zip() {
-    assert_eq!(kind_from_name("x.zip"), Some(Kind::Zip));
-}
-
-#[test]
-fn kind_from_name_txt_is_none() {
-    assert_eq!(kind_from_name("x.txt"), None);
-}
-
-#[test]
-fn kind_from_name_no_extension_is_none() {
-    assert_eq!(kind_from_name("noext"), None);
 }
 
 #[test]
