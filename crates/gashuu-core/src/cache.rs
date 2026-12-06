@@ -3,10 +3,11 @@
 //!
 //! `ImageCache::get_cached` returns a shared image and schedules neighbour prefetch on
 //! a hit. On a miss, callers can use `CacheDispatch::decode_and_cache` to read and
-//! decode on a worker and warm neighbouring pages. Prefetch queues the nearest
-//! pages first, favouring the higher index on ties, and inserts each successful
-//! decode immediately. Each insertion promotes the window, with the current page
-//! most recently used. Requesting a failed page directly surfaces the decode error.
+//! decode on a worker and warm neighbouring pages. Across all requests, prefetch
+//! reserves up to the radius, nearest first with the higher index on ties. Each
+//! task releases its reservation when it finishes. Only the latest request
+//! promotes its window. Older completions enter at the LRU end only if there
+//! is room. Requesting a failed page directly surfaces the decode error.
 
 use crate::cache_config::CacheConfig;
 use crate::error::CoreError;
@@ -17,11 +18,12 @@ use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::hash::Hash;
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Default number of decoded images held in the LRU.
 pub const DEFAULT_CAPACITY: usize = 50;
-/// Default prefetch radius: pages on each side of the current page to warm.
+/// Default prefetch radius: distance to eligible neighbours and shared reservation limit.
 pub const DEFAULT_PREFETCH_RADIUS: usize = 3;
 
 /// An LRU of decoded pages paired with a running total of their decoded bytes, kept together so
@@ -71,6 +73,24 @@ impl<K: Hash + Eq + Clone> DecodedLru<K> {
         }
         self.total_bytes += new_bytes;
         self.evict_to_budget();
+    }
+
+    /// Insert `img` at the least recently used end without evicting any other
+    /// entry. Does nothing when `key` is already cached or the count ceiling is
+    /// reached. If the byte budget is exceeded afterwards, `evict_to_budget`
+    /// pops the LRU end, which is this page, first. Returns whether `img` is
+    /// resident afterwards.
+    pub fn put_least_recent(&mut self, key: K, img: Arc<DecodedImage>) -> bool {
+        if self.lru.contains(&key) || self.lru.len() == self.lru.cap().get() {
+            return false;
+        }
+        let new_bytes = img.rgba().len() as u128;
+        let displaced = self.lru.push(key.clone(), img);
+        debug_assert!(displaced.is_none());
+        self.lru.demote(&key);
+        self.total_bytes += new_bytes;
+        self.evict_to_budget();
+        self.lru.contains(&key)
     }
 
     pub fn remove(&mut self, key: &K) -> Option<Arc<DecodedImage>> {
@@ -156,8 +176,19 @@ impl PrefetchWindow {
     }
 }
 
+/// A prefetch window tagged with the request generation that asked for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PrefetchRequest {
+    window: PrefetchWindow,
+    generation: u64,
+}
+
 /// Shared, thread-safe cache state. Held behind an `Arc` so background prefetch
 /// tasks can outlive the `ImageCache` handle without dangling.
+///
+/// All requests share a reservation limit of one radius. Each task releases its
+/// own slot, and only the latest request can promote its window. Older results
+/// can fill available space at the LRU end.
 ///
 /// Locking discipline: when both mutexes are held at once, always acquire
 /// `cache` before `in_flight` (`cached` only takes `cache`). Keep this order in
@@ -170,22 +201,25 @@ struct Inner {
     len: usize,
     cache: Mutex<DecodedLru<usize>>,
     in_flight: Mutex<HashSet<usize>>,
+    /// Generation of the most recent prefetch request. Only that request promotes.
+    latest_request: AtomicU64,
 }
 
-/// RAII guard that clears the reserved in-flight indices when dropped, so a panic
+/// RAII guard that clears any remaining reservations when dropped, so a panic
 /// in the decode/insert section can never permanently leak in-flight markers
 /// (a leaked marker would silently disable prefetch for that page for the cache's
 /// lifetime). The `Drop` recovers a poisoned lock via `into_inner` so it can never
 /// double-panic while unwinding.
 struct InFlightGuard<'a> {
     in_flight: &'a Mutex<HashSet<usize>>,
-    keys: Vec<usize>,
+    // A completed task clears its slot because a newer request may reserve its key again.
+    keys: Vec<Option<usize>>,
 }
 
 impl Drop for InFlightGuard<'_> {
     fn drop(&mut self) {
         let mut in_flight = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
-        for k in &self.keys {
+        for k in self.keys.iter().flatten() {
             in_flight.remove(k);
         }
     }
@@ -197,13 +231,34 @@ impl Inner {
         self.cache.lock().unwrap().get(&index).cloned()
     }
 
-    /// Fire-and-forget background prefetch around `center` on the rayon pool.
+    /// Issue a new request for the window around `center`; every older request becomes stale.
+    fn request_prefetch(&self, center: usize, radius: usize) -> PrefetchRequest {
+        PrefetchRequest {
+            window: PrefetchWindow::new(center, radius, self.len),
+            generation: self.latest_request.fetch_add(1, Ordering::SeqCst) + 1,
+        }
+    }
+
+    /// A request can become stale after this check and before its insert. The
+    /// newer request's reservation phase promotes its window under the same cache
+    /// lock, restoring the displayed pages to the MRU end before its own inserts.
+    fn is_current(&self, request: PrefetchRequest) -> bool {
+        self.latest_request.load(Ordering::SeqCst) == request.generation
+    }
+
+    /// Assign the generation for a cache hit and queue its prefetch.
     fn spawn_prefetch(self: &Arc<Self>, center: usize, radius: usize) {
         if radius == 0 {
             return;
         }
+        let request = self.request_prefetch(center, radius);
+        self.spawn_request(request);
+    }
+
+    /// Queue prefetch with the generation assigned when the page was requested.
+    fn spawn_request(self: &Arc<Self>, request: PrefetchRequest) {
         let inner = Arc::clone(self);
-        rayon::spawn(move || inner.prefetch_blocking(center, radius));
+        rayon::spawn(move || inner.prefetch_blocking(request));
     }
 
     /// Insert `img` unless another thread already populated the cache.
@@ -217,33 +272,42 @@ impl Inner {
         }
     }
 
-    /// Insert a prefetched page unless the cache already holds that index,
-    /// then re-promote the window. One `cache` lock, no other lock.
-    fn insert_prefetched(&self, window: PrefetchWindow, index: usize, img: Arc<DecodedImage>) {
+    /// Insert a prefetched page under one cache lock. The current request
+    /// promotes its window. An older request inserts at the LRU end if there is room.
+    fn insert_prefetched(&self, request: PrefetchRequest, index: usize, img: Arc<DecodedImage>) {
         let mut cache = self.cache.lock().unwrap();
-        if !cache.contains(&index) {
-            cache.put(index, img);
+        if self.is_current(request) {
+            if !cache.contains(&index) {
+                cache.put(index, img);
+            }
+            request.window.promote_in(&mut cache);
+        } else {
+            cache.put_least_recent(index, img);
         }
-        window.promote_in(&mut cache);
     }
 
-    /// Warm every not-yet-cached, not-in-flight neighbour of `center`. The
-    /// reservation phase runs under the locks. Reads and decodes run in parallel
-    /// via rayon, queued nearest first with the higher index first on ties.
-    /// Each successful decode is inserted immediately, and failures are dropped.
-    /// This method waits for all its tasks. `InFlightGuard` clears the reserved
-    /// markers when the method returns or unwinds.
-    fn prefetch_blocking(&self, center: usize, radius: usize) {
-        let window = PrefetchWindow::new(center, radius, self.len);
-        let to_fetch: Vec<usize> = {
+    /// Reserve up to the radius across all requests, nearest first with the
+    /// higher index first on ties. A stale request skips the reservation phase.
+    /// Rayon tasks read and decode outside the locks. Each task releases its
+    /// reservation after inserting or failing. If its request has become stale,
+    /// a successful decode can only fill spare cache space at the LRU end.
+    /// `InFlightGuard` clears any remaining reservations on return or unwind.
+    fn prefetch_blocking(&self, request: PrefetchRequest) {
+        let window = request.window;
+        let to_fetch = {
             let mut cache = self.cache.lock().unwrap();
+            let mut in_flight = self.in_flight.lock().unwrap();
+            if !self.is_current(request) {
+                return;
+            }
             // Protect resident window pages from subsequent insertions.
             window.promote_in(&mut cache);
-            let mut in_flight = self.in_flight.lock().unwrap();
+            let room = window.radius.saturating_sub(in_flight.len());
             let candidates: Vec<usize> = window
                 .neighbours_nearest_first()
                 .into_iter()
                 .filter(|i| !cache.contains(i) && !in_flight.contains(i))
+                .take(room)
                 .collect();
             for &i in &candidates {
                 in_flight.insert(i);
@@ -252,26 +316,27 @@ impl Inner {
         };
         // Clear the reserved markers on every exit path, including a panic in the
         // parallel decode section below.
-        let _guard = InFlightGuard {
+        let mut guard = InFlightGuard {
             in_flight: &self.in_flight,
-            keys: to_fetch.clone(),
+            keys: to_fetch.into_iter().map(Some).collect(),
         };
 
         rayon::scope_fifo(|scope| {
-            for &index in &to_fetch {
+            for key in &mut guard.keys {
+                let index = key.unwrap();
                 scope.spawn_fifo(move |_| {
-                    let Ok(img) = self
+                    if let Ok(img) = self
                         .source
                         .read_bytes(index)
                         .and_then(|bytes| decode(&bytes))
-                    else {
-                        return;
-                    };
-                    self.insert_prefetched(window, index, Arc::new(img));
+                    {
+                        self.insert_prefetched(request, index, Arc::new(img));
+                    }
+                    self.in_flight.lock().unwrap().remove(&index);
+                    *key = None;
                 });
             }
         });
-        // `_guard` drops at end of scope, clearing the in-flight markers.
     }
 }
 
@@ -289,8 +354,9 @@ pub struct ImageCache {
 
 impl ImageCache {
     /// Build a cache over `source` using `config`: hold up to `config.capacity()`
-    /// decoded images (always >= 1, guaranteed by `CacheConfig`) and prefetch
-    /// `config.radius()` pages on each side of the current page.
+    /// decoded images (always >= 1, guaranteed by `CacheConfig`) and look for
+    /// prefetch candidates within `config.radius()` pages of the current page.
+    /// Across all prefetch requests, at most `config.radius()` pages are reserved.
     pub fn new(source: Arc<dyn PageSource>, config: CacheConfig) -> Self {
         let len = source.list_pages().len();
         let cap = NonZeroUsize::new(config.capacity()).unwrap();
@@ -300,6 +366,7 @@ impl ImageCache {
                 len,
                 cache: Mutex::new(DecodedLru::new(cap, config.max_bytes())),
                 in_flight: Mutex::new(HashSet::new()),
+                latest_request: AtomicU64::new(0),
             }),
             radius: config.radius(),
         }
@@ -345,21 +412,23 @@ impl CacheDispatch {
 
     /// Read + decode page `index` on the calling thread, insert it into the
     /// shared cache, and warm neighbouring pages.
+    /// The prefetch generation is assigned before the cache lookup and blocking
+    /// read, so a slow foreground decode cannot supersede a newer request.
     pub fn decode_and_cache(&self, index: usize) -> Result<Arc<DecodedImage>, CoreError> {
-        if let Some(img) = self.cached(index) {
-            self.inner.spawn_prefetch(index, self.radius);
-            return Ok(img);
+        let request = (self.radius > 0).then(|| self.inner.request_prefetch(index, self.radius));
+        let img = match self.cached(index) {
+            Some(img) => img,
+            None => {
+                let bytes = self.read_raw(index)?;
+                match self.cached(index) {
+                    Some(img) => img,
+                    None => self.insert_decoded(index, decode(&bytes)?),
+                }
+            }
+        };
+        if let Some(request) = request {
+            self.inner.spawn_request(request);
         }
-
-        let bytes = self.read_raw(index)?;
-
-        if let Some(img) = self.cached(index) {
-            self.inner.spawn_prefetch(index, self.radius);
-            return Ok(img);
-        }
-
-        let img = self.insert_decoded(index, decode(&bytes)?);
-        self.inner.spawn_prefetch(index, self.radius);
         Ok(img)
     }
 }

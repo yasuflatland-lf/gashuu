@@ -30,13 +30,13 @@ impl BookFingerprint {
     }
 
     /// Stable FNV-1a key for a cover at the requested size.
-    pub fn cover_key(self, max_side: u32) -> String {
+    pub(crate) fn cover_key(self, max_side: u32) -> String {
         let hash = fnv1a(self.0, &max_side.to_le_bytes());
         format!("{hash:016x}")
     }
 
     /// Stable key for a strip thumbnail, including the native-width page index.
-    pub fn page_key(self, max_side: u32, page_index: usize) -> String {
+    pub(crate) fn page_key(self, max_side: u32, page_index: usize) -> String {
         let hash = fnv1a(self.0, &max_side.to_le_bytes());
         let hash = fnv1a(hash, &page_index.to_le_bytes());
         format!("{hash:016x}")
@@ -49,13 +49,67 @@ pub enum ThumbSlot {
     Page(usize),
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+/// File extension of every stored thumbnail.
+pub const THUMB_FILE_EXTENSION: &str = "qoi";
+
 impl ThumbSlot {
-    pub(crate) fn key(self, fp: BookFingerprint, max_side: u32) -> String {
-        match self {
+    /// Persistent file name shared by desktop and browser thumbnail stores.
+    pub fn file_name(self, fp: BookFingerprint, max_side: u32) -> String {
+        let key = match self {
             Self::Cover => fp.cover_key(max_side),
             Self::Page(i) => fp.page_key(max_side, i),
+        };
+        format!("{key}.{THUMB_FILE_EXTENSION}")
+    }
+}
+
+/// One stored file considered for eviction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PruneCandidate<N, T> {
+    pub name: N,
+    pub size: u64,
+    pub modified: T,
+}
+
+/// Evicts the oldest files first, breaking ties by name. Only successful
+/// removals reduce the retained total.
+pub struct PrunePlan<N, T> {
+    candidates: std::vec::IntoIter<PruneCandidate<N, T>>,
+    retained: u128,
+    max_bytes: u64,
+}
+
+impl<N: Ord, T: Ord> PrunePlan<N, T> {
+    pub fn new(mut candidates: Vec<PruneCandidate<N, T>>, max_bytes: u64) -> Self {
+        let retained = candidates.iter().map(|f| u128::from(f.size)).sum();
+        candidates.sort_by(|a, b| {
+            a.modified
+                .cmp(&b.modified)
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        Self {
+            candidates: candidates.into_iter(),
+            retained,
+            max_bytes,
         }
+    }
+
+    /// Next file to remove while over budget, or None when candidates run out.
+    pub fn next_victim(&mut self) -> Option<PruneCandidate<N, T>> {
+        if self.retained <= u128::from(self.max_bytes) {
+            return None;
+        }
+        self.candidates.next()
+    }
+
+    /// Report the size of a victim successfully removed.
+    pub fn removed(&mut self, size: u64) {
+        self.retained -= u128::from(size);
+    }
+
+    /// Size of surviving files, saturating at the largest representable count.
+    pub fn retained_bytes(&self) -> u64 {
+        u64::try_from(self.retained).unwrap_or(u64::MAX)
     }
 }
 
@@ -144,6 +198,84 @@ impl ThumbStore for NullThumbStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn file_name_matches_the_pinned_desktop_names() {
+        let fp = BookFingerprint::of_path_and_mtime(Path::new("/books/a.cbz"), 1_700_000_000);
+        assert_eq!(ThumbSlot::Cover.file_name(fp, 512), "8888a774ce848046.qoi");
+        assert_eq!(
+            ThumbSlot::Page(3).file_name(fp, 160),
+            "6c298ddf8718b0b3.qoi"
+        );
+    }
+
+    #[test]
+    fn file_name_matches_the_pinned_browser_cover_name() {
+        let fp = BookFingerprint::of_id(&BookId::new("books/uuid/本.cbz"));
+        assert_eq!(ThumbSlot::Cover.file_name(fp, 512), "c608b6ac012007f9.qoi");
+    }
+
+    fn candidate(name: &str, size: u64, modified: i64) -> PruneCandidate<&str, i64> {
+        PruneCandidate {
+            name,
+            size,
+            modified,
+        }
+    }
+
+    #[test]
+    fn prune_plan_removes_oldest_first_until_it_fits() {
+        let mut plan = PrunePlan::new(
+            vec![
+                candidate("b", 40, 2),
+                candidate("a", 40, 2),
+                candidate("c", 40, 1),
+            ],
+            50,
+        );
+        for name in ["c", "a"] {
+            let victim = plan.next_victim().unwrap();
+            assert_eq!(victim.name, name);
+            plan.removed(victim.size);
+        }
+        assert_eq!(plan.next_victim(), None);
+        assert_eq!(plan.retained_bytes(), 40);
+    }
+
+    #[test]
+    fn prune_plan_skips_a_failed_removal() {
+        let mut plan = PrunePlan::new(
+            vec![
+                candidate("old", 60, 1),
+                candidate("mid", 60, 2),
+                candidate("new", 60, 3),
+            ],
+            100,
+        );
+        assert_eq!(plan.next_victim().unwrap().name, "old");
+        for name in ["mid", "new"] {
+            let victim = plan.next_victim().unwrap();
+            assert_eq!(victim.name, name);
+            plan.removed(victim.size);
+        }
+        assert_eq!(plan.next_victim(), None);
+        assert_eq!(plan.retained_bytes(), 60);
+    }
+
+    #[test]
+    fn prune_plan_handles_u64_max_sizes() {
+        let mut plan = PrunePlan::new(
+            vec![candidate("old", u64::MAX, 1), candidate("new", u64::MAX, 2)],
+            u64::MAX,
+        );
+        assert_eq!(plan.retained_bytes(), u64::MAX);
+        let victim = plan.next_victim().unwrap();
+        assert_eq!(victim.name, "old");
+        plan.removed(victim.size);
+        assert_eq!(plan.next_victim(), None);
+        assert_eq!(plan.retained_bytes(), u64::MAX);
+    }
 
     #[test]
     fn cover_key_is_stable_for_same_inputs() {
@@ -362,6 +494,40 @@ mod tests {
                     expected,
                     "{path:?}, {mtime}, {side}, page {index}"
                 );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod props {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn prop_prune_plan_removes_minimal_oldest_first_prefix(
+            entries in prop::collection::vec(
+                (prop_oneof![4 => 0u64..100, 1 => Just(u64::MAX)], prop_oneof![0i64..3, any::<i64>()]),
+                0..=12,
+            ),
+            max_bytes in prop_oneof![0u64..400, Just(0), Just(u64::MAX)],
+        ) {
+            let mut files: Vec<_> = entries.into_iter().zip((0..12).rev())
+                .map(|((size, modified), name)| PruneCandidate { name, size, modified }).collect();
+            let mut plan = PrunePlan::new(files.clone(), max_bytes);
+            files.sort_by_key(|f| (f.modified, f.name));
+            let mut removed = Vec::new();
+            while let Some(victim) = plan.next_victim() {
+                plan.removed(victim.size);
+                removed.push(victim);
+            }
+            prop_assert!(files.starts_with(&removed));
+            let remaining: u128 = files[removed.len()..].iter().map(|f| u128::from(f.size)).sum();
+            prop_assert!(remaining <= u128::from(max_bytes));
+            prop_assert_eq!(u128::from(plan.retained_bytes()), remaining);
+            if let Some(last) = removed.last() {
+                prop_assert!(remaining + u128::from(last.size) > u128::from(max_bytes));
             }
         }
     }

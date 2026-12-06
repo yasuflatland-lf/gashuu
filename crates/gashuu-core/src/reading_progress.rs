@@ -32,24 +32,20 @@ impl ReadingProgress {
         Self { last_viewed, total }
     }
     /// Same position against a newly measured total (re-clamps).
-    pub fn with_total(self, total: NonZeroUsize) -> Self {
+    pub(crate) fn with_total(self, total: NonZeroUsize) -> Self {
         Self::new(self.last_viewed, Some(total))
     }
     /// New position against the same total (clamps when the total is known).
-    pub fn with_last_viewed(self, last_viewed: usize) -> Self {
+    pub(crate) fn with_last_viewed(self, last_viewed: usize) -> Self {
         Self::new(last_viewed, self.total)
-    }
-    /// The raw total for persistence and merging.
-    pub fn total_count(&self) -> Option<NonZeroUsize> {
-        self.total
     }
     /// Last-viewed resume page index (0-based; 0 = never opened).
     pub fn last_viewed(&self) -> usize {
         self.last_viewed
     }
     /// Total pages (`None` = unknown).
-    pub fn total(&self) -> Option<usize> {
-        self.total.map(NonZeroUsize::get)
+    pub fn total(&self) -> Option<NonZeroUsize> {
+        self.total
     }
     /// 1-based display page (`last_viewed + 1`, saturating). Always >= 1.
     pub fn current(&self) -> usize {
@@ -82,14 +78,14 @@ mod tests {
     fn with_total_reclamps_position() {
         let progress = ReadingProgress::new(9, nz(10)).with_total(nz(5).unwrap());
         assert_eq!(progress.last_viewed(), 4);
-        assert_eq!(progress.total(), Some(5));
+        assert_eq!(progress.total(), NonZeroUsize::new(5));
     }
 
     #[test]
     fn with_last_viewed_clamps_against_known_total() {
         let progress = ReadingProgress::new(2, nz(5)).with_last_viewed(9);
         assert_eq!(progress.last_viewed(), 4);
-        assert_eq!(progress.total(), Some(5));
+        assert_eq!(progress.total(), NonZeroUsize::new(5));
     }
 
     #[test]
@@ -102,13 +98,6 @@ mod tests {
     #[test]
     fn default_is_unread_unknown_total() {
         assert_eq!(ReadingProgress::default(), ReadingProgress::new(0, None));
-    }
-
-    #[test]
-    fn total_count_round_trips_the_field() {
-        for total in [None, nz(10)] {
-            assert_eq!(ReadingProgress::new(0, total).total_count(), total);
-        }
     }
 
     // --- fraction ---
@@ -181,7 +170,11 @@ mod tests {
         let p = ReadingProgress::new(40, nz(5));
         assert_eq!(p.last_viewed(), 4, "clamped to the last page index");
         assert_eq!(p.current(), 5, "display page cannot exceed the total");
-        assert_eq!(p.total(), Some(5), "the total itself is untouched");
+        assert_eq!(
+            p.total(),
+            NonZeroUsize::new(5),
+            "the total itself is untouched"
+        );
     }
 
     #[test]
@@ -199,7 +192,7 @@ mod tests {
                 let p = ReadingProgress::new(last_viewed, nz(total));
                 let t = p.total().expect("a Some total stays Some");
                 assert!(
-                    p.current() <= t,
+                    p.current() <= t.get(),
                     "current {} exceeds total {t} (last_viewed {last_viewed})",
                     p.current()
                 );
@@ -213,6 +206,6 @@ mod tests {
     fn getters_return_constructed_values() {
         let p = ReadingProgress::new(7, nz(42));
         assert_eq!(p.last_viewed(), 7);
-        assert_eq!(p.total(), Some(42));
+        assert_eq!(p.total(), NonZeroUsize::new(42));
     }
 }

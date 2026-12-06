@@ -68,16 +68,18 @@ pub(crate) fn wire_viewer_input_handlers(
     }
 
     // Decode failures are surfaced only through this async callback. The worker
-    // logged the concrete core error before sending the scalar page index.
+    // logs the concrete errors before sending the failed page and spread indices.
     {
         let ui_weak = ui.as_weak();
         let viewport = Rc::clone(&viewport);
         let pages = Rc::clone(&pages);
         let localizer = Rc::clone(&localizer);
-        ui.on_page_decode_error(move |page_index| {
+        ui.on_page_decode_error(move |failed, leading_idx, trailing_idx| {
             with_ui(&ui_weak, |ui| {
-                let page = page_index.max(0) as usize;
-                pages.clear_dispatched(page);
+                let leading = leading_idx.max(0) as usize;
+                let trailing = (trailing_idx >= 0).then_some(trailing_idx as usize);
+                pages.clear_dispatched_spread(leading, trailing);
+                let page = failed.max(0) as usize;
                 ui.set_status_text(
                     crate::i18n::dynamic::page_decode_error(localizer.loader(), page).into(),
                 );
@@ -199,15 +201,15 @@ pub(crate) fn wire_viewer_input_handlers(
                 let Some(spread) = state.borrow().preview_spread(lead) else {
                     return;
                 };
-                ui.set_scrubber_double(spread.trailing.is_some());
+                ui.set_scrubber_double(spread.is_double());
                 // Pull thumbnail state (image + loaded/failed flags) from the existing model
                 // (no decode) so the popover renders the loading/failed placeholder, not blank.
                 let model = ui.get_thumbnails();
-                let a = thumb_state_at(&model, spread.leading);
+                let a = thumb_state_at(&model, spread.leading());
                 ui.set_scrubber_preview_a(a.image);
                 ui.set_scrubber_preview_a_loaded(a.loaded);
                 ui.set_scrubber_preview_a_failed(a.failed);
-                let b = match spread.trailing {
+                let b = match spread.trailing() {
                     Some(trail) => thumb_state_at(&model, trail),
                     None => ThumbState::loading(),
                 };
@@ -523,5 +525,54 @@ pub(crate) fn wire_nav_handlers(
                 }
             })
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::fake::FakeBackend;
+    use gashuu_core::{Language, Settings};
+
+    fn wired_viewer() -> (ViewerWindow, Rc<PageController>, Rc<i18n::Localizer>) {
+        let ui = crate::cover_loader::test_window();
+        let state = Rc::new(RefCell::new(ViewerState::new()));
+        let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
+            &Settings::default(),
+        )));
+        let pages = Rc::new(PageController::new(FakeBackend::new()));
+        let localizer = Rc::new(i18n::Localizer::new(Language::En));
+        wire_viewer_input_handlers(&ui, &state, &viewport, &pages, &localizer);
+        (ui, pages, localizer)
+    }
+
+    #[test]
+    fn page_decode_error_releases_both_reservations_of_the_spread() {
+        let (ui, pages, _) = wired_viewer();
+        pages.set_target(4, Some(5), false);
+        assert!(pages.reserve_dispatch(4));
+        assert!(pages.reserve_dispatch(5));
+
+        ui.invoke_page_decode_error(4, 4, 5);
+
+        let status = pages.reserve_missing_slots(4, false, Some((5, true)));
+        assert!(status.trailing_reserved);
+        assert!(!status.blocked_by_in_flight);
+        assert!(pages.reserve_dispatch(4));
+    }
+
+    #[test]
+    fn page_decode_error_on_a_single_page_releases_it() {
+        let (ui, pages, localizer) = wired_viewer();
+        pages.set_target(3, None, true);
+        assert!(pages.reserve_dispatch(3));
+
+        ui.invoke_page_decode_error(3, 3, -1);
+
+        assert!(pages.reserve_dispatch(3));
+        assert_eq!(
+            ui.get_status_text().as_str(),
+            i18n::dynamic::page_decode_error(localizer.loader(), 3)
+        );
     }
 }
