@@ -591,7 +591,7 @@ mod tests {
             .iter()
             .find(|book| book.id() == &id)
             .expect("opened book must be persisted before returning");
-        assert_eq!(stored.page_count_opt(), Some(3));
+        assert_eq!(stored.progress().total(), NonZeroUsize::new(3));
         assert_eq!(reloaded.last_opened(), Some(&id));
         let threads = threads.borrow();
         assert_eq!(threads.len(), 2);
@@ -1727,8 +1727,8 @@ mod tests {
             .find(|book| book.id() == &canonical)
             .expect("registered fixture must reach the injected save");
         assert_eq!(
-            stored.page_count_opt(),
-            Some(4),
+            stored.progress().total(),
+            NonZeroUsize::new(4),
             "the injected save must receive the probed page count"
         );
         assert_eq!(stored.progress().last_viewed(), 2);

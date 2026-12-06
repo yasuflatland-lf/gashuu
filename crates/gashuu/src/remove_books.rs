@@ -182,8 +182,8 @@ impl RemoveBooksUseCase {
                 .filter_map(|id| {
                     library
                         .book(id)
-                        .and_then(Book::page_count_opt)
-                        .map(|count| (id.clone(), count))
+                        .and_then(|book| book.progress().total())
+                        .map(|count| (id.clone(), count.get()))
                 })
                 .collect()
         };

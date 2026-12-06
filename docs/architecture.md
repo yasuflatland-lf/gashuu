@@ -855,7 +855,7 @@ keeps the derivation table-testable without a display backend. Each row is built
 `Book::progress()`: 1-based `current = ReadingProgress::current()` (`last_viewed + 1`, saturating);
 `progress = ReadingProgress::fraction()` (position-normalized over `total - 1`; an unknown or
 one-page total → `0.0`, final page and overshoot clamp to `1.0`);
-`total = ReadingProgress::total() -> Option<usize>`. The free derivation no longer lives in `library_model`
+`total = ReadingProgress::total() -> Option<NonZeroUsize>`. The free derivation no longer lives in `library_model`
 — it is centralised in `ReadingProgress` (see core entry below). `available` is derived by an injected predicate, keeping the availability decision outside core. `bookmarked: bool` is a pure derivation computed in
 `carousel_data_for_indices`: `Some(book.id()) == library.last_opened()` — true for at most one row
 (the last-opened book); the `BookmarkRibbon` atom in `CoverCard` shows when this is `true`.

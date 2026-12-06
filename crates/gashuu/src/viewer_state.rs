@@ -241,7 +241,7 @@ impl ViewerState {
     }
 
     /// The current source's page count as a domain-typed `Option`, mirroring the
-    /// core's `Book::page_count_opt` convention: the `0` "no book / no pages"
+    /// core's `ReadingProgress::total` convention: the `0` "no book / no pages"
     /// sentinel maps to `None`, any positive count to `Some(NonZeroUsize)`. This
     /// types the rule the methods below guard on so callers never re-interpret the
     /// raw `0`. (`page_count()` is kept for the Slint boundary, which needs the
