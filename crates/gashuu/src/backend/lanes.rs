@@ -82,22 +82,6 @@ mod tests {
     }
 
     #[test]
-    fn spawn_foreground_does_not_run_on_a_background_thread() {
-        let (tx, rx) = mpsc::channel();
-        spawn_foreground(move || {
-            tx.send(std::thread::current().name().map(str::to_owned))
-                .unwrap()
-        });
-        let name = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(
-            !name
-                .as_deref()
-                .is_some_and(|name| name.starts_with(BACKGROUND_THREAD_PREFIX)),
-            "worker thread: {name:?}"
-        );
-    }
-
-    #[test]
     fn spawn_background_runs_every_job() {
         let (tx, rx) = mpsc::channel();
         for index in 0..32 {

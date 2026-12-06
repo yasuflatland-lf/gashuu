@@ -262,7 +262,7 @@ pub(crate) fn confirm_delete_model(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::view_sync::{LeavePointService, ViewModeRoute};
+    use crate::view_sync::{stored_resume, LeavePointService, ViewModeRoute};
     use crate::viewport::ViewportState;
     use gashuu_core::{CoverMode, FitMode, PageCount, ReadingDirection, ResolvedView, SpreadMode};
 
@@ -314,9 +314,7 @@ mod tests {
         );
         assert_eq!(lib.books().len(), 3, "all books restored");
         assert_eq!(
-            lib.book(&BookId::new("/manga/b.cbz"))
-                .map(|b| b.progress().last_viewed())
-                .unwrap_or(0),
+            stored_resume(&lib, &BookId::new("/manga/b.cbz")),
             17,
             "restored book keeps its resume_page (add() would reset it to 0)"
         );
@@ -391,30 +389,20 @@ mod tests {
     // ---- removed_contains_open (open-book-close decision table) ------------
 
     #[test]
-    fn open_book_in_removed_decides_close() {
-        let removed = vec![BookId::new("/manga/a.cbz"), BookId::new("/manga/b.cbz")];
-        assert!(
-            removed_contains_open(Some(&BookId::new("/manga/b.cbz")), &removed),
-            "an open book among the removed paths triggers a close"
-        );
-    }
-
-    #[test]
-    fn open_book_not_in_removed_keeps_viewer() {
-        let removed = vec![BookId::new("/manga/a.cbz")];
-        assert!(
-            !removed_contains_open(Some(&BookId::new("/manga/keep.cbz")), &removed),
-            "an open book outside the removed set must not be closed"
-        );
-    }
-
-    #[test]
-    fn nothing_open_never_closes() {
-        let removed = vec![BookId::new("/manga/a.cbz")];
-        assert!(
-            !removed_contains_open(None, &removed),
-            "no open book means there is nothing to close"
-        );
+    fn removed_contains_open_decides_close() {
+        let [a, b, c] = ["/manga/a.cbz", "/manga/b.cbz", "/manga/c.cbz"].map(BookId::new);
+        let removed = [a.clone(), b];
+        for (open_book, removed, expected) in [
+            (Some(&a), &removed, true),
+            (Some(&c), &removed, false),
+            (None, &removed, false),
+        ] {
+            assert_eq!(
+                removed_contains_open(open_book, removed),
+                expected,
+                "{open_book:?}"
+            );
+        }
     }
 
     /// A library + search + selection fixture with `n` books named `book00..`,

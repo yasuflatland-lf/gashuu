@@ -8,95 +8,18 @@ fn sp(leading: usize, trailing: Option<usize>) -> Spread {
     Spread { leading, trailing }
 }
 
-/// Assert the visible `index` is one of the pages of the spread reached by
-/// normalizing then materializing it (the core toggle invariant).
-fn assert_contains(total: usize, layout: SpreadLayout, cover: CoverMode, index: usize) {
-    let lead = normalize_leading(total, layout, cover, index);
-    let spread = spread_at(total, layout, cover, lead);
-    let clamped = index.min(total - 1);
-    let contains = spread.leading == clamped || spread.trailing == Some(clamped);
-    assert!(
-        contains,
-        "index {clamped} not in {spread:?} (total={total}, layout={layout:?}, cover={cover:?})"
-    );
-}
-
-// ---- SINGLE mode -------------------------------------------------------
-
 #[test]
-fn single_spread_at_trailing_always_none() {
-    for cover in [CoverMode::Standalone, CoverMode::Paired] {
-        for total in 1..=3 {
-            for leading in 0..total {
-                let s = spread_at(total, SpreadLayout::Single, cover, leading);
-                assert_eq!(s, sp(leading, None));
-            }
+fn free_functions_stay_at_zero_for_an_empty_book() {
+    for layout in [SpreadLayout::Single, SpreadLayout::Double] {
+        for cover in [CoverMode::Standalone, CoverMode::Paired] {
+            assert_eq!(next_leading(0, layout, cover, 0), 0);
+            assert_eq!(prev_leading(0, layout, cover, 0), 0);
+            assert_eq!(normalize_leading(0, layout, cover, 0), 0);
         }
     }
 }
 
-#[test]
-fn single_spread_at_clamps_oob_leading() {
-    // leading past the end clamps to the last page.
-    assert_eq!(
-        spread_at(3, SpreadLayout::Single, CoverMode::Standalone, 99),
-        sp(2, None)
-    );
-}
-
-#[test]
-fn single_next_clamps_at_end() {
-    let m = SpreadLayout::Single;
-    let c = CoverMode::Standalone;
-    assert_eq!(next_leading(1, m, c, 0), 0);
-    assert_eq!(next_leading(3, m, c, 0), 1);
-    assert_eq!(next_leading(3, m, c, 1), 2);
-    assert_eq!(next_leading(3, m, c, 2), 2); // clamp at last
-    assert_eq!(next_leading(3, m, c, 99), 2); // oob clamp
-}
-
-#[test]
-fn single_prev_clamps_at_start() {
-    let m = SpreadLayout::Single;
-    let c = CoverMode::Standalone;
-    assert_eq!(prev_leading(3, m, c, 2), 1);
-    assert_eq!(prev_leading(3, m, c, 1), 0);
-    assert_eq!(prev_leading(3, m, c, 0), 0); // clamp at 0
-}
-
-#[test]
-fn single_normalize_is_identity_with_clamp() {
-    let m = SpreadLayout::Single;
-    let c = CoverMode::Standalone;
-    assert_eq!(normalize_leading(3, m, c, 0), 0);
-    assert_eq!(normalize_leading(3, m, c, 2), 2);
-    assert_eq!(normalize_leading(3, m, c, 99), 2); // clamp
-}
-
-#[test]
-fn single_does_not_panic_on_tiny_totals() {
-    let m = SpreadLayout::Single;
-    let c = CoverMode::Standalone;
-    // total == 1: every op stays at 0.
-    assert_eq!(next_leading(1, m, c, 0), 0);
-    assert_eq!(prev_leading(1, m, c, 0), 0);
-    assert_eq!(normalize_leading(1, m, c, 0), 0);
-    // total == 0: defensive, must not panic (callers guard this).
-    assert_eq!(next_leading(0, m, c, 0), 0);
-    assert_eq!(prev_leading(0, m, c, 0), 0);
-    assert_eq!(normalize_leading(0, m, c, 0), 0);
-}
-
 // ---- DOUBLE + Paired ---------------------------------------------------
-
-#[test]
-fn double_paired_spread_at_full_pairs() {
-    let m = SpreadLayout::Double;
-    let c = CoverMode::Paired;
-    // total 4: {0,1}{2,3}
-    assert_eq!(spread_at(4, m, c, 0), sp(0, Some(1)));
-    assert_eq!(spread_at(4, m, c, 2), sp(2, Some(3)));
-}
 
 #[test]
 fn double_paired_spread_at_last_partial_when_odd_total() {
@@ -108,112 +31,6 @@ fn double_paired_spread_at_last_partial_when_odd_total() {
     assert_eq!(spread_at(3, m, c, 2), sp(2, None));
     // total 1: {0}
     assert_eq!(spread_at(1, m, c, 0), sp(0, None));
-}
-
-#[test]
-fn double_paired_spread_at_total2() {
-    let m = SpreadLayout::Double;
-    let c = CoverMode::Paired;
-    assert_eq!(spread_at(2, m, c, 0), sp(0, Some(1)));
-}
-
-#[test]
-fn double_paired_next_advances_by_two_and_clamps() {
-    let m = SpreadLayout::Double;
-    let c = CoverMode::Paired;
-    // total 5: last_even = 4
-    assert_eq!(next_leading(5, m, c, 0), 2);
-    assert_eq!(next_leading(5, m, c, 2), 4);
-    assert_eq!(next_leading(5, m, c, 4), 4); // clamp
-                                             // total 4: last_even = 2
-    assert_eq!(next_leading(4, m, c, 0), 2);
-    assert_eq!(next_leading(4, m, c, 2), 2); // clamp
-                                             // total 2: last_even = 0 -> stays
-    assert_eq!(next_leading(2, m, c, 0), 0);
-    // total 1: last_even = 0
-    assert_eq!(next_leading(1, m, c, 0), 0);
-}
-
-#[test]
-fn double_paired_prev_steps_back_by_two_and_clamps() {
-    let m = SpreadLayout::Double;
-    let c = CoverMode::Paired;
-    assert_eq!(prev_leading(5, m, c, 4), 2);
-    assert_eq!(prev_leading(5, m, c, 2), 0);
-    assert_eq!(prev_leading(5, m, c, 0), 0); // clamp
-                                             // odd leading (defensive) saturates down by two.
-    assert_eq!(prev_leading(5, m, c, 1), 0);
-}
-
-#[test]
-fn double_paired_next_defensive_odd_leading() {
-    let m = SpreadLayout::Double;
-    let c = CoverMode::Paired;
-    // Odd (invalid) leading normalizes to the even start, then advances.
-    // total 5: normalize(1) -> 0, next -> min(0+2, last_even(5)=4) = 2.
-    assert_eq!(next_leading(5, m, c, 1), 2);
-    // total 5: normalize(3) -> 2, next -> min(2+2, 4) = 4.
-    assert_eq!(next_leading(5, m, c, 3), 4);
-    // total 4: normalize(3) -> min(2, last_even(4)=2) = 2, next -> min(4, 2) = 2 (clamp).
-    assert_eq!(next_leading(4, m, c, 3), 2);
-    // In-range even inputs are unchanged (no regression).
-    assert_eq!(next_leading(5, m, c, 0), 2);
-    assert_eq!(next_leading(5, m, c, 2), 4);
-}
-
-#[test]
-fn double_paired_prev_defensive_odd_leading() {
-    let m = SpreadLayout::Double;
-    let c = CoverMode::Paired;
-    // total 4: normalize(3) -> 2, prev -> 2-2 = 0 (an even, valid start).
-    assert_eq!(prev_leading(4, m, c, 3), 0);
-    // total 5: normalize(3) -> 2, prev -> 0.
-    assert_eq!(prev_leading(5, m, c, 3), 0);
-    // total 6: normalize(5) -> min(4, last_even(6)=4) = 4, prev -> 2.
-    assert_eq!(prev_leading(6, m, c, 5), 2);
-    // In-range even inputs are unchanged (no regression).
-    assert_eq!(prev_leading(4, m, c, 2), 0);
-    assert_eq!(prev_leading(5, m, c, 4), 2);
-}
-
-#[test]
-fn double_paired_next_prev_always_even_for_any_leading() {
-    // For any leading (including odd, invalid inputs), the Paired start
-    // returned by next/prev is always even (a valid pair start).
-    let m = SpreadLayout::Double;
-    let c = CoverMode::Paired;
-    for total in 1..=12usize {
-        for leading in 0..total + 3 {
-            let n = next_leading(total, m, c, leading);
-            let p = prev_leading(total, m, c, leading);
-            assert_eq!(n % 2, 0, "next {n} odd (total={total}, leading={leading})");
-            assert_eq!(p % 2, 0, "prev {p} odd (total={total}, leading={leading})");
-        }
-    }
-}
-
-#[test]
-fn double_paired_normalize_rounds_down_to_even() {
-    let m = SpreadLayout::Double;
-    let c = CoverMode::Paired;
-    // total 5: last_even = 4
-    assert_eq!(normalize_leading(5, m, c, 0), 0);
-    assert_eq!(normalize_leading(5, m, c, 1), 0); // odd -> even down
-    assert_eq!(normalize_leading(5, m, c, 2), 2);
-    assert_eq!(normalize_leading(5, m, c, 3), 2);
-    assert_eq!(normalize_leading(5, m, c, 4), 4);
-    assert_eq!(normalize_leading(5, m, c, 99), 4); // clamp
-                                                   // total 4: last_even = 2
-    assert_eq!(normalize_leading(4, m, c, 3), 2);
-}
-
-#[test]
-fn double_paired_does_not_panic_on_tiny_totals() {
-    let m = SpreadLayout::Double;
-    let c = CoverMode::Paired;
-    assert_eq!(next_leading(0, m, c, 0), 0);
-    assert_eq!(prev_leading(0, m, c, 0), 0);
-    assert_eq!(normalize_leading(0, m, c, 0), 0);
 }
 
 // ---- DOUBLE + Standalone ----------------------------------------------
@@ -230,24 +47,6 @@ fn double_standalone_spread_at_cover_then_pairs() {
 }
 
 #[test]
-fn double_standalone_spread_at_small_totals() {
-    let m = SpreadLayout::Double;
-    let c = CoverMode::Standalone;
-    // total 1: {0}
-    assert_eq!(spread_at(1, m, c, 0), sp(0, None));
-    // total 2: {0}{1}
-    assert_eq!(spread_at(2, m, c, 0), sp(0, None));
-    assert_eq!(spread_at(2, m, c, 1), sp(1, None));
-    // total 3: {0}{1,2}
-    assert_eq!(spread_at(3, m, c, 0), sp(0, None));
-    assert_eq!(spread_at(3, m, c, 1), sp(1, Some(2)));
-    // total 4: {0}{1,2}{3}
-    assert_eq!(spread_at(4, m, c, 3), sp(3, None));
-    // total 5: {0}{1,2}{3,4}
-    assert_eq!(spread_at(5, m, c, 3), sp(3, Some(4)));
-}
-
-#[test]
 fn double_standalone_last_start_values() {
     // last_start_standalone via normalize of a large index.
     let m = SpreadLayout::Double;
@@ -258,137 +57,6 @@ fn double_standalone_last_start_values() {
     assert_eq!(normalize_leading(4, m, c, 99), 3); // total-1=3 odd -> 3
     assert_eq!(normalize_leading(5, m, c, 99), 3); // total-1=4 even -> 3
     assert_eq!(normalize_leading(6, m, c, 99), 5); // total-1=5 odd -> 5
-}
-
-#[test]
-fn double_standalone_next() {
-    let m = SpreadLayout::Double;
-    let c = CoverMode::Standalone;
-    // total 6: last_start = 5
-    assert_eq!(next_leading(6, m, c, 0), 1); // cover -> first pair
-    assert_eq!(next_leading(6, m, c, 1), 3);
-    assert_eq!(next_leading(6, m, c, 3), 5);
-    assert_eq!(next_leading(6, m, c, 5), 5); // clamp at last_start
-                                             // total 1: cover stays.
-    assert_eq!(next_leading(1, m, c, 0), 0);
-    // total 5: last_start = 3
-    assert_eq!(next_leading(5, m, c, 1), 3);
-    assert_eq!(next_leading(5, m, c, 3), 3); // clamp
-}
-
-#[test]
-fn double_standalone_prev() {
-    let m = SpreadLayout::Double;
-    let c = CoverMode::Standalone;
-    // total 6
-    assert_eq!(prev_leading(6, m, c, 5), 3);
-    assert_eq!(prev_leading(6, m, c, 3), 1);
-    assert_eq!(prev_leading(6, m, c, 1), 0); // first pair -> cover
-    assert_eq!(prev_leading(6, m, c, 0), 0); // clamp
-}
-
-#[test]
-fn double_standalone_normalize() {
-    let m = SpreadLayout::Double;
-    let c = CoverMode::Standalone;
-    // total 6: {0}{1,2}{3,4}{5}; last_start = 5
-    assert_eq!(normalize_leading(6, m, c, 0), 0); // cover
-    assert_eq!(normalize_leading(6, m, c, 1), 1); // odd -> same
-    assert_eq!(normalize_leading(6, m, c, 2), 1); // even>0 -> -1
-    assert_eq!(normalize_leading(6, m, c, 3), 3);
-    assert_eq!(normalize_leading(6, m, c, 4), 3);
-    assert_eq!(normalize_leading(6, m, c, 5), 5);
-    // total 5: last_start = 3; index 4 (even>0) -> 3, within range.
-    assert_eq!(normalize_leading(5, m, c, 4), 3);
-    // total 3: last_start = 1; index 2 (even>0) -> 1.
-    assert_eq!(normalize_leading(3, m, c, 2), 1);
-}
-
-#[test]
-fn double_standalone_next_defensive_even_leading() {
-    let m = SpreadLayout::Double;
-    let c = CoverMode::Standalone;
-    // Even leading > 0 is not a valid start; treat as normalize-then-advance.
-    // total 6: leading 2 normalizes to 1, next -> 3.
-    assert_eq!(next_leading(6, m, c, 2), 3);
-    // leading 4 normalizes to 3, next -> 5.
-    assert_eq!(next_leading(6, m, c, 4), 5);
-}
-
-#[test]
-fn double_standalone_prev_defensive_even_leading() {
-    let m = SpreadLayout::Double;
-    let c = CoverMode::Standalone;
-    // total 6: leading 2 normalizes to 1, prev -> 0.
-    assert_eq!(prev_leading(6, m, c, 2), 0);
-    // leading 4 normalizes to 3, prev -> 1.
-    assert_eq!(prev_leading(6, m, c, 4), 1);
-}
-
-#[test]
-fn double_standalone_does_not_panic_on_tiny_totals() {
-    let m = SpreadLayout::Double;
-    let c = CoverMode::Standalone;
-    assert_eq!(next_leading(0, m, c, 0), 0);
-    assert_eq!(prev_leading(0, m, c, 0), 0);
-    assert_eq!(normalize_leading(0, m, c, 0), 0);
-}
-
-// ---- Toggle boundary invariants ---------------------------------------
-
-#[test]
-fn toggle_boundary_single_index_5() {
-    // single index 5 -> normalize under each (mode, cover).
-    assert_eq!(
-        normalize_leading(8, SpreadLayout::Double, CoverMode::Paired, 5),
-        4
-    );
-    assert_eq!(
-        normalize_leading(8, SpreadLayout::Double, CoverMode::Standalone, 5),
-        5
-    );
-    assert_eq!(
-        normalize_leading(8, SpreadLayout::Single, CoverMode::Standalone, 5),
-        5
-    );
-}
-
-#[test]
-fn toggle_boundary_visible_page_stays_contained() {
-    // For a spread of (mode, cover, index) transitions, normalizing then
-    // materializing must keep the original page visible.
-    let modes = [SpreadLayout::Single, SpreadLayout::Double];
-    let covers = [CoverMode::Standalone, CoverMode::Paired];
-    for total in 1..=8usize {
-        for &mode in &modes {
-            for &cover in &covers {
-                for index in 0..total {
-                    assert_contains(total, mode, cover, index);
-                }
-                // Also exercise an out-of-range index (clamped path).
-                assert_contains(total, mode, cover, total + 5);
-            }
-        }
-    }
-}
-
-#[test]
-fn next_prev_round_trip_double_paired() {
-    let m = SpreadLayout::Double;
-    let c = CoverMode::Paired;
-    // From 0, next then prev returns to 0 (when total allows advancing).
-    let n = next_leading(6, m, c, 0);
-    assert_eq!(n, 2);
-    assert_eq!(prev_leading(6, m, c, n), 0);
-}
-
-#[test]
-fn next_prev_round_trip_double_standalone() {
-    let m = SpreadLayout::Double;
-    let c = CoverMode::Standalone;
-    let n = next_leading(6, m, c, 1);
-    assert_eq!(n, 3);
-    assert_eq!(prev_leading(6, m, c, n), 1);
 }
 
 #[test]
@@ -417,6 +85,153 @@ mod props {
     use super::*;
     use proptest::prelude::*;
 
+    fn leadings(total: usize, layout: SpreadLayout, cover: CoverMode) -> Vec<usize> {
+        let mut lead = normalize_leading(total, layout, cover, 0);
+        let mut pages = vec![lead];
+        loop {
+            let next = next_leading(total, layout, cover, lead);
+            if next == lead {
+                return pages;
+            }
+            assert!(next > lead && pages.len() < total);
+            pages.push(next);
+            lead = next;
+        }
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum ReaderOp {
+        Next,
+        Prev,
+        Jump(usize),
+        Spread(SpreadMode),
+        Cover(CoverMode),
+        Resize(f32, f32),
+        Load(Option<PageCount>),
+    }
+
+    fn reader_op() -> impl Strategy<Value = ReaderOp> {
+        let width = prop_oneof![1.0f32..4000.0, Just(0.0), Just(f32::NAN)];
+        let height = prop_oneof![1.0f32..4000.0, Just(0.0)];
+        prop_oneof![
+            Just(ReaderOp::Next),
+            Just(ReaderOp::Prev),
+            (0usize..400).prop_map(ReaderOp::Jump),
+            spread_mode().prop_map(ReaderOp::Spread),
+            cover_mode().prop_map(ReaderOp::Cover),
+            (width, height).prop_map(|(w, h)| ReaderOp::Resize(w, h)),
+            (0usize..300).prop_map(|n| ReaderOp::Load(PageCount::new(n))),
+        ]
+    }
+
+    proptest! {
+        /// Reading from start to finish shows each page exactly once, in book order.
+        #[test]
+        fn prop_spreads_partition_the_book(
+            total in 1usize..=300,
+            layout in layout(),
+            cover in cover_mode(),
+        ) {
+            let mut pages = Vec::new();
+            for lead in leadings(total, layout, cover) {
+                let spread = spread_at(total, layout, cover, lead);
+                prop_assert_eq!(spread.leading(), lead);
+                let paired = layout == SpreadLayout::Double && lead + 1 < total
+                    && !(lead == 0 && cover == CoverMode::Standalone);
+                prop_assert_eq!(spread.trailing(), paired.then_some(lead + 1));
+                pages.push(lead);
+                pages.extend(spread.trailing());
+            }
+            prop_assert_eq!(pages, (0..total).collect::<Vec<_>>());
+        }
+
+        /// Opening a page selects its spread, including the last page for an overshoot.
+        #[test]
+        fn prop_normalize_selects_the_containing_spread(
+            total in 1usize..=300,
+            idx in 0usize..400,
+            layout in layout(),
+            cover in cover_mode(),
+        ) {
+            let lead = normalize_leading(total, layout, cover, idx);
+            prop_assert!(leadings(total, layout, cover).contains(&lead));
+            prop_assert!(spread_at(total, layout, cover, lead).contains(idx.min(total - 1)));
+            prop_assert_eq!(normalize_leading(total, layout, cover, lead), lead);
+            if layout == SpreadLayout::Single {
+                prop_assert_eq!(spread_at(total, layout, cover, idx), sp(idx.min(total - 1), None));
+            }
+        }
+
+        /// Turning a page moves one spread from the requested page and stops at either end.
+        #[test]
+        fn prop_next_prev_step_one_spread(
+            total in 1usize..=300,
+            idx in 0usize..400,
+            layout in layout(),
+            cover in cover_mode(),
+        ) {
+            let leads = leadings(total, layout, cover);
+            let lead = normalize_leading(total, layout, cover, idx);
+            let k = leads.iter().position(|&page| page == lead).unwrap();
+            prop_assert_eq!(
+                next_leading(total, layout, cover, idx),
+                leads[(k + 1).min(leads.len() - 1)]
+            );
+            prop_assert_eq!(
+                prev_leading(total, layout, cover, idx),
+                leads[k.saturating_sub(1)]
+            );
+            let prev = |idx| prev_leading(total.max(3), SpreadLayout::Double, CoverMode::Standalone, idx);
+            prop_assert_eq!(prev(2), 0);
+            if total >= 5 {
+                prop_assert_eq!(prev(4), 1);
+            }
+        }
+
+        /// After any reader action, previewing or resuming the visible spread reopens it.
+        #[test]
+        fn prop_navigation_model(total in 1usize..=300, ops in prop::collection::vec(reader_op(), 0..60)) {
+            let mut nav = navigation_with(total, SpreadMode::Single, CoverMode::Standalone);
+            for op in ops {
+                let before = nav.index();
+                let moved = match op {
+                    ReaderOp::Next => Some(nav.next()),
+                    ReaderOp::Prev => Some(nav.prev()),
+                    ReaderOp::Jump(page) => {
+                        let moved = nav.jump_to(page);
+                        if let Some(count) = nav.page_count() {
+                            prop_assert!(nav.spread().unwrap().contains(page.min(count.last_index())));
+                        }
+                        Some(moved)
+                    }
+                    ReaderOp::Spread(mode) => { nav.set_spread_mode(mode); None }
+                    ReaderOp::Cover(mode) => { nav.set_cover_mode(mode); None }
+                    ReaderOp::Resize(w, h) => { nav.set_viewport_size(w, h); None }
+                    ReaderOp::Load(count) => {
+                        nav.set_page_count(count);
+                        prop_assert_eq!(nav.page_count(), count);
+                        None
+                    }
+                };
+                let index = nav.index();
+                if let Some(moved) = moved {
+                    prop_assert_eq!(moved, before != index);
+                }
+                if let Some(count) = nav.page_count() {
+                    let spread = nav.spread().unwrap();
+                    prop_assert_eq!(nav.context().unwrap().normalize(index), index);
+                    prop_assert_eq!(spread.leading(), index);
+                    prop_assert_eq!(nav.preview_spread(index), Some(spread));
+                    let resume = nav.resume_index_to_persist();
+                    prop_assert!(resume < count.get());
+                    prop_assert_eq!(nav.preview_spread(resume), Some(spread));
+                } else {
+                    prop_assert_eq!(nav.spread(), None);
+                }
+            }
+        }
+    }
+
     proptest! {
         #[test]
         fn prop_scrub_rtl_mirrors_ltr(count in 1usize..=5000, f in 0f32..=1.0) {
@@ -435,8 +250,13 @@ mod props {
             prop_assert_eq!(ltr + rtl, last);
         }
 
+        /// Scrubbing moves through the book in reading direction and reaches both ends.
         #[test]
-        fn prop_scrub_is_monotone_and_in_range(count in 1usize..=5000, a in 0f32..=1.0, b in 0f32..=1.0) {
+        fn prop_scrub_is_monotone_and_reaches_both_ends(
+            count in 1usize..=5000,
+            a in 0f32..=1.0,
+            b in 0f32..=1.0,
+        ) {
             let lo = a.min(b);
             let hi = a.max(b);
             let ltr = |f| scrub_fraction_to_page(f, count, Ltr);
@@ -490,6 +310,10 @@ mod props {
 
     fn cover_mode() -> impl Strategy<Value = CoverMode> {
         prop_oneof![Just(CoverMode::Standalone), Just(CoverMode::Paired)]
+    }
+
+    fn layout() -> impl Strategy<Value = SpreadLayout> {
+        prop_oneof![Just(SpreadLayout::Single), Just(SpreadLayout::Double)]
     }
 
     fn mode_op() -> impl Strategy<Value = ModeOp> {
@@ -605,67 +429,6 @@ fn set_page_count_none_is_the_empty_book() {
     assert!(!nav.next());
     assert!(!nav.prev());
     assert_eq!(nav.resume_index_to_persist(), 0);
-}
-
-#[test]
-fn index_is_always_a_valid_leading() {
-    let mut failures = Vec::new();
-
-    for total in 1..=9 {
-        for spread_mode in [SpreadMode::Single, SpreadMode::Double] {
-            for cover_mode in [CoverMode::Standalone, CoverMode::Paired] {
-                let label = format!("total={total}, {spread_mode:?}/{cover_mode:?}");
-                let mut nav = SpreadNavigation::new(spread_mode, cover_mode);
-
-                nav.set_page_count(PageCount::new(total));
-                if nav.context().unwrap().normalize(nav.index()) != nav.index() {
-                    failures.push(format!("set_page_count left an invalid index: {label}"));
-                }
-
-                nav.jump_to(total - 1);
-                if nav.context().unwrap().normalize(nav.index()) != nav.index() {
-                    failures.push(format!("jump_to left an invalid index: {label}"));
-                }
-
-                nav.next();
-                if nav.context().unwrap().normalize(nav.index()) != nav.index() {
-                    failures.push(format!("next left an invalid index: {label}"));
-                }
-
-                nav.prev();
-                if nav.context().unwrap().normalize(nav.index()) != nav.index() {
-                    failures.push(format!("prev left an invalid index: {label}"));
-                }
-
-                nav.set_spread_mode(SpreadMode::Single);
-                nav.jump_to(total - 1);
-                nav.set_spread_mode(SpreadMode::Double);
-                if nav.context().unwrap().normalize(nav.index()) != nav.index() {
-                    failures.push(format!("set_spread_mode left an invalid index: {label}"));
-                }
-
-                nav.set_cover_mode(match cover_mode {
-                    CoverMode::Standalone => CoverMode::Paired,
-                    CoverMode::Paired => CoverMode::Standalone,
-                });
-                nav.jump_to(total - 1);
-                nav.set_cover_mode(cover_mode);
-                if nav.context().unwrap().normalize(nav.index()) != nav.index() {
-                    failures.push(format!("set_cover_mode left an invalid index: {label}"));
-                }
-
-                nav.set_spread_mode(SpreadMode::Auto);
-                nav.set_viewport_size(1600.0, 900.0);
-                nav.jump_to(total - 1);
-                nav.set_viewport_size(900.0, 1200.0);
-                if nav.context().unwrap().normalize(nav.index()) != nav.index() {
-                    failures.push(format!("set_viewport_size left an invalid index: {label}"));
-                }
-            }
-        }
-    }
-
-    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 #[test]
@@ -1227,20 +990,6 @@ fn scrub_fraction_rtl_mirrors_the_track() {
 }
 
 #[test]
-fn scrub_rtl_is_the_mirror_of_ltr_at_the_ends() {
-    for count in [1, 2, 10] {
-        assert_eq!(
-            scrub_fraction_to_page(0.0, count, Rtl),
-            scrub_fraction_to_page(1.0, count, Ltr)
-        );
-        assert_eq!(
-            scrub_fraction_to_page(1.0, count, Rtl),
-            scrub_fraction_to_page(0.0, count, Ltr)
-        );
-    }
-}
-
-#[test]
 fn scrub_fraction_clamps_out_of_range_input() {
     assert_eq!(scrub_fraction_to_page(-0.4, 5, Ltr), 0);
     assert_eq!(scrub_fraction_to_page(1.7, 5, Ltr), 4);
@@ -1267,13 +1016,6 @@ fn scrub_fraction_non_finite_single_page_is_zero() {
 fn scrub_fraction_odd_span_rtl_half_step_mirrors_ltr() {
     assert_eq!(scrub_fraction_to_page(0.5, 4, Ltr), 2);
     assert_eq!(scrub_fraction_to_page(0.5, 4, Rtl), 1);
-}
-
-#[test]
-fn scrub_fraction_single_page_is_always_zero() {
-    assert_eq!(scrub_fraction_to_page(0.0, 1, Ltr), 0);
-    assert_eq!(scrub_fraction_to_page(1.0, 1, Ltr), 0);
-    assert_eq!(scrub_fraction_to_page(0.3, 1, Rtl), 0);
 }
 
 #[test]

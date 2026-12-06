@@ -435,8 +435,13 @@ pub(crate) fn wire_nav_handlers(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{backend::fake::FakeBackend, i18n};
-    use crate::{page_loader::PageController, viewer_state::ViewerState, viewport::ViewportState};
+    use crate::{
+        backend::fake::{Call, FakeBackend},
+        i18n,
+        page_loader::{PageController, SpreadSlots},
+        viewer_state::ViewerState,
+        viewport::ViewportState,
+    };
     use gashuu_core::{Language, Settings};
     use std::{cell::RefCell, rc::Rc};
 
@@ -454,39 +459,49 @@ mod tests {
         nav.spread().unwrap()
     }
 
-    fn wired_viewer() -> (ViewerWindow, Rc<PageController>, Rc<i18n::Localizer>) {
-        let ui = crate::cover_loader::test_window();
+    fn wired_viewer() -> (
+        ViewerWindow,
+        Rc<PageController>,
+        Rc<i18n::Localizer>,
+        Rc<FakeBackend>,
+    ) {
+        let ui = crate::test_support::headless_window();
         let state = Rc::new(RefCell::new(ViewerState::new()));
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &Settings::default(),
         )));
-        let pages = Rc::new(PageController::new(FakeBackend::new()));
+        let backend = FakeBackend::new();
+        let pages = Rc::new(PageController::new(backend.clone()));
         let localizer = Rc::new(i18n::Localizer::new(Language::En));
         wire_viewer_input_handlers(
             &ui,
             &ViewerPresenter::new(state, viewport, pages.clone(), localizer.clone()),
         );
-        (ui, pages, localizer)
+        (ui, pages, localizer, backend)
     }
 
     #[test]
     fn page_decode_error_releases_both_reservations_of_the_spread() {
-        let (ui, pages, _) = wired_viewer();
-        pages.set_target(test_spread(4, true));
+        let (ui, pages, _, backend) = wired_viewer();
+        let spread = test_spread(4, true);
+        pages.set_target(spread);
         assert!(pages.reserve_dispatch(4));
         assert!(pages.reserve_dispatch(5));
 
         ui.invoke_page_decode_error(4, 4, 5);
 
-        let status = pages.reserve_missing_slots(4, false, Some((5, true)));
-        assert!(status.trailing_reserved);
-        assert!(!status.blocked_by_in_flight);
+        let session = backend.new_session();
+        pages.dispatch_spread(ui.as_weak(), session, SpreadSlots::new(spread, |i| i == 5));
+        assert_eq!(
+            backend.calls(),
+            vec![Call::DecodeSpread(session, 4, Some(5))]
+        );
         assert!(pages.reserve_dispatch(4));
     }
 
     #[test]
     fn page_decode_error_on_a_single_page_releases_it() {
-        let (ui, pages, localizer) = wired_viewer();
+        let (ui, pages, localizer, _) = wired_viewer();
         pages.set_target(test_spread(3, false));
         assert!(pages.reserve_dispatch(3));
 

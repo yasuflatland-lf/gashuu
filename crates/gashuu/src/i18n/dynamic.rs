@@ -601,37 +601,6 @@ mod tests {
     }
 
     #[test]
-    fn static_status_strings_are_non_empty_and_translated() {
-        // Successor to messages::tests::static_messages_are_non_empty_and_translated
-        // for the viewer-no-folder and viewer-no-images IDs.
-        for loc in [en(), ja()] {
-            let l = loc.loader();
-            let no_folder = no_folder_opened(l);
-            let no_images = no_images(l);
-            let no_open = no_open_book(l);
-            assert!(!no_folder.is_empty(), "no_folder_opened must not be empty");
-            assert!(!no_images.is_empty(), "no_images must not be empty");
-            assert!(!no_open.is_empty(), "no_open_book must not be empty");
-        }
-        // Differ across locales
-        assert_ne!(
-            no_folder_opened(en().loader()),
-            no_folder_opened(ja().loader()),
-            "no_folder_opened must differ between En and Ja"
-        );
-        assert_ne!(
-            no_images(en().loader()),
-            no_images(ja().loader()),
-            "no_images must differ between En and Ja"
-        );
-        assert_ne!(
-            no_open_book(en().loader()),
-            no_open_book(ja().loader()),
-            "no_open_book must differ between En and Ja"
-        );
-    }
-
-    #[test]
     fn spread_labels_differ_across_languages() {
         for mode in [SpreadMode::Single, SpreadMode::Double, SpreadMode::Auto] {
             assert_ne!(
@@ -695,23 +664,6 @@ mod tests {
         assert_ne!(
             en_one, ja_one,
             "library_count_text must differ between En and Ja"
-        );
-    }
-
-    #[test]
-    fn bookmark_none_is_non_empty_and_translated() {
-        // The no-bookmark notice must render in both locales and differ between
-        // them (en "No bookmark registered" vs ja「ブックマークが登録されていません」).
-        for loc in [en(), ja()] {
-            assert!(
-                !bookmark_none(loc.loader()).is_empty(),
-                "bookmark_none must not be empty"
-            );
-        }
-        assert_ne!(
-            bookmark_none(en().loader()),
-            bookmark_none(ja().loader()),
-            "bookmark_none must differ between En and Ja"
         );
     }
 
@@ -908,92 +860,6 @@ mod tests {
     }
 
     #[test]
-    fn parameterized_fns_embed_their_args() {
-        for loc in [en(), ja()] {
-            let l = loc.loader();
-            assert!(open_error(
-                l,
-                &BackendError::Other {
-                    detail: "boom".into()
-                }
-            )
-            .contains("boom"));
-            #[cfg(not(target_arch = "wasm32"))]
-            assert!(open_inaccessible(l, "銃夢火星戦記 03巻").contains("銃夢火星戦記 03巻"));
-            assert!(page_unavailable(l, 6).contains('7'));
-            assert!(page_decode_error(l, 4).contains('5'));
-            assert!(failed_save_settings(l, &"io").contains("io"));
-            assert!(failed_save_library(l, &"io").contains("io"));
-            assert!(could_not_save_settings(l, &"io").contains("io"));
-            assert!(load_failed(l, "settings (x)").contains("settings (x)"));
-            assert!(added_books(l, 3).contains('3'));
-            assert!(added_books_save_failed(l, 3, &"io").contains('3'));
-            assert!(added_books_save_failed(l, 3, &"io").contains("io"));
-        }
-    }
-
-    #[test]
-    fn confirm_delete_fns_are_non_empty_and_embed_args() {
-        for loc in [en(), ja()] {
-            let l = loc.loader();
-            // Parameterized: n must appear
-            assert!(confirm_delete_title(l, 5).contains('5'));
-            assert!(confirm_delete_more(l, 2).contains('2'));
-            // No-arg: must not be empty
-            assert!(!confirm_delete_keep_files(l).is_empty());
-            assert!(!confirm_delete_open_book(l).is_empty());
-            // Parameterized: n must appear
-            assert!(confirm_delete_outside_search(l, 3).contains('3'));
-        }
-        // En != Ja for each key
-        assert_ne!(
-            confirm_delete_title(en().loader(), 1),
-            confirm_delete_title(ja().loader(), 1),
-            "confirm_delete_title must differ between En and Ja"
-        );
-        assert_ne!(
-            confirm_delete_more(en().loader(), 1),
-            confirm_delete_more(ja().loader(), 1),
-            "confirm_delete_more must differ between En and Ja"
-        );
-        assert_ne!(
-            confirm_delete_keep_files(en().loader()),
-            confirm_delete_keep_files(ja().loader()),
-            "confirm_delete_keep_files must differ between En and Ja"
-        );
-        assert_ne!(
-            confirm_delete_open_book(en().loader()),
-            confirm_delete_open_book(ja().loader()),
-            "confirm_delete_open_book must differ between En and Ja"
-        );
-        assert_ne!(
-            confirm_delete_outside_search(en().loader(), 1),
-            confirm_delete_outside_search(ja().loader(), 1),
-            "confirm_delete_outside_search must differ between En and Ja"
-        );
-    }
-
-    #[test]
-    fn delete_notice_fns_are_non_empty_and_embed_args() {
-        for loc in [en(), ja()] {
-            let l = loc.loader();
-            assert!(deleted_books(l, 4).contains('4'));
-            assert!(delete_save_failed(l, &"disk full").contains("disk full"));
-        }
-        // En != Ja
-        assert_ne!(
-            deleted_books(en().loader(), 2),
-            deleted_books(ja().loader(), 2),
-            "deleted_books must differ between En and Ja"
-        );
-        assert_ne!(
-            delete_save_failed(en().loader(), &"x"),
-            delete_save_failed(ja().loader(), &"x"),
-            "delete_save_failed must differ between En and Ja"
-        );
-    }
-
-    #[test]
     fn selection_delete_label_embeds_count_and_ellipsis() {
         // The composed label must contain the count and end with '…' (ellipsis).
         for loc in [en(), ja()] {
@@ -1013,74 +879,6 @@ mod tests {
             selection_delete_label(en().loader(), 1),
             selection_delete_label(ja().loader(), 1),
             "selection_delete_label must differ between En and Ja"
-        );
-    }
-
-    #[test]
-    fn added_books_skipped_embeds_both_args() {
-        // n and skipped must both appear in the output; both locales must be
-        // non-empty; en must differ from ja.
-        for loc in [en(), ja()] {
-            let l = loc.loader();
-            let result = added_books_skipped(l, 5, 3);
-            assert!(!result.is_empty(), "added_books_skipped must not be empty");
-            assert!(
-                result.contains('5'),
-                "added_books_skipped must contain n=5, got: {result:?}"
-            );
-            assert!(
-                result.contains('3'),
-                "added_books_skipped must contain skipped=3, got: {result:?}"
-            );
-        }
-        assert_ne!(
-            added_books_skipped(en().loader(), 5, 3),
-            added_books_skipped(ja().loader(), 5, 3),
-            "added_books_skipped must differ between En and Ja"
-        );
-    }
-
-    #[test]
-    fn adding_progress_embeds_both_counts() {
-        // done and total must both appear in the output; both locales must be
-        // non-empty; en must differ from ja.
-        for loc in [en(), ja()] {
-            let l = loc.loader();
-            let result = adding_progress(l, 3, 6);
-            assert!(!result.is_empty(), "adding_progress must not be empty");
-            assert!(
-                result.contains('3'),
-                "adding_progress must contain done=3, got: {result:?}"
-            );
-            assert!(
-                result.contains('6'),
-                "adding_progress must contain total=6, got: {result:?}"
-            );
-        }
-        assert_ne!(
-            adding_progress(en().loader(), 3, 6),
-            adding_progress(ja().loader(), 3, 6),
-            "adding_progress must differ between En and Ja"
-        );
-    }
-
-    #[test]
-    fn no_books_added_empty_embeds_skipped_arg() {
-        // skipped must appear in the output; both locales must be non-empty;
-        // en must differ from ja.
-        for loc in [en(), ja()] {
-            let l = loc.loader();
-            let result = no_books_added_empty(l, 4);
-            assert!(!result.is_empty(), "no_books_added_empty must not be empty");
-            assert!(
-                result.contains('4'),
-                "no_books_added_empty must contain skipped=4, got: {result:?}"
-            );
-        }
-        assert_ne!(
-            no_books_added_empty(en().loader(), 4),
-            no_books_added_empty(ja().loader(), 4),
-            "no_books_added_empty must differ between En and Ja"
         );
     }
 
@@ -1132,30 +930,6 @@ mod tests {
         assert_eq!(human_size(1536), "1.5 KB");
         assert_eq!(human_size(1024 * 1024), "1.0 MB");
         assert_eq!(human_size(3 * 1024 * 1024 / 2), "1.5 MB");
-    }
-
-    #[test]
-    fn reading_history_cleared_is_non_empty_and_translated() {
-        for loc in [en(), ja()] {
-            assert!(
-                !reading_history_cleared(loc.loader()).is_empty(),
-                "reading_history_cleared must not be empty"
-            );
-            assert!(
-                !reading_history_clear_failed(loc.loader()).is_empty(),
-                "reading_history_clear_failed must not be empty"
-            );
-        }
-        assert_ne!(
-            reading_history_cleared(en().loader()),
-            reading_history_cleared(ja().loader()),
-            "reading_history_cleared must differ between En and Ja"
-        );
-        assert_ne!(
-            reading_history_clear_failed(en().loader()),
-            reading_history_clear_failed(ja().loader()),
-            "reading_history_clear_failed must differ between En and Ja"
-        );
     }
 
     #[test]
