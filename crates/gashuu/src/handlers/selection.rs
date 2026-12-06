@@ -263,14 +263,14 @@ pub(crate) fn wire_selection_handlers(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::i18n::{dynamic, Localizer};
+    use crate::i18n::Localizer;
     use gashuu_core::Language;
 
     #[test]
     fn confirm_delete_text_orders_titles_then_more_then_outside_search() {
         let localizer = Localizer::new(Language::En);
         let loader = localizer.loader();
-        let model = crate::remove_books::ConfirmDeleteModel {
+        let model = ConfirmDeleteModel {
             count: 12,
             titles: (1..=10).map(|i| format!("Book {i}")).collect(),
             more: 2,
