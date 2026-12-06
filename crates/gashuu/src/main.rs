@@ -555,6 +555,8 @@ fn run_app(
         &settings,
         &library,
         &covers,
+        &pages,
+        &thumbs,
         &search,
         &selection,
         &localizer,
@@ -630,7 +632,12 @@ fn run_app(
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        handlers::start_update_check(&ui, &settings, &settings_store, false);
+        handlers::start_update_check(
+            &ui,
+            &settings,
+            &settings_store,
+            handlers::CheckRequest::Automatic,
+        );
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -971,6 +978,41 @@ pub(crate) fn clear_page_view(ui: &ViewerWindow, viewport: &RefCell<ViewportStat
     apply_viewport(ui, &viewport.borrow());
 }
 
+/// Reset the viewer after its book was closed without a replacement.
+pub(crate) fn clear_closed_book_view(
+    ui: &ViewerWindow,
+    state: &ViewerState,
+    viewport: &RefCell<ViewportState>,
+    pages: &PageController,
+    strip: &ThumbnailController,
+) {
+    debug_assert!(state.session().is_none());
+    pages.reset_for_source();
+    clear_page_view(ui, viewport);
+    strip.clear();
+    ui.set_current_book_name("".into());
+    sync_page_chrome(ui, state);
+}
+
+/// Push the scrubber, page-jump text and strip highlight for the current state.
+fn sync_page_chrome(ui: &ViewerWindow, state: &ViewerState) {
+    // Keep the thumbnail-strip highlight in sync with the current spread's
+    // leading page after every navigation/refresh.
+    ui.set_current_index(state.index() as i32);
+
+    // Seed the scrubber chrome (1-based) from the current spread; `double` mirrors
+    // whether it has a trailing page. Display-only — does NOT change the page body.
+    let total = state.page_count();
+    let current_1based = current_page_1based(state);
+    ui.set_scrubber_total_pages(total as i32);
+    ui.set_scrubber_current_page(current_1based as i32);
+    // `preview_is_double` resolves the trailing page with the SAME layout as the body
+    // (decode-free), so it's the exact "has a trailing page" predicate without decoding.
+    let is_double = state.preview_is_double(state.index());
+    ui.set_scrubber_double(is_double);
+    ui.set_page_jump_text(format!("{}", current_1based).into());
+}
+
 pub(crate) fn apply_spread_images(
     ui: &ViewerWindow,
     leading: slint::Image,
@@ -1115,21 +1157,7 @@ pub(crate) fn refresh(
             clear_page_view(ui, viewport);
         }
     }
-    // Keep the thumbnail-strip highlight in sync with the current spread's
-    // leading page after every navigation/refresh.
-    ui.set_current_index(state.index() as i32);
-
-    // Seed the scrubber chrome (1-based) from the current spread; `double` mirrors
-    // whether it has a trailing page. Display-only — does NOT change the page body.
-    let total = state.page_count();
-    let current_1based = current_page_1based(state);
-    ui.set_scrubber_total_pages(total as i32);
-    ui.set_scrubber_current_page(current_1based as i32);
-    // `preview_is_double` resolves the trailing page with the SAME layout as the body
-    // (decode-free), so it's the exact "has a trailing page" predicate without decoding.
-    let is_double = state.preview_is_double(state.index());
-    ui.set_scrubber_double(is_double);
-    ui.set_page_jump_text(format!("{}", current_1based).into());
+    sync_page_chrome(ui, state);
 }
 
 /// Build the empty-book auto-removal status line: the localized
@@ -1208,7 +1236,7 @@ fn finalize_open(
             removed,
             save_error,
         } => {
-            pages.reset_for_source();
+            clear_closed_book_view(ui, &state.borrow(), viewport, pages, thumbs);
             // Source opened cleanly but has zero pages: already removed + re-saved. This
             // arm does NOT switch screens (see the `enter_viewer` guard at the open sites).
             finalize_empty_book_rejected(
@@ -1300,6 +1328,89 @@ mod tests {
     use super::*;
     use dialog_session::DialogScope;
     use gashuu_core::{CoverMode, FitMode, ResolvedView, SpreadMode, ViewOverride};
+
+    fn populated_viewer(ui: &ViewerWindow) -> (PageController, ThumbnailController) {
+        let backend = backend::fake::FakeBackend::new();
+        let pages = PageController::new(backend.clone());
+        let strip = ThumbnailController::new(ui, backend.clone());
+        strip.start(ui.as_weak(), Some(backend.new_session()), 3);
+        let image = slint::Image::from_rgba8(slint::SharedPixelBuffer::new(2, 1));
+        ui.set_leading_page(image.clone());
+        ui.set_trailing_page(image);
+        ui.set_leading_loading(true);
+        ui.set_trailing_loading(true);
+        ui.set_current_book_name("Book".into());
+        ui.set_scrubber_total_pages(3);
+        ui.set_scrubber_current_page(2);
+        ui.set_page_jump_text("2".into());
+        ui.set_current_index(1);
+        ui.set_scrubber_double(true);
+        pages.set_target(1, Some(2), false);
+        assert!(pages.reserve_dispatch(1));
+        (pages, strip)
+    }
+
+    #[test]
+    fn closing_the_open_book_clears_the_viewer() {
+        use slint::Model;
+        let ui = cover_loader::test_window();
+        let (pages, strip) = populated_viewer(&ui);
+        let viewport = RefCell::new(ViewportState::from_settings(&Settings::default()));
+        ui.set_status_text("Library notice".into());
+
+        clear_closed_book_view(&ui, &ViewerState::new(), &viewport, &pages, &strip);
+
+        assert_eq!(ui.get_thumbnails().row_count(), 0);
+        assert_eq!(ui.get_leading_page().size().to_array(), [0, 0]);
+        assert_eq!(ui.get_trailing_page().size().to_array(), [0, 0]);
+        assert!(!ui.get_leading_loading());
+        assert!(!ui.get_trailing_loading());
+        assert_eq!(ui.get_current_book_name(), "");
+        assert_eq!(ui.get_scrubber_total_pages(), 0);
+        assert_eq!(ui.get_scrubber_current_page(), 0);
+        assert_eq!(ui.get_page_jump_text(), "0");
+        assert_eq!(ui.get_current_index(), 0);
+        assert!(!ui.get_scrubber_double());
+        assert!(pages.reserve_dispatch(1));
+        assert_eq!(ui.get_status_text(), "Library notice");
+    }
+
+    #[test]
+    fn empty_book_rejection_clears_the_previous_books_viewer() {
+        use slint::Model;
+        let ui = cover_loader::test_window();
+        let (pages, strip) = populated_viewer(&ui);
+        let settings = Rc::new(RefCell::new(Settings::default()));
+        let viewport = RefCell::new(ViewportState::from_settings(&settings.borrow()));
+        let deps = CarouselRefresh {
+            library: Rc::new(RefCell::new(Library::new())),
+            library_store: Rc::new(None),
+            covers: Rc::new(cover_loader::CoverController::new(
+                backend::fake::FakeBackend::new(),
+                settings,
+            )),
+            search: Default::default(),
+            selection: Default::default(),
+            localizer: Rc::new(i18n::Localizer::new(gashuu_core::Language::En)),
+        };
+
+        finalize_open(
+            &ui,
+            &RefCell::new(ViewerState::new()),
+            &viewport,
+            &pages,
+            &strip,
+            &deps,
+            open_book::OpenOutcome::EmptyBookRejected {
+                title: "E".into(),
+                removed: false,
+                save_error: None,
+            },
+        );
+
+        assert_eq!(ui.get_thumbnails().row_count(), 0);
+        assert_eq!(ui.get_leading_page().size().to_array(), [0, 0]);
+    }
 
     #[test]
     fn stage_suspend_state_writes_once_each_and_never_ends_dialog() {

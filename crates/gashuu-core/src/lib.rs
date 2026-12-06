@@ -73,7 +73,8 @@ pub use settings::{Settings, MAX_RECENT_SOURCES, SETTINGS_VERSION};
 pub use settings_store::SettingsStore;
 pub use spread::{scrub_fraction_to_page, Spread, SpreadNavigation};
 pub use thumb_store::{
-    BookFingerprint, ClearCacheReport, NullThumbStore, PruneReport, ThumbSlot, ThumbStore,
+    BookFingerprint, ClearCacheReport, ContentStamp, NullThumbStore, PruneCandidate, PrunePlan,
+    PruneReport, ThumbSlot, ThumbStore, THUMB_FILE_EXTENSION,
 };
 pub use thumbnail::{
     generate_cover, generate_one_thumbnail, PageThumbContext, COVER_MAX_SIDE,
