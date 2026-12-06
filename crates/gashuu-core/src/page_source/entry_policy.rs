@@ -30,6 +30,8 @@ pub(crate) const MAX_ENTRY_BYTES: u64 = 500 * 1024 * 1024;
 /// common read still allocates once) while keeping the worst case per in-flight read
 /// three orders of magnitude below the ceiling.
 pub(crate) const INITIAL_READ_CAPACITY: usize = 1024 * 1024;
+const _: () = assert!((INITIAL_READ_CAPACITY as u64) < MAX_ENTRY_BYTES);
+const _: () = assert!(INITIAL_READ_CAPACITY == 1 << 20);
 
 /// The buffer capacity to pre-allocate for an entry whose DECLARED size is
 /// `declared`: the declared size when it is small, otherwise [`INITIAL_READ_CAPACITY`].
@@ -213,11 +215,6 @@ mod initial_capacity_tests {
         );
         assert_eq!(initial_capacity(MAX_ENTRY_BYTES), INITIAL_READ_CAPACITY);
         assert_eq!(initial_capacity(u64::MAX), INITIAL_READ_CAPACITY);
-    }
-
-    #[test]
-    fn bound_is_far_below_the_entry_ceiling() {
-        assert!((INITIAL_READ_CAPACITY as u64) < MAX_ENTRY_BYTES);
     }
 }
 

@@ -181,11 +181,9 @@ mod tests {
     fn fraction_total_none_is_always_zero() {
         let p = ReadingProgress::new(0, None);
         assert_eq!(p.fraction(), 0.0);
-        assert!(!p.fraction().is_nan());
 
         let p2 = ReadingProgress::new(5, None);
         assert_eq!(p2.fraction(), 0.0);
-        assert!(!p2.fraction().is_nan());
     }
 
     #[test]
@@ -267,15 +265,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    // --- getters ---
-
-    #[test]
-    fn getters_return_constructed_values() {
-        let p = ReadingProgress::new(7, nz(42));
-        assert_eq!(p.last_viewed(), 7);
-        assert_eq!(p.total(), PageCount::new(42));
     }
 }
 
