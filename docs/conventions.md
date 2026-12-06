@@ -89,6 +89,28 @@ Two rules validated by extracting the open-a-book use case into `app::OpenBookUs
 
 A fn that only reads or mutates a shared handle for the duration of the call takes the handle's contents — `&RefCell<T>` for an `Rc<RefCell<T>>` handle, `&T` for an `Rc<T>` handle — not `&Rc<…>`. Take `&Rc<…>` only when the body clones the handle (`Rc::clone`, to capture it in a `'static` Slint callback or store it in a field) or forwards it to a fn that takes `&Rc<…>`. Call sites do not change: `&Rc<RefCell<T>>` deref-coerces to `&RefCell<T>`. The signature then tells the reader whether the callee can retain the handle. Exempt: the `LibraryStoreHandle` / `SettingsStoreHandle` aliases (the alias name is the documentation) and fns inside `#[cfg(test)]` modules. Never narrow a param whose body calls `.clone()` or `.to_owned()` on it: on `&RefCell<T>` that still compiles, as a deep copy of `T` instead of a refcount bump.
 
+### Wiring contexts
+
+A `wire_*` function takes `ui`, then one context per collaboration unit it uses in
+the order `viewer, carousel, screens, persistence, services, open`, and at most
+two loose handles. `run_app` constructs each context once and passes it by
+reference. Slint callbacks clone the contexts they use.
+
+| Context | Holds | Module |
+| --- | --- | --- |
+| `ViewerPresenter` | Viewer state, viewport, pages, localizer | `viewer_presenter.rs` |
+| `CarouselRefresh` | Library, library store, covers, search, selection, localizer | `carousel_refresh.rs` |
+| `ScreenNav` | Navigation state and `CarouselRefresh` | `screen_nav.rs` |
+| `PersistenceContext` | Settings, settings store, library store, leave-point service | `stores.rs` |
+| `BookServices` | Backend, importer, thumbnail store | `backend/mod.rs` |
+| `OpenFlow` | Open use case, open controller, thumbnail strip, dialog session | `handlers/mod.rs` |
+
+Add a context when its handles travel together through two or more wiring
+functions. Never put the window, a controller, and a store into an everything
+struct. This convention supersedes #151's explicit-handle-list rule for
+`wire_*` functions. Use-case constructors still list their collaborators
+explicitly.
+
 ### Fluent catalog message IDs
 
 The single Fluent catalog (`crates/gashuu/i18n/<lang>/gashuu.ftl`; ADR-0008) names every message
