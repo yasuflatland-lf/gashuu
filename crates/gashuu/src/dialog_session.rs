@@ -1,7 +1,4 @@
-use crate::view_sync::{
-    apply_global_view_to_runtime, apply_runtime_view_to_settings, current_runtime_view,
-};
-use crate::{viewer_state::ViewerState, viewport::ViewportState};
+use crate::runtime_view::RuntimeView;
 use gashuu_core::{ResolvedView, Settings, ViewOverride};
 use std::cell::RefCell;
 
@@ -51,15 +48,13 @@ impl DialogSession {
     pub fn open(
         &mut self,
         scope: DialogScope,
-        state: &RefCell<ViewerState>,
-        viewport: &RefCell<ViewportState>,
+        runtime: &RuntimeView,
         settings: &RefCell<Settings>,
     ) {
         self.scope = Some(scope);
         if scope == DialogScope::Library {
-            let has_open_book = state.borrow().open_book().is_some();
-            self.snapshot = has_open_book.then(|| {
-                let view = current_runtime_view(state, viewport);
+            self.snapshot = runtime.has_open_book().then(|| {
+                let view = runtime.current();
                 RuntimeSnapshot {
                     view,
                     divergence: ViewOverride::differences_from(
@@ -69,7 +64,7 @@ impl DialogSession {
                     pending_inherit: self.pending_inherit,
                 }
             });
-            apply_global_view_to_runtime(settings, state, viewport);
+            runtime.apply_global(settings);
         }
     }
 
@@ -83,25 +78,16 @@ impl DialogSession {
     /// snapshot, then clears all session state. Reconcile MUST precede restore,
     /// or the book's view would overwrite the edited globals. Viewer scope and
     /// a call without an active session leave `Settings` untouched.
-    pub fn end(
-        &mut self,
-        state: &RefCell<ViewerState>,
-        viewport: &RefCell<ViewportState>,
-        settings: &RefCell<Settings>,
-    ) {
+    pub fn end(&mut self, runtime: &RuntimeView, settings: &RefCell<Settings>) {
         let scope = self.scope;
         if scope == Some(DialogScope::Library) {
-            let state = state.borrow();
-            let viewport = viewport.borrow();
-            apply_runtime_view_to_settings(&state, &viewport, &mut settings.borrow_mut());
+            runtime.store_as_global(&mut settings.borrow_mut());
         }
         if let Some(snapshot) = &self.snapshot {
             let restored = snapshot
                 .divergence
                 .resolve(settings.borrow().view_defaults());
-            state
-                .borrow_mut()
-                .apply_resolved_view(restored, &mut viewport.borrow_mut());
+            runtime.apply(restored);
             self.pending_inherit = if snapshot.pending_inherit == Some(snapshot.view) {
                 Some(restored)
             } else {
@@ -125,14 +111,9 @@ impl DialogSession {
 
     /// Reset-to-global: apply globals to the runtime, THEN record the installed
     /// view as pending inherit. Owns the #415 order.
-    pub fn reset_to_global(
-        &mut self,
-        state: &RefCell<ViewerState>,
-        viewport: &RefCell<ViewportState>,
-        settings: &RefCell<Settings>,
-    ) {
-        apply_global_view_to_runtime(settings, state, viewport);
-        self.pending_inherit = Some(current_runtime_view(state, viewport));
+    pub fn reset_to_global(&mut self, runtime: &RuntimeView, settings: &RefCell<Settings>) {
+        runtime.apply_global(settings);
+        self.pending_inherit = Some(runtime.current());
     }
 }
 
@@ -140,6 +121,7 @@ impl DialogSession {
 mod tests {
     use super::*;
     use crate::view_sync::{LeavePointService, ViewModeRoute};
+    use crate::{viewer_state::ViewerState, viewport::ViewportState};
     use gashuu_core::{BookId, CoverMode, FitMode, Library, ReadingDirection, SpreadMode};
     use std::rc::Rc;
 
@@ -184,16 +166,6 @@ mod tests {
         }
     }
 
-    fn apply_runtime_view(
-        state: &Rc<RefCell<ViewerState>>,
-        viewport: &Rc<RefCell<ViewportState>>,
-        view: ResolvedView,
-    ) {
-        state
-            .borrow_mut()
-            .apply_resolved_view(view, &mut viewport.borrow_mut());
-    }
-
     fn open_book(state: &Rc<RefCell<ViewerState>>) -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("create book directory");
         state
@@ -207,7 +179,7 @@ mod tests {
         _dir: tempfile::TempDir,
         book: BookId,
         state: Rc<RefCell<ViewerState>>,
-        viewport: Rc<RefCell<ViewportState>>,
+        runtime: RuntimeView,
         settings: Rc<RefCell<Settings>>,
         session: Rc<RefCell<DialogSession>>,
         library: Rc<RefCell<Library>>,
@@ -221,6 +193,7 @@ mod tests {
             let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
                 &settings.borrow(),
             )));
+            let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
             let dir = open_book(&state);
             let book = state.borrow().open_book().unwrap().clone();
             let library = Rc::new(RefCell::new(Library::new()));
@@ -231,7 +204,7 @@ mod tests {
             let session = Rc::new(RefCell::new(DialogSession::new()));
             let leave_point = LeavePointService::new(
                 state.clone(),
-                viewport.clone(),
+                runtime.clone(),
                 session.clone(),
                 settings.clone(),
                 library.clone(),
@@ -241,7 +214,7 @@ mod tests {
                 _dir: dir,
                 book,
                 state,
-                viewport,
+                runtime,
                 settings,
                 session,
                 library,
@@ -255,17 +228,12 @@ mod tests {
 
         fn edit_global(&self, edit: impl FnOnce(&mut ViewerState)) {
             self.persist(ViewModeRoute::LeaveViewer);
-            self.session.borrow_mut().open(
-                DialogScope::Library,
-                &self.state,
-                &self.viewport,
-                &self.settings,
-            );
-            edit(&mut self.state.borrow_mut());
-            self.persist(ViewModeRoute::DialogClosedOnLibrary);
             self.session
                 .borrow_mut()
-                .end(&self.state, &self.viewport, &self.settings);
+                .open(DialogScope::Library, &self.runtime, &self.settings);
+            edit(&mut self.state.borrow_mut());
+            self.persist(ViewModeRoute::DialogClosedOnLibrary);
+            self.session.borrow_mut().end(&self.runtime, &self.settings);
         }
 
         fn overrides(&self) -> ViewOverride {
@@ -278,7 +246,7 @@ mod tests {
         fixture.edit_global(|state| {
             state.set_reading_direction(ReadingDirection::Ltr);
         });
-        let restored = current_runtime_view(&fixture.state, &fixture.viewport);
+        let restored = fixture.runtime.current();
         fixture.persist(route);
         assert_eq!(fixture.overrides(), ViewOverride::none());
         restored
@@ -316,7 +284,7 @@ mod tests {
             state.set_spread_mode(SpreadMode::Auto);
             state.set_reading_direction(ReadingDirection::Ltr);
         });
-        let restored = current_runtime_view(&fixture.state, &fixture.viewport);
+        let restored = fixture.runtime.current();
         assert_eq!(restored.spread_mode, SpreadMode::Single);
         fixture.persist(ViewModeRoute::LeaveViewer);
         assert_eq!(
@@ -331,15 +299,14 @@ mod tests {
     #[test]
     fn pending_reset_follows_the_new_global() {
         let fixture = LibrarySessionFixture::new();
-        fixture.session.borrow_mut().reset_to_global(
-            &fixture.state,
-            &fixture.viewport,
-            &fixture.settings,
-        );
+        fixture
+            .session
+            .borrow_mut()
+            .reset_to_global(&fixture.runtime, &fixture.settings);
         fixture.edit_global(|state| {
             state.set_reading_direction(ReadingDirection::Ltr);
         });
-        let restored = current_runtime_view(&fixture.state, &fixture.viewport);
+        let restored = fixture.runtime.current();
         assert_eq!(restored, global_view(&fixture.settings));
         assert!(fixture.session.borrow().inherit_pending(restored));
     }
@@ -351,16 +318,17 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
         let _book = open_book(&state);
-        apply_runtime_view(&state, &viewport, book_view());
+        runtime.apply(book_view());
         let mut session = DialogSession::new();
 
-        session.open(DialogScope::Library, &state, &viewport, &settings);
-        apply_runtime_view(&state, &viewport, edited_global_view());
-        session.end(&state, &viewport, &settings);
+        session.open(DialogScope::Library, &runtime, &settings);
+        runtime.apply(edited_global_view());
+        session.end(&runtime, &settings);
 
         assert_eq!(global_view(&settings), edited_global_view());
-        assert_eq!(current_runtime_view(&state, &viewport), book_view());
+        assert_eq!(runtime.current(), book_view());
     }
 
     #[test]
@@ -370,13 +338,14 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
         let _book = open_book(&state);
-        apply_runtime_view(&state, &viewport, book_view());
+        runtime.apply(book_view());
         let mut session = DialogSession::new();
 
-        session.open(DialogScope::Library, &state, &viewport, &settings);
-        apply_runtime_view(&state, &viewport, edited_global_view());
-        session.end(&state, &viewport, &settings);
+        session.open(DialogScope::Library, &runtime, &settings);
+        runtime.apply(edited_global_view());
+        session.end(&runtime, &settings);
 
         assert_eq!(global_view(&settings), edited_global_view());
     }
@@ -389,18 +358,16 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
-        apply_runtime_view(&state, &viewport, book_view());
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
+        runtime.apply(book_view());
         let mut session = DialogSession::new();
 
-        session.open(DialogScope::Viewer, &state, &viewport, &settings);
-        apply_runtime_view(&state, &viewport, edited_global_view());
-        session.end(&state, &viewport, &settings);
+        session.open(DialogScope::Viewer, &runtime, &settings);
+        runtime.apply(edited_global_view());
+        session.end(&runtime, &settings);
 
         assert_eq!(global_view(&settings), initial_global);
-        assert_eq!(
-            current_runtime_view(&state, &viewport),
-            edited_global_view()
-        );
+        assert_eq!(runtime.current(), edited_global_view());
     }
 
     #[test]
@@ -411,16 +378,14 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
-        apply_runtime_view(&state, &viewport, edited_global_view());
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
+        runtime.apply(edited_global_view());
         let mut session = DialogSession::new();
 
-        session.end(&state, &viewport, &settings);
+        session.end(&runtime, &settings);
 
         assert_eq!(global_view(&settings), initial_global);
-        assert_eq!(
-            current_runtime_view(&state, &viewport),
-            edited_global_view()
-        );
+        assert_eq!(runtime.current(), edited_global_view());
     }
 
     #[test]
@@ -430,17 +395,15 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
         let mut session = DialogSession::new();
 
-        session.open(DialogScope::Library, &state, &viewport, &settings);
-        apply_runtime_view(&state, &viewport, edited_global_view());
-        session.end(&state, &viewport, &settings);
+        session.open(DialogScope::Library, &runtime, &settings);
+        runtime.apply(edited_global_view());
+        session.end(&runtime, &settings);
 
         assert_eq!(global_view(&settings), edited_global_view());
-        assert_eq!(
-            current_runtime_view(&state, &viewport),
-            edited_global_view()
-        );
+        assert_eq!(runtime.current(), edited_global_view());
     }
 
     #[test]
@@ -450,11 +413,12 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
-        apply_runtime_view(&state, &viewport, book_view());
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
+        runtime.apply(book_view());
         let mut session = DialogSession::new();
 
-        session.reset_to_global(&state, &viewport, &settings);
-        let current = current_runtime_view(&state, &viewport);
+        session.reset_to_global(&runtime, &settings);
+        let current = runtime.current();
 
         assert!(session.inherit_pending(current));
     }
@@ -490,12 +454,13 @@ mod tests {
             let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
                 &settings.borrow(),
             )));
-            apply_runtime_view(&state, &viewport, book_view());
+            let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
+            runtime.apply(book_view());
             let mut session = DialogSession::new();
-            session.reset_to_global(&state, &viewport, &settings);
+            session.reset_to_global(&runtime, &settings);
 
             mutate(&mut state.borrow_mut());
-            let current = current_runtime_view(&state, &viewport);
+            let current = runtime.current();
             if session.inherit_pending(current) {
                 failures.push(name.to_owned());
             }
@@ -511,12 +476,13 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
-        apply_runtime_view(&state, &viewport, book_view());
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
+        runtime.apply(book_view());
         let mut session = DialogSession::new();
-        session.reset_to_global(&state, &viewport, &settings);
+        session.reset_to_global(&runtime, &settings);
 
         viewport.borrow_mut().set_fit(FitMode::Whole);
-        let current = current_runtime_view(&state, &viewport);
+        let current = runtime.current();
 
         assert!(!session.inherit_pending(current));
     }
@@ -528,13 +494,14 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
-        apply_runtime_view(&state, &viewport, book_view());
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
+        runtime.apply(book_view());
         let mut session = DialogSession::new();
-        session.reset_to_global(&state, &viewport, &settings);
+        session.reset_to_global(&runtime, &settings);
 
         state.borrow_mut().set_spread_mode(SpreadMode::Single);
         state.borrow_mut().set_spread_mode(SpreadMode::Double);
-        let current = current_runtime_view(&state, &viewport);
+        let current = runtime.current();
 
         assert!(session.inherit_pending(current));
     }
@@ -546,15 +513,16 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
         let _book = open_book(&state);
         let mut session = DialogSession::new();
-        session.reset_to_global(&state, &viewport, &settings);
+        session.reset_to_global(&runtime, &settings);
 
-        session.open(DialogScope::Library, &state, &viewport, &settings);
+        session.open(DialogScope::Library, &runtime, &settings);
         session.clear_pending_inherit();
         state.borrow_mut().set_spread_mode(SpreadMode::Single);
-        session.end(&state, &viewport, &settings);
-        let current = current_runtime_view(&state, &viewport);
+        session.end(&runtime, &settings);
+        let current = runtime.current();
 
         assert!(session.inherit_pending(current));
     }
@@ -566,13 +534,14 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
         let _book = open_book(&state);
-        apply_runtime_view(&state, &viewport, book_view());
+        runtime.apply(book_view());
         let mut session = DialogSession::new();
 
-        session.open(DialogScope::Library, &state, &viewport, &settings);
-        session.reset_to_global(&state, &viewport, &settings);
-        session.end(&state, &viewport, &settings);
+        session.open(DialogScope::Library, &runtime, &settings);
+        session.reset_to_global(&runtime, &settings);
+        session.end(&runtime, &settings);
 
         assert!(session.pending_inherit.is_none());
     }
@@ -584,12 +553,13 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
         let mut session = DialogSession::new();
-        session.reset_to_global(&state, &viewport, &settings);
+        session.reset_to_global(&runtime, &settings);
 
         session.clear_pending_inherit();
         session.clear_pending_inherit();
-        let current = current_runtime_view(&state, &viewport);
+        let current = runtime.current();
 
         assert!(!session.inherit_pending(current));
     }
@@ -601,18 +571,16 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
         let _book = open_book(&state);
-        apply_runtime_view(&state, &viewport, book_view());
+        runtime.apply(book_view());
         let mut session = DialogSession::new();
 
-        session.open(DialogScope::Library, &state, &viewport, &settings);
-        assert_eq!(
-            current_runtime_view(&state, &viewport),
-            global_view(&settings)
-        );
+        session.open(DialogScope::Library, &runtime, &settings);
+        assert_eq!(runtime.current(), global_view(&settings));
 
-        session.end(&state, &viewport, &settings);
-        assert_eq!(current_runtime_view(&state, &viewport), book_view());
+        session.end(&runtime, &settings);
+        assert_eq!(runtime.current(), book_view());
         assert_eq!(session.scope(), None);
         assert!(session.snapshot.is_none());
     }
@@ -624,20 +592,15 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
-        apply_runtime_view(&state, &viewport, book_view());
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
+        runtime.apply(book_view());
         let mut session = DialogSession::new();
 
-        session.open(DialogScope::Library, &state, &viewport, &settings);
-        assert_eq!(
-            current_runtime_view(&state, &viewport),
-            global_view(&settings)
-        );
+        session.open(DialogScope::Library, &runtime, &settings);
+        assert_eq!(runtime.current(), global_view(&settings));
 
-        session.end(&state, &viewport, &settings);
-        assert_eq!(
-            current_runtime_view(&state, &viewport),
-            global_view(&settings)
-        );
+        session.end(&runtime, &settings);
+        assert_eq!(runtime.current(), global_view(&settings));
     }
 
     #[test]
@@ -647,23 +610,18 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
         let _book = open_book(&state);
-        apply_runtime_view(&state, &viewport, book_view());
+        runtime.apply(book_view());
         let mut session = DialogSession::new();
 
-        session.open(DialogScope::Library, &state, &viewport, &settings);
-        apply_runtime_view(&state, &viewport, alternate_book_view());
-        session.open(DialogScope::Library, &state, &viewport, &settings);
-        assert_eq!(
-            current_runtime_view(&state, &viewport),
-            global_view(&settings)
-        );
+        session.open(DialogScope::Library, &runtime, &settings);
+        runtime.apply(alternate_book_view());
+        session.open(DialogScope::Library, &runtime, &settings);
+        assert_eq!(runtime.current(), global_view(&settings));
 
-        session.end(&state, &viewport, &settings);
-        assert_eq!(
-            current_runtime_view(&state, &viewport),
-            alternate_book_view()
-        );
+        session.end(&runtime, &settings);
+        assert_eq!(runtime.current(), alternate_book_view());
     }
 
     #[test]
@@ -673,19 +631,17 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
         let _book = open_book(&state);
-        apply_runtime_view(&state, &viewport, book_view());
+        runtime.apply(book_view());
         let mut session = DialogSession::new();
 
-        session.open(DialogScope::Library, &state, &viewport, &settings);
-        session.end(&state, &viewport, &settings);
-        apply_runtime_view(&state, &viewport, alternate_book_view());
-        session.end(&state, &viewport, &settings);
+        session.open(DialogScope::Library, &runtime, &settings);
+        session.end(&runtime, &settings);
+        runtime.apply(alternate_book_view());
+        session.end(&runtime, &settings);
 
-        assert_eq!(
-            current_runtime_view(&state, &viewport),
-            alternate_book_view()
-        );
+        assert_eq!(runtime.current(), alternate_book_view());
     }
 
     #[test]
@@ -695,14 +651,15 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
-        apply_runtime_view(&state, &viewport, book_view());
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
+        runtime.apply(book_view());
         let mut session = DialogSession::new();
 
-        session.open(DialogScope::Viewer, &state, &viewport, &settings);
-        assert_eq!(current_runtime_view(&state, &viewport), book_view());
+        session.open(DialogScope::Viewer, &runtime, &settings);
+        assert_eq!(runtime.current(), book_view());
 
-        session.end(&state, &viewport, &settings);
-        assert_eq!(current_runtime_view(&state, &viewport), book_view());
+        session.end(&runtime, &settings);
+        assert_eq!(runtime.current(), book_view());
         assert_eq!(session.scope(), None);
     }
 }

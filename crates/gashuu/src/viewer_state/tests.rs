@@ -578,77 +578,6 @@ fn set_cache_config_updates_fields() {
 }
 
 #[test]
-fn apply_resolved_view_sets_direction_spread_cover() {
-    // Defaults are Single/Standalone/Ltr; the resolved view differs on all three so
-    // asserts aren't vacuous.
-    let mut s = ViewerState::new();
-    let mut viewport = ViewportState::from_settings(&Settings::default());
-    s.apply_resolved_view(
-        ResolvedView {
-            reading_direction: ReadingDirection::Rtl,
-            spread_mode: SpreadMode::Double,
-            cover_mode: CoverMode::Paired,
-            fit_mode: gashuu_core::FitMode::Actual,
-        },
-        &mut viewport,
-    );
-    assert_eq!(s.reading_direction(), ReadingDirection::Rtl);
-    assert_eq!(s.spread_mode(), SpreadMode::Double);
-    assert_eq!(s.cover_mode(), CoverMode::Paired);
-}
-
-#[test]
-fn apply_resolved_view_keeps_the_reading_page() {
-    let mut state = ViewerState::new();
-    let mut viewport = ViewportState::from_settings(&Settings::default());
-    state.install_test_book(10);
-    assert!(state.jump_to(4));
-
-    state.apply_resolved_view(
-        ResolvedView {
-            reading_direction: ReadingDirection::Ltr,
-            spread_mode: SpreadMode::Double,
-            cover_mode: CoverMode::Paired,
-            fit_mode: gashuu_core::FitMode::Whole,
-        },
-        &mut viewport,
-    );
-
-    assert_eq!(state.index(), 4);
-    assert!(state.current_spread().unwrap().contains(4));
-}
-
-#[test]
-fn apply_resolved_view_sets_fit_and_resets_zoom() {
-    let mut state = ViewerState::new();
-    let mut viewport = ViewportState::from_settings(&Settings::default());
-    viewport.resize(200.0, 200.0);
-    viewport.set_content(200.0, 200.0);
-    viewport.zoom_step(true);
-    assert!(
-        viewport.geometry().2 > 200.0 * gashuu_core::ZOOM_MIN,
-        "test setup must start zoomed above ZOOM_MIN"
-    );
-
-    state.apply_resolved_view(
-        ResolvedView {
-            reading_direction: ReadingDirection::Ltr,
-            spread_mode: SpreadMode::Single,
-            cover_mode: CoverMode::Standalone,
-            fit_mode: gashuu_core::FitMode::Actual,
-        },
-        &mut viewport,
-    );
-
-    assert_eq!(viewport.fit_mode(), gashuu_core::FitMode::Actual);
-    assert_eq!(
-        viewport.geometry().2,
-        200.0 * gashuu_core::ZOOM_MIN,
-        "applying the resolved fit must reset zoom to ZOOM_MIN"
-    );
-}
-
-#[test]
 fn close_returns_to_no_book_open_state() {
     // close() drops the source and reports the boot/no-folder shape (no source, zero
     // pages/index, open_book None, status NoFolder). Used by bulk-removal of the open book.
@@ -674,7 +603,7 @@ fn close_returns_to_no_book_open_state() {
 #[test]
 fn close_returns_session_and_keeps_modes() {
     // Closing a book is not a settings reset: the runtime display modes survive
-    // so the NEXT open reuses them (the apply_resolved_view path then overrides).
+    // so the NEXT open reuses them (RuntimeView::apply then overrides).
     let mut state = double_state();
     state.install_test_book(4);
     assert_eq!(state.spread_mode(), SpreadMode::Double);

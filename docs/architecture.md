@@ -394,9 +394,9 @@ or `ViewOverride::resolve(ResolvedView) -> ResolvedView` (the single definition 
 write-back (`Some` only for fields that differ from global), with the round-trip invariant
 `differences_from(view, global).resolve(global) == view`. Re-exported from the crate root
 (`pub use view_override::{ResolvedView, ViewOverride}`).
-Consumed by the UI's `ViewerState::apply_resolved_view` (+ `ViewportState::set_fit` for the
-viewport-owned `fit_mode`). See [ADR-0007](ADRs/0007-per-book-view-overrides.md) for the design
-decision and [patterns.md](patterns.md) ("Partial/total override pair") for the value-object flavor.
+The UI installs this view through `RuntimeView::apply`. See
+[ADR-0007](ADRs/0007-per-book-view-overrides.md) for the design decision and
+[patterns.md](patterns.md) ("Partial/total override pair") for the value-object flavor.
 
 ### Library aggregate
 
@@ -775,39 +775,45 @@ data and touches no Slint; the UI tail lives in `carousel_refresh::finalize_remo
 ### view-mode persistence seam (`view_sync.rs`)
 
 `view_sync.rs` owns `ViewModeRoute` and the one-per-app `LeavePointService`. Its `pub(crate)` surface
-is `LeavePointService::{new, persist, persist_with}`, `current_runtime_view`,
-`apply_global_view_to_runtime`, `apply_runtime_view_to_settings`, and `current_book_name`; its
+is `LeavePointService::{new, persist, persist_with}` and `current_book_name`. Its
 private members are `stage_view_modes_to_sink`, `position_to_write_back`, `stage_position_write_back`,
 `view_override_to_write_back`, and `stage_view_override_write_back`. `persist_with` is the
 save-injection seam used by `OpenBookUseCase` and exit staging; `persist` supplies the service's
-stored `LibraryStoreHandle` for production handler calls. `apply_runtime_view_to_settings` is
-crate-visible because `DialogSession::end` must use the same runtime-to-global definition as the
-`DialogClosedOnLibrary` route.
+stored `LibraryStoreHandle` for production handler calls.
 
 `LeavePointService::persist(route)` is the ONE leave-point persistence chokepoint. The service owns
-the state, viewport, dialog-session, settings, library, and store handles once; `persist` delegates
-to `persist_with` by injecting `save_library(&library_store, …)`. The transaction stages the
-applicable position write-back, delegates view-mode routing
+the state, runtime view, dialog session, settings, library, and store handles once; `persist`
+delegates to `persist_with` by injecting `save_library(&library_store, …)`. The transaction stages
+the applicable position write-back, delegates view-mode routing
 to `stage_view_modes_to_sink`, and saves the library at most once. `stage_view_modes_to_sink`'s
 `match route` selects the sink: `DialogClosedOnLibrary` → global reconcile;
 `DialogClosedOnViewer` / `LeaveViewer` / `OpenDifferentBook` → per-book write-back; `AppExit` →
-per-book write-back first, then a global reconcile when `open_book().is_none()`. `Suspend` uses the
-same view-mode sinks when no dialog is open. With an active dialog, suspend writes back the reading
-position and preserves the dialog session and its unconfirmed edits
+per-book write-back first, then a global reconcile when `RuntimeView::has_open_book` is false.
+`Suspend` uses the same view-mode sinks when no dialog is open. With an active dialog, suspend
+writes back the reading position and preserves the dialog session and its unconfirmed edits
 ([issue #664](https://github.com/yasuflatland-lf/gashuu/issues/664)).
 The global sink runs on Library-dialog close and when no book is open at exit or dialog-free
-suspend. A Library-scope `DialogSession::end` also invokes the same helper before restoring its
-snapshot. The per-book sink writes an override only when a book is open.
-Before a per-book write-back, `stage_view_override_write_back` builds the current `ResolvedView`,
+suspend. Both the global sink and a Library-scope `DialogSession::end` use
+`RuntimeView::store_as_global`. The per-book sink writes an override only when a book is open.
+Before a per-book write-back, `stage_view_override_write_back` reads `RuntimeView::current`,
 asks `DialogSession::inherit_pending(current)` whether the reset guard still applies, and consults
 the shared `Settings` handle to stage only fields that differ from global. The private pure helper
 is `view_override_to_write_back(open_book, view, global, inherit_pending)`; pending inherit keeps
 priority and emits `ViewOverride::none()` outright. The predicate is derived from runtime equality,
 so mode setters do not participate in its maintenance.
-`apply_global_view_to_runtime(&settings, &state, &viewport)` mirrors the GLOBAL `Settings` view
-modes into the runtime so the Library-screen settings dialog seeds from global (the inverse of
-`apply_runtime_view_to_settings`). See [patterns.md](patterns.md), "Per-book view overrides:
-write-back-at-leave-point + screen-scoped dialog routing".
+
+See [Per-book view overrides: write-back-at-leave-point + screen-scoped dialog routing](patterns.md#per-book-view-overrides-write-back-at-leave-point--screen-scoped-dialog-routing-per-book-view-overrides).
+
+### runtime_view
+
+`runtime_view.rs`. `RuntimeView` is the shared read and write path for a complete runtime
+`ResolvedView`. Direction, spread, and cover live in `ViewerState`. Fit lives in `ViewportState`.
+`apply` sets direction, spread, and cover while preserving the anchor page. The visible spread
+is derived on read under the new modes. It then sets fit, resetting zoom.
+`apply_global` reads the defaults from `Settings` and installs them.
+`store_as_global` copies the current view into those defaults. `close_open_book` closes the
+viewer and releases its backend session, restores the global view, and clears the pending reset
+intent. Both empty-book rejection and removal of the open book use this operation.
 
 ### dialog_session
 
@@ -815,15 +821,15 @@ write-back-at-leave-point + screen-scoped dialog routing".
 open — the seam [ADR-0007](ADRs/0007-per-book-view-overrides.md)'s Decision 4 describes but does
 not name.
 
-- `open(scope, state, viewport, settings)` records `DialogScope::Library` or `Viewer`. Library
+- `open(scope, runtime, settings)` records `DialogScope::Library` or `Viewer`. Library
   scope captures the open book's
   `RuntimeSnapshot { view, divergence, pending_inherit }`
   (`None` when no book is open) and THEN global-seeds the runtime via
-  `apply_global_view_to_runtime`; Viewer scope leaves the runtime untouched. Persistence routes by
+  `RuntimeView::apply_global`; Viewer scope leaves the runtime untouched. Persistence routes by
   this recorded scope, while close-time focus restoration routes by the current screen.
-- `end(state, viewport, settings)` is idempotent. When the recorded scope is `Library`, it first
+- `end(runtime, settings)` is idempotent. When the recorded scope is `Library`, it first
   reconciles the LIVE global-edit scratchpad into `Settings` via
-  `apply_runtime_view_to_settings`; it then applies `snapshot.divergence.resolve(settings.view_defaults())`,
+  `RuntimeView::store_as_global`; it then applies `snapshot.divergence.resolve(settings.view_defaults())`,
   restores the pending intent as described below, and finally clears the
   scope and snapshot. Reconcile-before-restore is load-bearing: reversing those first two steps
   writes the open book's view into the global defaults. Viewer scope and a no-session call leave
@@ -837,8 +843,8 @@ not name.
   setter-side clear; returning to the exact reset view deliberately re-arms it.
 - `clear_pending_inherit()` discards the current book's pending intent.
   `OpenBookUseCase::apply_opened` calls it after replacing the open source, and
-  `RemoveBooksUseCase::run` calls it when deleting and closing the open book.
-- `reset_to_global(&mut self, state, viewport, settings)` applies the globals and THEN records the
+  `RuntimeView::close_open_book` calls it when closing the open book.
+- `reset_to_global(&mut self, runtime, settings)` applies the globals and THEN records the
   installed runtime view in `pending_inherit`.
 
 Library scope captures the fields that differ from the global defaults before seeding the dialog.

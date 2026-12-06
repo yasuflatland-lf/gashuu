@@ -20,8 +20,8 @@ use i18n_embed::fluent::FluentLanguageLoader;
 use crate::cover_loader::purge_thumbnails;
 use crate::dialog_session::DialogSession;
 use crate::library_model::{LibrarySearchState, LibrarySelectionState};
+use crate::runtime_view::RuntimeView;
 use crate::viewer_state::ViewerState;
-use crate::viewport::ViewportState;
 use crate::{save_library, LibraryStoreHandle};
 
 /// Maximum number of book titles listed verbatim in the delete-confirmation
@@ -111,7 +111,7 @@ pub(crate) fn removed_contains_open(open_book: Option<&BookId>, removed: &[BookI
 pub(crate) struct RemoveBooksUseCase {
     backend: Rc<dyn crate::backend::BookBackend>,
     state: Rc<RefCell<ViewerState>>,
-    viewport: Rc<RefCell<ViewportState>>,
+    runtime: RuntimeView,
     dialog_session: Rc<RefCell<DialogSession>>,
     settings: Rc<RefCell<Settings>>,
     library: Rc<RefCell<Library>>,
@@ -126,7 +126,7 @@ impl RemoveBooksUseCase {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         state: Rc<RefCell<ViewerState>>,
-        viewport: Rc<RefCell<ViewportState>>,
+        runtime: RuntimeView,
         dialog_session: Rc<RefCell<DialogSession>>,
         settings: Rc<RefCell<Settings>>,
         library: Rc<RefCell<Library>>,
@@ -139,7 +139,7 @@ impl RemoveBooksUseCase {
     ) -> Self {
         Self {
             state,
-            viewport,
+            runtime,
             dialog_session,
             settings,
             library,
@@ -201,15 +201,11 @@ impl RemoveBooksUseCase {
         let closed_open_book = {
             let open_book = self.state.borrow().open_book().cloned();
             if removed_contains_open(open_book.as_ref(), &report.removed) {
-                if let Some(session) = self.state.borrow_mut().close() {
-                    self.backend.close(session);
-                }
-                crate::view_sync::apply_global_view_to_runtime(
+                self.runtime.close_open_book(
+                    self.backend.as_ref(),
                     &self.settings,
-                    &self.state,
-                    &self.viewport,
+                    &self.dialog_session,
                 );
-                self.dialog_session.borrow_mut().clear_pending_inherit();
                 true
             } else {
                 false
@@ -328,7 +324,8 @@ pub(crate) fn confirm_delete_content(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::view_sync::{current_runtime_view, LeavePointService, ViewModeRoute};
+    use crate::view_sync::{LeavePointService, ViewModeRoute};
+    use crate::viewport::ViewportState;
     use gashuu_core::{CoverMode, FitMode, ReadingDirection, ResolvedView, SpreadMode};
     use std::num::NonZeroUsize;
 
@@ -744,9 +741,11 @@ mod tests {
         let thumbs = std::sync::Arc::new(RecordingThumbStore::default());
         let importer = crate::backend::fake::FakeBackend::new();
         let settings = Settings::default();
+        let state = Rc::new(RefCell::new(ViewerState::from_settings(&settings)));
+        let viewport = Rc::new(RefCell::new(ViewportState::from_settings(&settings)));
         let use_case = RemoveBooksUseCase::new(
-            Rc::new(RefCell::new(ViewerState::from_settings(&settings))),
-            Rc::new(RefCell::new(ViewportState::from_settings(&settings))),
+            Rc::clone(&state),
+            RuntimeView::new(state, viewport),
             Rc::new(RefCell::new(DialogSession::new())),
             Rc::new(RefCell::new(settings)),
             Rc::new(RefCell::new(library)),
@@ -781,8 +780,7 @@ mod tests {
     }
 
     struct RemovedOpenBook {
-        state: Rc<RefCell<ViewerState>>,
-        viewport: Rc<RefCell<ViewportState>>,
+        runtime: RuntimeView,
         settings: Rc<RefCell<Settings>>,
         leave_point: LeavePointService,
     }
@@ -799,18 +797,16 @@ mod tests {
         };
         let state = Rc::new(RefCell::new(ViewerState::from_settings(&defaults)));
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(&defaults)));
+        let runtime = RuntimeView::new(Rc::clone(&state), viewport);
         let global_view = defaults.view_defaults();
         let settings = Rc::new(RefCell::new(defaults));
         state.borrow_mut().open_path(dir.path()).unwrap();
-        state.borrow_mut().apply_resolved_view(
-            ResolvedView {
-                reading_direction: ReadingDirection::Rtl,
-                spread_mode: SpreadMode::Double,
-                cover_mode: CoverMode::Paired,
-                fit_mode: FitMode::Actual,
-            },
-            &mut viewport.borrow_mut(),
-        );
+        runtime.apply(ResolvedView {
+            reading_direction: ReadingDirection::Rtl,
+            spread_mode: SpreadMode::Double,
+            cover_mode: CoverMode::Paired,
+            fit_mode: FitMode::Actual,
+        });
         let id = state.borrow().open_book().cloned().unwrap();
         let mut library = Library::new();
         assert!(library.add(id.clone(), "Book".into()).is_some());
@@ -823,7 +819,7 @@ mod tests {
         )));
         let leave_point = LeavePointService::new(
             Rc::clone(&state),
-            Rc::clone(&viewport),
+            runtime.clone(),
             Rc::clone(&dialog_session),
             Rc::clone(&settings),
             Rc::clone(&library),
@@ -831,7 +827,7 @@ mod tests {
         );
         let use_case = RemoveBooksUseCase::new(
             Rc::clone(&state),
-            Rc::clone(&viewport),
+            runtime.clone(),
             dialog_session,
             Rc::clone(&settings),
             library,
@@ -852,8 +848,7 @@ mod tests {
         assert!(state.borrow().open_book().is_none());
         assert_eq!(settings.borrow().view_defaults(), global_view);
         RemovedOpenBook {
-            state,
-            viewport,
+            runtime,
             settings,
             leave_point,
         }
@@ -863,7 +858,7 @@ mod tests {
     fn removing_the_open_book_resets_runtime_to_global_view() {
         let fixture = remove_open_book_with_view_override();
         assert_eq!(
-            current_runtime_view(&fixture.state, &fixture.viewport),
+            fixture.runtime.current(),
             fixture.settings.borrow().view_defaults()
         );
     }
@@ -905,6 +900,7 @@ mod tests {
         };
         let state = Rc::new(RefCell::new(ViewerState::from_settings(&raw)));
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(&raw)));
+        let runtime = RuntimeView::new(Rc::clone(&state), viewport);
         let settings = Rc::new(RefCell::new(raw));
         state
             .borrow_mut()
@@ -935,13 +931,9 @@ mod tests {
         let _ = state
             .borrow_mut()
             .set_spread_mode(gashuu_core::SpreadMode::Single);
-        session
-            .borrow_mut()
-            .reset_to_global(&state, &viewport, &settings);
+        session.borrow_mut().reset_to_global(&runtime, &settings);
         assert!(
-            session
-                .borrow()
-                .inherit_pending(current_runtime_view(&state, &viewport)),
+            session.borrow().inherit_pending(runtime.current()),
             "fixture must arm the pending intent before the removal"
         );
 
@@ -949,7 +941,7 @@ mod tests {
         let old = state.borrow().session().unwrap();
         let mut use_case = RemoveBooksUseCase::new(
             Rc::clone(&state),
-            Rc::clone(&viewport),
+            runtime.clone(),
             Rc::clone(&session),
             Rc::clone(&settings),
             Rc::clone(&library),
@@ -988,10 +980,124 @@ mod tests {
         // Removal restores the global runtime view. The recorded view still
         // matches it, so the discard has to be explicit.
         assert!(
-            !session
-                .borrow()
-                .inherit_pending(current_runtime_view(&state, &viewport)),
+            !session.borrow().inherit_pending(runtime.current()),
             "deleting the open book must discard its pending reset intent"
         );
+    }
+
+    #[test]
+    fn bulk_remove_and_empty_reject_close_the_book_the_same_way() {
+        use crate::backend::{fake::FakeBackend, OpenedBook};
+        use crate::open_book::{OpenBookUseCase, OpenOutcome};
+
+        for bulk_remove in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let defaults = Settings {
+                reading_direction: ReadingDirection::Ltr,
+                spread_mode: SpreadMode::Single,
+                cover_mode: CoverMode::Standalone,
+                fit_mode: FitMode::Whole,
+                ..Settings::default()
+            };
+            let globals = defaults.view_defaults();
+            let state = Rc::new(RefCell::new(ViewerState::from_settings(&defaults)));
+            let viewport = Rc::new(RefCell::new(ViewportState::from_settings(&defaults)));
+            let runtime = RuntimeView::new(Rc::clone(&state), viewport);
+            let settings = Rc::new(RefCell::new(defaults));
+            let dialog_session = Rc::new(RefCell::new(DialogSession::new()));
+            let backend = FakeBackend::new();
+            let open_id = BookId::new("/manga/open.cbz");
+            let empty_id = BookId::new("/manga/empty.cbz");
+            let mut library = Library::new();
+            assert!(library.add(open_id.clone(), "Open".into()).is_some());
+            assert!(library.add(empty_id.clone(), "Empty".into()).is_some());
+            let library = Rc::new(RefCell::new(library));
+            let store = Rc::new(Some(gashuu_core::LibraryStore::new(
+                dir.path().join("library.json"),
+            )));
+            let _ = state.borrow_mut().install_opened(&OpenedBook {
+                session: backend.new_session(),
+                id: open_id.clone(),
+                page_count: 3,
+                skipped: 0,
+                listing_truncated: false,
+                is_dir: false,
+            });
+            dialog_session
+                .borrow_mut()
+                .reset_to_global(&runtime, &settings);
+            assert!(dialog_session.borrow().inherit_pending(runtime.current()));
+            runtime.apply(ResolvedView {
+                reading_direction: ReadingDirection::Rtl,
+                spread_mode: SpreadMode::Double,
+                cover_mode: CoverMode::Paired,
+                fit_mode: FitMode::Width,
+            });
+
+            if bulk_remove {
+                let mut selection = LibrarySelectionState::default();
+                selection.insert(open_id);
+                let remove = RemoveBooksUseCase::new(
+                    Rc::clone(&state),
+                    runtime.clone(),
+                    Rc::clone(&dialog_session),
+                    Rc::clone(&settings),
+                    Rc::clone(&library),
+                    Rc::new(RefCell::new(LibrarySearchState::default())),
+                    Rc::new(RefCell::new(selection)),
+                    store,
+                    backend,
+                    None,
+                    Arc::new(gashuu_core::NullThumbStore),
+                );
+                assert_eq!(
+                    remove.run(),
+                    RemoveOutcome::Removed {
+                        n: 1,
+                        closed_open_book: true
+                    }
+                );
+            } else {
+                let leave_point = Rc::new(LeavePointService::new(
+                    Rc::clone(&state),
+                    runtime.clone(),
+                    Rc::clone(&dialog_session),
+                    Rc::clone(&settings),
+                    Rc::clone(&library),
+                    Rc::clone(&store),
+                ));
+                let open = OpenBookUseCase::new(
+                    Rc::clone(&state),
+                    Rc::clone(&settings),
+                    runtime.clone(),
+                    Rc::clone(&dialog_session),
+                    Rc::clone(&library),
+                    leave_point,
+                    Box::new(move |library| save_library(&store, library)),
+                    Box::new(|_| Ok(())),
+                    backend.clone(),
+                    None,
+                    Arc::new(gashuu_core::NullThumbStore),
+                );
+                assert!(matches!(
+                    open.apply_opened(
+                        &empty_id,
+                        Ok(OpenedBook {
+                            session: backend.new_session(),
+                            id: empty_id.clone(),
+                            page_count: 0,
+                            skipped: 0,
+                            listing_truncated: false,
+                            is_dir: false,
+                        })
+                    ),
+                    OpenOutcome::EmptyBookRejected { removed: true, .. }
+                ));
+            }
+            let current = runtime.current();
+            assert_eq!(state.borrow().session(), None);
+            assert_eq!(current, globals);
+            assert!(!dialog_session.borrow().inherit_pending(current));
+        }
     }
 }

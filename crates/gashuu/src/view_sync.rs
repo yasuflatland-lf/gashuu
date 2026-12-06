@@ -1,6 +1,6 @@
 use crate::{
-    dialog_session::DialogSession, save_library, viewer_state::ViewerState,
-    viewport::ViewportState, LibraryStoreHandle,
+    dialog_session::DialogSession, runtime_view::RuntimeView, save_library,
+    viewer_state::ViewerState, LibraryStoreHandle,
 };
 use gashuu_core::{BookId, CoreError, Library, ResolvedView, Settings, ViewOverride};
 use std::cell::RefCell;
@@ -46,7 +46,7 @@ pub(crate) enum ViewModeRoute {
 /// each of its four call sites and grew a parameter on every leave-point change.
 pub(crate) struct LeavePointService {
     state: Rc<RefCell<ViewerState>>,
-    viewport: Rc<RefCell<ViewportState>>,
+    runtime: RuntimeView,
     dialog_session: Rc<RefCell<DialogSession>>,
     settings: Rc<RefCell<Settings>>,
     library: Rc<RefCell<Library>>,
@@ -56,7 +56,7 @@ pub(crate) struct LeavePointService {
 impl LeavePointService {
     pub(crate) fn new(
         state: Rc<RefCell<ViewerState>>,
-        viewport: Rc<RefCell<ViewportState>>,
+        runtime: RuntimeView,
         dialog_session: Rc<RefCell<DialogSession>>,
         settings: Rc<RefCell<Settings>>,
         library: Rc<RefCell<Library>>,
@@ -64,7 +64,7 @@ impl LeavePointService {
     ) -> Self {
         Self {
             state,
-            viewport,
+            runtime,
             dialog_session,
             settings,
             library,
@@ -87,7 +87,7 @@ impl LeavePointService {
     ///
     /// ADR-0007 clobber-trap, made structural here (it once shipped as a real bug):
     /// once view modes became per-book with a global fallback, EVERY "copy runtime →
-    /// global" op (`apply_runtime_view_to_settings`) became a potential CLOBBER — the runtime may
+    /// global" op (`RuntimeView::store_as_global`) became a potential CLOBBER — the runtime may
     /// hold a per-book value, so reconciling it would overwrite the GLOBAL default
     /// with one book's preference. The routing match below is the invariant: the
     /// GLOBAL sink is written ONLY by (a) the Library-screen settings dialog close and
@@ -96,7 +96,7 @@ impl LeavePointService {
     /// opening a different book while one is open). Note (a): the Library dialog
     /// legitimately reconciles into global even while a book is loaded in
     /// `ViewerState`, because the runtime was global-seeded
-    /// by `apply_global_view_to_runtime` at dialog open — so this path must NOT be
+    /// by `RuntimeView::apply_global` at dialog open — so this path must NOT be
     /// blanket-guarded on `open_book().is_none()`, or Library-dialog edits would be
     /// dropped. The exit path keeps the per-book write FIRST, then the open-state
     /// guard on the global reconcile.
@@ -125,7 +125,7 @@ impl LeavePointService {
         stage_view_modes_to_sink(
             route,
             &self.state,
-            &self.viewport,
+            &self.runtime,
             &self.dialog_session,
             &self.settings,
             &self.library,
@@ -143,32 +143,28 @@ impl LeavePointService {
 fn stage_view_modes_to_sink(
     route: ViewModeRoute,
     state: &RefCell<ViewerState>,
-    viewport: &RefCell<ViewportState>,
+    runtime: &RuntimeView,
     dialog_session: &RefCell<DialogSession>,
     settings: &RefCell<Settings>,
     library: &RefCell<Library>,
 ) {
     match route {
         ViewModeRoute::DialogClosedOnLibrary => {
-            apply_runtime_view_to_settings(
-                &state.borrow(),
-                &viewport.borrow(),
-                &mut settings.borrow_mut(),
-            );
+            runtime.store_as_global(&mut settings.borrow_mut());
         }
         ViewModeRoute::DialogClosedOnViewer
         | ViewModeRoute::LeaveViewer
         | ViewModeRoute::OpenDifferentBook => {
-            stage_view_override_write_back(state, viewport, dialog_session, settings, library);
+            stage_view_override_write_back(state, runtime, dialog_session, settings, library);
         }
         #[cfg(not(target_arch = "wasm32"))]
         ViewModeRoute::AppExit => {
-            stage_exit_view_modes(state, viewport, dialog_session, settings, library);
+            stage_exit_view_modes(state, runtime, dialog_session, settings, library);
         }
         #[cfg(any(target_arch = "wasm32", test))]
         ViewModeRoute::Suspend => {
             if dialog_session.borrow().scope().is_none() {
-                stage_exit_view_modes(state, viewport, dialog_session, settings, library);
+                stage_exit_view_modes(state, runtime, dialog_session, settings, library);
             }
         }
     }
@@ -176,80 +172,17 @@ fn stage_view_modes_to_sink(
 
 fn stage_exit_view_modes(
     state: &RefCell<ViewerState>,
-    viewport: &RefCell<ViewportState>,
+    runtime: &RuntimeView,
     dialog_session: &RefCell<DialogSession>,
     settings: &RefCell<Settings>,
     library: &RefCell<Library>,
 ) {
     // Per-book override FIRST (no-op if no book is open), so the open
     // book's modes are saved before the open-state-guarded global reconcile.
-    stage_view_override_write_back(state, viewport, dialog_session, settings, library);
-    if state.borrow().open_book().is_none() {
-        apply_runtime_view_to_settings(
-            &state.borrow(),
-            &viewport.borrow(),
-            &mut settings.borrow_mut(),
-        );
+    stage_view_override_write_back(state, runtime, dialog_session, settings, library);
+    if !runtime.has_open_book() {
+        runtime.store_as_global(&mut settings.borrow_mut());
     }
-}
-
-/// Copy the runtime-owned display settings into the persisted `Settings` just
-/// before saving. Reached via the ADR-0007 routing chokepoint and by
-/// `DialogSession::end`, so both Library-session end paths use the same
-/// runtime-to-global reconciliation.
-pub(crate) fn apply_runtime_view_to_settings(
-    state: &ViewerState,
-    viewport: &ViewportState,
-    settings: &mut Settings,
-) {
-    settings.set_view_defaults(runtime_view(state, viewport));
-}
-
-/// Snapshot the current runtime view modes as a `ResolvedView`.
-///
-/// Reads the three `ViewerState`-owned modes (direction/spread/cover) plus the
-/// `ViewportState`-owned fit mode. Used by the Library-screen settings dialog
-/// (issue #414): the dialog seeds the SHARED runtime with global defaults on
-/// open (`apply_global_view_to_runtime`), which would clobber a still-open
-/// book's runtime; snapshotting it here lets `on_close_settings` restore the
-/// book's own runtime, so the later leave/exit write-back diffs the restored
-/// BOOK's value rather than the transiently-global one.
-///
-/// Borrow discipline: `state` and `viewport` are distinct `RefCell`s, so the
-/// two shared borrows never conflict; both drop on return.
-pub(crate) fn current_runtime_view(
-    state: &RefCell<ViewerState>,
-    viewport: &RefCell<ViewportState>,
-) -> ResolvedView {
-    runtime_view(&state.borrow(), &viewport.borrow())
-}
-
-/// Read the view modes from their runtime owners.
-pub(crate) fn runtime_view(state: &ViewerState, viewport: &ViewportState) -> ResolvedView {
-    ResolvedView {
-        reading_direction: state.reading_direction(),
-        spread_mode: state.spread_mode(),
-        cover_mode: state.cover_mode(),
-        fit_mode: viewport.fit_mode(),
-    }
-}
-
-/// Mirror the GLOBAL `Settings` view modes into the runtime (`ViewerState` for
-/// direction/spread/cover, `ViewportState` for fit) — the inverse of
-/// `apply_runtime_view_to_settings`. Used when the dialog edits the global defaults
-/// (opening Library settings) and when resetting an open book to global.
-///
-/// The settings borrow drops before the runtime state and viewport are
-/// borrowed mutably.
-pub(crate) fn apply_global_view_to_runtime(
-    settings: &RefCell<Settings>,
-    state: &RefCell<ViewerState>,
-    viewport: &RefCell<ViewportState>,
-) {
-    let view = settings.borrow().view_defaults();
-    state
-        .borrow_mut()
-        .apply_resolved_view(view, &mut viewport.borrow_mut());
 }
 
 /// The title captured by the open probe for the active book.
@@ -335,12 +268,12 @@ fn view_override_to_write_back(
 /// `library.borrow_mut()`.
 fn stage_view_override_write_back(
     state: &RefCell<ViewerState>,
-    viewport: &RefCell<ViewportState>,
+    runtime: &RuntimeView,
     dialog_session: &RefCell<DialogSession>,
     settings: &RefCell<Settings>,
     library: &RefCell<Library>,
 ) {
-    let current = current_runtime_view(state, viewport);
+    let current = runtime.current();
     let inherit_pending = dialog_session.borrow().inherit_pending(current);
     let Some((id, overrides)) = ({
         let s = state.borrow();
@@ -360,56 +293,20 @@ fn stage_view_override_write_back(
 mod tests {
     use super::*;
     use crate::dialog_session::{DialogScope, DialogSession};
+    use crate::viewport::ViewportState;
     use gashuu_core::{CoverMode, FitMode, ReadingDirection, SpreadMode};
     use std::path::Path;
 
-    #[test]
-    fn apply_global_view_to_runtime_installs_view_defaults() {
-        let initial = Settings::default();
-        let state = RefCell::new(ViewerState::from_settings(&initial));
-        let viewport = RefCell::new(ViewportState::from_settings(&initial));
-        let globals = Settings {
-            reading_direction: ReadingDirection::Ltr,
-            spread_mode: SpreadMode::Double,
-            cover_mode: CoverMode::Paired,
-            fit_mode: FitMode::Actual,
-            ..Settings::default()
-        };
-        let expected = globals.view_defaults();
-
-        apply_global_view_to_runtime(&RefCell::new(globals), &state, &viewport);
-
-        assert_eq!(current_runtime_view(&state, &viewport), expected);
-    }
-
-    #[test]
-    fn apply_runtime_view_to_settings_writes_all_four_fields() {
-        let mut settings = Settings::default();
-        let mut state = ViewerState::from_settings(&settings);
-        let mut viewport = ViewportState::from_settings(&settings);
-        let runtime = ResolvedView {
-            reading_direction: ReadingDirection::Ltr,
-            spread_mode: SpreadMode::Double,
-            cover_mode: CoverMode::Paired,
-            fit_mode: FitMode::Actual,
-        };
-        state.apply_resolved_view(runtime, &mut viewport);
-
-        apply_runtime_view_to_settings(&state, &viewport, &mut settings);
-
-        assert_eq!(settings.view_defaults(), runtime);
-    }
-
     fn leave_point_service(
         state: &Rc<RefCell<ViewerState>>,
-        viewport: &Rc<RefCell<ViewportState>>,
+        runtime: &RuntimeView,
         dialog_session: &Rc<RefCell<DialogSession>>,
         settings: &Rc<RefCell<Settings>>,
         library: &Rc<RefCell<Library>>,
     ) -> LeavePointService {
         LeavePointService::new(
             Rc::clone(state),
-            Rc::clone(viewport),
+            runtime.clone(),
             Rc::clone(dialog_session),
             Rc::clone(settings),
             Rc::clone(library),
@@ -421,7 +318,7 @@ mod tests {
         _dir: tempfile::TempDir,
         book_id: BookId,
         state: Rc<RefCell<ViewerState>>,
-        viewport: Rc<RefCell<ViewportState>>,
+        runtime: RuntimeView,
         session: Rc<RefCell<DialogSession>>,
         settings: Rc<RefCell<Settings>>,
         library: Rc<RefCell<Library>>,
@@ -444,13 +341,14 @@ mod tests {
             let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
                 &settings.borrow(),
             )));
+            let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
             let session = Rc::new(RefCell::new(DialogSession::new()));
             let mut value = Library::new();
             assert!(value.add(book_id.clone(), "book".into()).is_some());
             value.set_overrides(
                 &book_id,
                 ViewOverride::differences_from(
-                    current_runtime_view(&state, &viewport),
+                    runtime.current(),
                     settings.borrow().view_defaults(),
                 ),
             );
@@ -458,7 +356,7 @@ mod tests {
                 _dir: dir,
                 book_id,
                 state,
-                viewport,
+                runtime,
                 session,
                 settings,
                 library: Rc::new(RefCell::new(value)),
@@ -468,7 +366,7 @@ mod tests {
             let mut saved = String::new();
             leave_point_service(
                 &self.state,
-                &self.viewport,
+                &self.runtime,
                 &self.session,
                 &self.settings,
                 &self.library,
@@ -483,7 +381,7 @@ mod tests {
         fn open_dialog(&self, scope: DialogScope) {
             self.session
                 .borrow_mut()
-                .open(scope, &self.state, &self.viewport, &self.settings);
+                .open(scope, &self.runtime, &self.settings);
         }
     }
 
@@ -515,7 +413,7 @@ mod tests {
         if scope == DialogScope::Viewer {
             f.state.borrow_mut().set_spread_mode(SpreadMode::Single);
         }
-        let runtime = current_runtime_view(&f.state, &f.viewport);
+        let runtime = f.runtime.current();
         let saved = f.persist(ViewModeRoute::Suspend);
         let saved = Library::from_json(&saved).unwrap();
         assert_eq!(
@@ -528,7 +426,7 @@ mod tests {
         assert_eq!(saved.overrides_for(&f.book_id), overrides);
         assert_eq!(f.settings.borrow().view_defaults(), settings);
         assert_eq!(f.session.borrow().scope(), Some(scope));
-        assert_eq!(current_runtime_view(&f.state, &f.viewport), runtime);
+        assert_eq!(f.runtime.current(), runtime);
         if scope == DialogScope::Library {
             assert_eq!(runtime, settings);
         }
@@ -550,9 +448,7 @@ mod tests {
         f.open_dialog(DialogScope::Library);
         f.state.borrow_mut().set_spread_mode(SpreadMode::Single);
         f.persist(ViewModeRoute::Suspend);
-        f.session
-            .borrow_mut()
-            .end(&f.state, &f.viewport, &f.settings);
+        f.session.borrow_mut().end(&f.runtime, &f.settings);
         f.persist(ViewModeRoute::DialogClosedOnLibrary);
         let overrides = f.library.borrow().overrides_for(&f.book_id);
         let settings = f.settings.borrow().view_defaults();
@@ -568,9 +464,7 @@ mod tests {
         *f.settings.borrow_mut() = Settings::default();
         f.open_dialog(DialogScope::Library);
         f.state.borrow_mut().set_spread_mode(SpreadMode::Single);
-        f.session
-            .borrow_mut()
-            .end(&f.state, &f.viewport, &f.settings);
+        f.session.borrow_mut().end(&f.runtime, &f.settings);
         f.persist(ViewModeRoute::DialogClosedOnLibrary);
         assert_eq!(f.library.borrow().overrides_for(&f.book_id), overrides);
         assert_eq!(f.settings.borrow().view_defaults(), settings);
@@ -613,7 +507,11 @@ mod tests {
             allow_rar_archives: false,
             ..Settings::default()
         };
-        apply_runtime_view_to_settings(&state, &viewport, &mut settings);
+        let runtime = RuntimeView::new(
+            Rc::new(RefCell::new(state)),
+            Rc::new(RefCell::new(viewport)),
+        );
+        runtime.store_as_global(&mut settings);
 
         // The four mirrored fields now match the runtime; defaults (Rtl/Auto/Standalone/
         // Width) all differ from the values set above, so this can't pass vacuously.
@@ -755,6 +653,7 @@ mod tests {
             .clone();
         let state = Rc::new(RefCell::new(runtime));
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(&global)));
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
         let settings = Rc::new(RefCell::new(global));
         let mut library_value = Library::new();
         assert!(library_value
@@ -763,7 +662,7 @@ mod tests {
         let library = Rc::new(RefCell::new(library_value));
         let dialog_session = Rc::new(RefCell::new(DialogSession::new()));
 
-        leave_point_service(&state, &viewport, &dialog_session, &settings, &library)
+        leave_point_service(&state, &runtime, &dialog_session, &settings, &library)
             .persist_with(ViewModeRoute::LeaveViewer, |_| Ok(()))
             .expect("persist leave point");
 
@@ -801,6 +700,7 @@ mod tests {
             .clone();
         let state = Rc::new(RefCell::new(runtime));
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(&initial_global)));
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
         let settings = Rc::new(RefCell::new(initial_global));
         let mut library_value = Library::new();
         assert!(library_value
@@ -809,7 +709,7 @@ mod tests {
         let library = Rc::new(RefCell::new(library_value));
         let dialog_session = Rc::new(RefCell::new(DialogSession::new()));
 
-        leave_point_service(&state, &viewport, &dialog_session, &settings, &library)
+        leave_point_service(&state, &runtime, &dialog_session, &settings, &library)
             .persist_with(ViewModeRoute::LeaveViewer, |_| Ok(()))
             .expect("persist leave point");
         assert!(library.borrow().overrides_for(&canonical).is_empty());
@@ -861,6 +761,7 @@ mod tests {
             .clone();
         let state = Rc::new(RefCell::new(runtime));
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(&initial_global)));
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
         let settings = Rc::new(RefCell::new(initial_global));
         let mut library_value = Library::new();
         assert!(library_value
@@ -869,7 +770,7 @@ mod tests {
         let library = Rc::new(RefCell::new(library_value));
         let dialog_session = Rc::new(RefCell::new(DialogSession::new()));
 
-        leave_point_service(&state, &viewport, &dialog_session, &settings, &library)
+        leave_point_service(&state, &runtime, &dialog_session, &settings, &library)
             .persist_with(ViewModeRoute::LeaveViewer, |_| Ok(()))
             .expect("persist leave point");
         assert_eq!(
@@ -1051,6 +952,7 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
         let mut library_value = Library::new();
         assert!(library_value
             .add(canonical.clone(), "book".into())
@@ -1060,9 +962,9 @@ mod tests {
 
         dialog_session
             .borrow_mut()
-            .reset_to_global(&state, &viewport, &settings);
+            .reset_to_global(&runtime, &settings);
         viewport.borrow_mut().set_fit(FitMode::Whole);
-        leave_point_service(&state, &viewport, &dialog_session, &settings, &library)
+        leave_point_service(&state, &runtime, &dialog_session, &settings, &library)
             .persist_with(ViewModeRoute::LeaveViewer, |_| Ok(()))
             .expect("persist leave point");
 
@@ -1102,6 +1004,7 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
         let mut library_value = Library::new();
         assert!(library_value
             .add(canonical.clone(), "book".into())
@@ -1111,8 +1014,8 @@ mod tests {
 
         dialog_session
             .borrow_mut()
-            .reset_to_global(&state, &viewport, &settings);
-        leave_point_service(&state, &viewport, &dialog_session, &settings, &library)
+            .reset_to_global(&runtime, &settings);
+        leave_point_service(&state, &runtime, &dialog_session, &settings, &library)
             .persist_with(ViewModeRoute::LeaveViewer, |_| Ok(()))
             .expect("persist leave point");
 
@@ -1150,6 +1053,7 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
         let mut library_value = Library::new();
         assert!(library_value
             .add(canonical.clone(), "book".into())
@@ -1159,15 +1063,13 @@ mod tests {
 
         dialog_session
             .borrow_mut()
-            .reset_to_global(&state, &viewport, &settings);
+            .reset_to_global(&runtime, &settings);
         dialog_session
             .borrow_mut()
-            .open(DialogScope::Library, &state, &viewport, &settings);
+            .open(DialogScope::Library, &runtime, &settings);
         state.borrow_mut().set_spread_mode(SpreadMode::Single);
-        dialog_session
-            .borrow_mut()
-            .end(&state, &viewport, &settings);
-        leave_point_service(&state, &viewport, &dialog_session, &settings, &library)
+        dialog_session.borrow_mut().end(&runtime, &settings);
+        leave_point_service(&state, &runtime, &dialog_session, &settings, &library)
             .persist_with(ViewModeRoute::LeaveViewer, |_| Ok(()))
             .expect("persist leave point");
 
@@ -1206,9 +1108,8 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
-        state
-            .borrow_mut()
-            .apply_resolved_view(book_view, &mut viewport.borrow_mut());
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
+        runtime.apply(book_view);
         let mut library_value = Library::new();
         let canonical = state
             .borrow()
@@ -1221,23 +1122,19 @@ mod tests {
 
         dialog_session
             .borrow_mut()
-            .open(DialogScope::Library, &state, &viewport, &settings);
-        state
-            .borrow_mut()
-            .apply_resolved_view(edited_global, &mut viewport.borrow_mut());
-        leave_point_service(&state, &viewport, &dialog_session, &settings, &library)
+            .open(DialogScope::Library, &runtime, &settings);
+        runtime.apply(edited_global);
+        leave_point_service(&state, &runtime, &dialog_session, &settings, &library)
             .persist_with(ViewModeRoute::DialogClosedOnLibrary, |_| Ok(()))
             .expect("persist library dialog close");
-        dialog_session
-            .borrow_mut()
-            .end(&state, &viewport, &settings);
+        dialog_session.borrow_mut().end(&runtime, &settings);
 
         let settings = settings.borrow();
         assert_eq!(settings.reading_direction, edited_global.reading_direction);
         assert_eq!(settings.spread_mode, edited_global.spread_mode);
         assert_eq!(settings.cover_mode, edited_global.cover_mode);
         assert_eq!(settings.fit_mode, edited_global.fit_mode);
-        assert_eq!(current_runtime_view(&state, &viewport), book_view);
+        assert_eq!(runtime.current(), book_view);
     }
 
     #[test]
@@ -1263,15 +1160,13 @@ mod tests {
         let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
             &settings.borrow(),
         )));
-        state.borrow_mut().apply_resolved_view(
-            ResolvedView {
-                reading_direction: ReadingDirection::Ltr,
-                spread_mode: SpreadMode::Single,
-                cover_mode: CoverMode::Standalone,
-                fit_mode: FitMode::Whole,
-            },
-            &mut viewport.borrow_mut(),
-        );
+        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
+        runtime.apply(ResolvedView {
+            reading_direction: ReadingDirection::Ltr,
+            spread_mode: SpreadMode::Single,
+            cover_mode: CoverMode::Standalone,
+            fit_mode: FitMode::Whole,
+        });
         let mut library_value = Library::new();
         assert!(library_value
             .add(canonical.clone(), "book".into())
@@ -1281,11 +1176,9 @@ mod tests {
 
         dialog_session
             .borrow_mut()
-            .open(DialogScope::Library, &state, &viewport, &settings);
-        dialog_session
-            .borrow_mut()
-            .end(&state, &viewport, &settings);
-        leave_point_service(&state, &viewport, &dialog_session, &settings, &library)
+            .open(DialogScope::Library, &runtime, &settings);
+        dialog_session.borrow_mut().end(&runtime, &settings);
+        leave_point_service(&state, &runtime, &dialog_session, &settings, &library)
             .persist_with(ViewModeRoute::AppExit, |_| Ok(()))
             .expect("persist leave point");
 
@@ -1351,13 +1244,14 @@ mod tests {
                 let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
                     &settings.borrow(),
                 )));
+                let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
                 viewport.borrow_mut().set_fit(FitMode::Whole);
                 let library = Rc::new(RefCell::new(library_value));
                 let dialog_session = Rc::new(RefCell::new(DialogSession::new()));
                 let save_count = std::cell::Cell::new(0);
 
                 let result =
-                    leave_point_service(&state, &viewport, &dialog_session, &settings, &library)
+                    leave_point_service(&state, &runtime, &dialog_session, &settings, &library)
                         .persist_with(route, |_| {
                             save_count.set(save_count.get() + 1);
                             Ok(())
