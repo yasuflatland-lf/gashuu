@@ -3,7 +3,7 @@
 //!
 //! The bulk-remove surface here ([`RemoveBooksUseCase`] + [`RemoveOutcome`] +
 //! [`remove_books_with_rollback`] + [`removed_contains_open`] + the
-//! [`ConfirmDeleteContent`] builder) is consumed by `main.rs` (cluster W) and the
+//! [`ConfirmDeleteContent`] builder) is consumed by the library handlers and the
 //! Slint `ConfirmDialog` wiring, the destructive-delete handlers in
 //! `handlers::library` being the live runtime callers (PR-5 #129). The use case
 //! is lean and headless — it returns a [`RemoveOutcome`] and touches no Slint; the
@@ -21,15 +21,15 @@ use crate::cover_loader::purge_thumbnails;
 use crate::dialog_session::DialogSession;
 use crate::library_model::{LibrarySearchState, LibrarySelectionState};
 use crate::runtime_view::RuntimeView;
+use crate::stores::{save_library, LibraryStoreHandle};
 use crate::viewer_state::ViewerState;
-use crate::{save_library, LibraryStoreHandle};
 
 /// Maximum number of book titles listed verbatim in the delete-confirmation
 /// dialog body before the list is truncated with an "…and M more" line. Beyond
 /// this the dialog would grow unboundedly for a large bulk selection.
 const CONFIRM_DELETE_LIST_CAP: usize = 10;
 
-/// Result of [`RemoveBooksUseCase::run`]. Carries enough for `main.rs` to
+/// Result of [`RemoveBooksUseCase::run`]. Carries enough for the library handlers to
 /// finalize the UI (status line / carousel rebuild) without any i18n logic here.
 #[derive(Debug, PartialEq)]
 pub(crate) enum RemoveOutcome {
@@ -219,7 +219,7 @@ impl RemoveBooksUseCase {
         }
 
         // 5. Recompute the visible projection against the shrunken library so the
-        //    carousel rebuild in `main.rs` reads a fresh, valid index set.
+        //    carousel rebuild in `carousel_refresh` reads a fresh, valid index set.
         self.search.borrow_mut().recompute(&self.library.borrow());
 
         // 6. Selection is cleared ONLY on success (SaveFailed returned earlier).

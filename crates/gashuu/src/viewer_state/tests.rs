@@ -172,7 +172,7 @@ fn preview_is_double_delegates_to_the_navigation_value_object() {
     // The pairing table itself lives in `gashuu_core::spread`
     // (`navigation_preview_is_double_cases`); this test pins only the
     // `ViewerState` -> `SpreadNavigation` seam, which no other UI test crosses:
-    // the scrubber preview (`main.rs`) reads `preview_is_double` and nothing
+    // the scrubber chrome (`viewer_presenter.rs`) reads `preview_is_double` and nothing
     // else would go red if the delegation were replaced by a constant.
     //
     // 6 pages, Double / Standalone: {0}{1,2}{3,4}{5}. Both a `true` and a

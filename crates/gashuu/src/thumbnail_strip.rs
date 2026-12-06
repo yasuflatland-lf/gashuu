@@ -4,7 +4,7 @@
 //! guards the model against callbacks from an earlier strip generation.
 
 use crate::backend::{BookBackend, SessionId};
-use crate::to_slint_image;
+use crate::slint_image::to_slint_image;
 use crate::ui_marshal::{ui_done, EpochCounter, EpochGuard};
 use crate::{ThumbnailItem, ViewerWindow};
 use gashuu_core::DEFAULT_THUMB_MAX_SIDE;

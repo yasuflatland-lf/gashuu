@@ -4,7 +4,8 @@
 
 use crate::carousel::update_carousel_row;
 use crate::library_model::clamp_to_i32;
-use crate::{save_library, LibraryStoreHandle, ViewerWindow};
+use crate::stores::{save_library, LibraryStoreHandle};
+use crate::ViewerWindow;
 use gashuu_core::{BookId, Library};
 use std::cell::RefCell;
 use std::num::NonZeroUsize;

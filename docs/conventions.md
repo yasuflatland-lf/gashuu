@@ -80,7 +80,7 @@ Two rules validated by extracting the open-a-book use case into `app::OpenBookUs
 1. **Field-alias verbatim move.** When extracting a fn that threads many shared collaborators into a `…UseCase::run` method, store the collaborators as fields and alias them to locals at the top of `run` (`let state = &self.state;` per field) so the moved body stays BYTE-IDENTICAL. `Deref` absorbs the `&Rc<T>` (field) vs `&T` (former parameter) difference for method calls, so no statement in the body changes — minimal diff, borrow-discipline comments preserved verbatim. The aliases are TRANSITIONAL scaffolding for the move commit only: leaving them in place keeps the method written as the free function it used to be, which is how `OpenBookUseCase::apply_probed` grew to seven responsibilities before being split. Drop them in the follow-up that gives each responsibility its own method.
 
 2. **`pub(crate)` bridge for module extraction under parallel writers.** Expose shared helpers needed
-   across the boundary (`refresh` / `LeavePointService`) as `pub(crate)`; keep internal write
+   across the boundary (`ViewerPresenter::refresh` / `LeavePointService`) as `pub(crate)`; keep internal write
    helpers such as `stage_position_write_back` private in the extracted module. This lets a 2-file
    split (new module ∥ caller edit) be written by parallel no-cargo agents against an exact API
    contract, then verified once by the gates.
@@ -139,8 +139,7 @@ Tests synthesize fixtures in memory (the `image` crate makes tiny PNGs and JPEGs
 `clippy --all-targets -- -D warnings` compiles each target separately, so an import at module scope that
 is referenced ONLY from the crate's `#[cfg(test)] mod tests` is `unused_imports` in the NON-test build
 of that target (the bin / lib) — and fails the gate, even though `cargo test` would see it as used. When
-a production use disappears (e.g. `ArchivePolicy` stopped being a `main.rs` production type after the
-add split, surviving only in the test helper), MOVE the `use` into `mod tests` (`use gashuu_core::ArchivePolicy;`)
+a production use disappears and only a test helper needs the type, move the `use` into `mod tests` (`use gashuu_core::ArchivePolicy;`)
 rather than leaving it at the top. Same trap, same fix as the dead-`pub(crate)`-getter rule
 ([patterns.md](patterns.md), "Don't add a `pub(crate)` getter for a future consumer"): if the only
 consumer is test-gated, the declaration must be test-gated too.

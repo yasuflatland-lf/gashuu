@@ -1,7 +1,5 @@
-use crate::{
-    dialog_session::DialogSession, runtime_view::RuntimeView, save_library,
-    viewer_state::ViewerState, LibraryStoreHandle,
-};
+use crate::stores::{save_library, LibraryStoreHandle};
+use crate::{dialog_session::DialogSession, runtime_view::RuntimeView, viewer_state::ViewerState};
 use gashuu_core::{BookId, CoreError, Library, ResolvedView, Settings, ViewOverride};
 use std::cell::RefCell;
 
@@ -102,7 +100,7 @@ impl LeavePointService {
     /// guard on the global reconcile.
     /// Suspend writes the per-book or global sink only when no dialog session is active.
     ///
-    /// This is also the SAVE-INJECTION SEAM: `open_book.rs` and `main.rs`'s
+    /// This is also the SAVE-INJECTION SEAM: `open_book.rs` and `lifecycle.rs`'s
     /// `stage_exit_state` call it with their own effect so the one-save boundary
     /// and the write ORDERING are provable without touching the process data
     /// directory. [`Self::persist`] is the thin production wrapper.

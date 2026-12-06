@@ -15,10 +15,11 @@
 //! `download_and_verify`'s rayon closures follow the same rule: they capture
 //! only `weak` and the owned `Packaging`/`ReleaseInfo`, never `settings`.
 
+use crate::stores::{save_settings, SettingsStoreHandle};
 use crate::update::install::{apply_self_replace, extract_exe_from_zip, relaunch_and_exit};
 use crate::update::net::{download_bytes, fetch_latest_release_json};
 use crate::update::{UpdateError, CURRENT_VERSION, RELEASES_PAGE_URL};
-use crate::{save_settings, SettingsStoreHandle, Strings, ViewerWindow};
+use crate::{Strings, ViewerWindow};
 use gashuu_core::{
     detect_packaging, focus_target_after_dialog, is_action_allowed, is_verified,
     parse_latest_release, parse_sha256sums, select_asset, should_check, should_notify, FocusTarget,

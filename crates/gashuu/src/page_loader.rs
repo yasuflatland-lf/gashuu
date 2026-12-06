@@ -1,8 +1,10 @@
 //! Tracks in-flight spread requests and applies the current target's pages together.
 
 use crate::backend::{BookBackend, SessionId, SpreadPages};
+use crate::slint_image::to_slint_image;
 use crate::ui_marshal::{ui_done, Epoch, EpochCounter};
-use crate::{apply_spread_images, to_slint_image, ViewerWindow};
+use crate::viewer_presenter::apply_spread_images;
+use crate::ViewerWindow;
 use gashuu_core::DecodedImage;
 use std::cell::RefCell;
 use std::collections::HashSet;
