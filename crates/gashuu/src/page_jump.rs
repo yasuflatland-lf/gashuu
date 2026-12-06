@@ -2,12 +2,9 @@
 
 /// Parse a 1-based page-jump string into a 0-based page index.
 ///
-/// ASCII and full-width digits are accepted, including mixed-width input.
-///
-/// Returns `None` when:
-/// - `input` is empty
-/// - `input` is not numeric
-/// - `input` is all-whitespace (trimmed to empty before parsing)
+/// After trimming surrounding whitespace, accepts a non-empty sequence of ASCII
+/// or full-width digits, including mixed widths. Empty input, signs, and other
+/// non-digit characters return `None`.
 ///
 /// For numeric input the value is clamped to `[1, total]` (treating 0 as 1,
 /// and a value too large for `usize` as past the end), then converted to a
@@ -18,20 +15,10 @@ pub fn parse_page_jump(input: &str, total: gashuu_core::PageCount) -> Option<usi
     }
     let normalized = to_ascii_digits(input);
     let trimmed = normalized.trim();
-    let n: usize = match trimmed.parse::<usize>() {
-        Ok(n) => n,
-        Err(e)
-            if *e.kind() == std::num::IntErrorKind::PosOverflow
-                && trimmed
-                    .strip_prefix('+')
-                    .unwrap_or(trimmed)
-                    .bytes()
-                    .all(|b| b.is_ascii_digit()) =>
-        {
-            usize::MAX
-        }
-        Err(_) => return None,
-    };
+    if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let n = trimmed.parse::<usize>().unwrap_or(usize::MAX);
     // Treat page 0 as page 1 (clamp minimum to 1).
     let clamped = n.max(1).min(total.get());
     Some(crate::page_index::from_display_number(clamped))
@@ -118,13 +105,13 @@ mod tests {
     }
 
     #[test]
-    fn plus_prefixed_overflow_clamps_to_the_last_page() {
+    fn plus_prefixed_overflow_is_rejected() {
         assert_eq!(
             parse_page_jump(
                 "+999999999999999999999999999999",
                 gashuu_core::PageCount::new(10).unwrap()
             ),
-            Some(9)
+            None
         );
     }
 
@@ -140,11 +127,11 @@ mod tests {
     }
 
     #[test]
-    fn plus_prefixed_in_range_number_parses_normally() {
-        assert_eq!(
-            parse_page_jump("+5", gashuu_core::PageCount::new(10).unwrap()),
-            Some(4)
-        );
+    fn plus_prefixed_input_is_rejected() {
+        let total = gashuu_core::PageCount::new(10).unwrap();
+        for input in ["+5", "+0", "+０", "+", "++5", "＋５"] {
+            assert_eq!(parse_page_jump(input, total), None, "{input:?}");
+        }
     }
 
     mod props {
@@ -167,7 +154,6 @@ mod tests {
         proptest! {
             /// A trimmed page number containing a non-digit is rejected.
             #[test]
-            #[ignore = "#917: #842 accepts an ASCII plus before decimal digits"]
             fn prop_non_numeric_input_is_rejected(
                 input in prop_oneof![
                     ".{1,30}",
