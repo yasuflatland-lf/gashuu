@@ -322,13 +322,11 @@ fn spread_request(slots: SpreadCacheState) -> SpreadDecodeRequest {
 mod tests {
     use super::*;
     use crate::{
-        backend::{
-            self,
-            fake::{Call, FakeBackend},
-        },
+        backend::fake::{Call, FakeBackend},
         cover_loader,
     };
     use gashuu_core::{Language, Library, Settings};
+
     fn presenter(pages: Rc<PageController>) -> ViewerPresenter {
         ViewerPresenter::new(
             Rc::new(RefCell::new(ViewerState::new())),
@@ -392,6 +390,7 @@ mod tests {
             0,
             std::sync::Arc::new(DecodedImage::new(vec![0; 32], 4, 2).unwrap()),
         );
+        ui.set_leading_loading(true);
         viewer.refresh(&ui);
         assert!(!ui.get_leading_loading());
         assert_eq!(ui.get_leading_page().size().to_array(), [4, 2]);
@@ -409,7 +408,7 @@ mod tests {
     }
 
     fn populated_viewer(ui: &ViewerWindow) -> (Rc<PageController>, ThumbnailController) {
-        let backend = backend::fake::FakeBackend::new();
+        let backend = FakeBackend::new();
         let pages = PageController::new(backend.clone());
         let strip = ThumbnailController::new(ui, backend.clone());
         strip.start(ui.as_weak(), Some(backend.new_session()), 3);
@@ -464,12 +463,12 @@ mod tests {
             library: Rc::new(RefCell::new(Library::new())),
             library_store: Rc::new(None),
             covers: Rc::new(cover_loader::CoverController::new(
-                backend::fake::FakeBackend::new(),
+                FakeBackend::new(),
                 settings,
             )),
             search: Default::default(),
             selection: Default::default(),
-            localizer: Rc::new(i18n::Localizer::new(gashuu_core::Language::En)),
+            localizer: Rc::new(i18n::Localizer::new(Language::En)),
         };
 
         presenter(pages).finalize_open(

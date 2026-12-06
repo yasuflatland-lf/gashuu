@@ -48,7 +48,6 @@ mod tests {
         CoverMode, FitMode, KeyBindings, Language, ReadingDirection, SpreadMode,
     };
     use crate::window_geometry::{Rect, WindowGeometry};
-    use crate::SETTINGS_VERSION;
 
     fn non_default_settings() -> Settings {
         Settings {

@@ -113,9 +113,8 @@ impl<D: PersistedDocument> DocumentStore<D> {
     /// Resolve the document's OS directory without creating it.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn default_location() -> Result<Self, CoreError> {
-        Ok(Self::with_blob_store(Arc::new(FsBlobStore::new(
-            D::default_dir()?,
-        ))))
+        let blobs = FsBlobStore::new(D::default_dir()?);
+        Ok(Self::with_blob_store(Arc::new(blobs)))
     }
 
     fn read_text(&self) -> Result<Option<String>, CoreError> {
@@ -161,7 +160,7 @@ impl DocumentStore<Settings> {
 /// Outcome of parsing a versioned-object document.
 enum VersionedDocument {
     /// Stored version <= current: ready to deserialize (already migrated if older).
-    Ready(serde_json::Value),
+    Ready(Value),
     /// Stored version > current. Decode reports a schema error before
     /// deserialization, which would drop fields this build cannot read.
     FromFuture { found: u32 },
@@ -173,14 +172,13 @@ enum VersionedDocument {
 fn parse_versioned_object(
     json: &str,
     current: u32,
-    migrate: impl Fn(serde_json::Value, u32) -> serde_json::Value,
+    migrate: impl Fn(Value, u32) -> Value,
 ) -> Result<VersionedDocument, serde_json::Error> {
-    let value: serde_json::Value = serde_json::from_str(json)?;
+    let value: Value = serde_json::from_str(json)?;
     if !value.is_object() {
         // Reject non-object roots (`5`, `[]`, `"x"`, …) that would panic `migrate`. Deserialize
         // into a Map (not `from_value::<T>`, whose `#[serde(default)]` fields would mask it).
-        let err = serde_json::from_value::<serde_json::Map<String, serde_json::Value>>(value)
-            .unwrap_err();
+        let err = serde_json::from_value::<serde_json::Map<String, Value>>(value).unwrap_err();
         return Err(err);
     }
     // Checked conversion, not a truncating `as u32`: a crafted `> u32::MAX` version is
@@ -281,7 +279,6 @@ pub(crate) mod tests {
     mod props {
         use super::*;
         use proptest::prelude::*;
-        use serde_json::{json, Value};
         use std::cell::Cell;
 
         fn version_input() -> impl Strategy<Value = (u32, Option<Value>)> {

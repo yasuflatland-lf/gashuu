@@ -136,6 +136,7 @@ pub(crate) fn wire_relaunch_persistence(
     });
 }
 
+/// Wire the web suspend flush (page hide / visibility change) to [`stage_suspend_state`].
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn wire_suspend_persistence(
     carousel: &CarouselRefresh,
