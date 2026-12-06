@@ -91,106 +91,6 @@ fn populated_library(
     (lib, ids)
 }
 
-#[derive(Clone, Copy, Debug)]
-enum ProgressOp {
-    SetResume(usize, usize),
-    SetCount(usize, usize),
-}
-
-fn progress_ops() -> impl Strategy<Value = Vec<ProgressOp>> {
-    let op = prop_oneof![
-        (0usize..4, 0usize..40).prop_map(|(i, page)| ProgressOp::SetResume(i, page)),
-        (0usize..4, 1usize..40).prop_map(|(i, count)| ProgressOp::SetCount(i, count)),
-    ];
-    prop::collection::vec(op, 1..=40)
-}
-
-proptest! {
-    #[test]
-    fn remove_then_restore_reproduces_library_json(books in shelf_books(), bookmark in last_opened_index()) {
-        let (mut lib, ids) = populated_library("/m", &books, bookmark);
-        let before = lib.to_json().unwrap();
-        let last_opened = lib.last_opened().cloned();
-        let subset: Vec<_> = ids.into_iter().zip(&books)
-            .filter_map(|(id, book)| book.remove.then_some(id))
-            .collect();
-        let removed = subset.iter().map(|id| lib.book(id).unwrap().clone()).collect();
-
-        let report = lib.remove_many(&subset);
-        prop_assert_eq!(report.removed.len(), subset.len());
-        for id in &subset {
-            prop_assert!(lib.book(id).is_none());
-        }
-        lib.restore(removed, last_opened);
-
-        prop_assert_eq!(lib.to_json().unwrap(), before);
-    }
-
-    #[test]
-    fn restore_does_not_overwrite_newer_progress(
-        books in shelf_books(), bookmark in last_opened_index(), index in 0usize..8,
-    ) {
-        let (mut lib, ids) = populated_library("/m", &books, bookmark);
-        let id = &ids[index % ids.len()];
-        let stale = lib.book(id).unwrap().clone();
-        prop_assert!(lib.set_resume_page(id, stale.progress().last_viewed() - 1));
-        let updated = lib.to_json().unwrap();
-
-        lib.restore(vec![stale], None);
-
-        prop_assert_eq!(lib.to_json().unwrap(), updated);
-    }
-
-    #[test]
-    fn progress_setters_follow_the_model(ops in progress_ops()) {
-        let mut lib = Library::new();
-        let ids = ["/m/A/0.cbz", "/m/A 2/1.cbz", "/m/b/2.cbz", "/m/absent.cbz"].map(BookId::new);
-        let mut model = [(0, None); 3];
-        // The model's resume read: the recorded index clamped into a known total.
-        let clamp = |recorded: usize, total: Option<usize>| {
-            total.map_or(recorded, |count| recorded.min(count - 1))
-        };
-        for id in &ids[..model.len()] {
-            assert!(lib.add(id.clone(), title(id)).is_some());
-        }
-
-        for op in ops {
-            let i = match op {
-                ProgressOp::SetResume(i, _) | ProgressOp::SetCount(i, _) => i,
-            };
-            let before = (i >= model.len()).then(|| lib.to_json().unwrap());
-            let changed = match op {
-                ProgressOp::SetResume(_, page) => lib.set_resume_page(&ids[i], page),
-                ProgressOp::SetCount(_, count) => lib.set_page_count(&ids[i], PageCount::new(count).unwrap()),
-            };
-
-            if let Some((recorded, total)) = model.get_mut(i) {
-                let old = (*recorded, *total);
-                match op {
-                    ProgressOp::SetResume(_, page) => {
-                        if page != clamp(*recorded, *total) {
-                            *recorded = page;
-                        }
-                    }
-                    ProgressOp::SetCount(_, count) => {
-                        *total = Some(count);
-                    }
-                }
-                prop_assert_eq!(changed, old != (*recorded, *total), "{:?}", op);
-            } else {
-                prop_assert!(!changed, "{:?}", op);
-                prop_assert_eq!(lib.to_json().unwrap(), before.unwrap());
-            }
-
-            for (id, (recorded, total)) in ids.iter().zip(model) {
-                let progress = lib.book(id).unwrap().progress();
-                let expected = (clamp(recorded, total), total);
-                prop_assert_eq!((progress.last_viewed(), progress.total().map(PageCount::get)), expected, "{:?} after {:?}", id, op);
-            }
-        }
-    }
-}
-
 // The store tests share the same generated shelf data as the restore tests.
 #[cfg(not(target_arch = "wasm32"))]
 impl Library {
@@ -367,50 +267,6 @@ fn a_new_library_and_a_newly_added_book_start_empty() {
 }
 
 #[test]
-fn clear_empty_library_returns_false() {
-    let mut lib = Library::new();
-
-    assert!(
-        !lib.clear(),
-        "clearing an already-empty library changes no persisted state"
-    );
-    assert!(lib.books().is_empty());
-    assert_eq!(lib.last_opened(), None);
-}
-
-#[test]
-fn clear_non_empty_library_removes_books_and_last_opened() {
-    let mut lib = Library::new();
-    let first = BookId::new("/manga/a.cbz");
-    let second = BookId::new("/manga/b.cbz");
-    assert!(lib.add(first.clone(), title(&first)).is_some());
-    assert!(lib.add(second.clone(), title(&second)).is_some());
-    lib.register_opened(&second, &title(&second), PageCount::new(24));
-
-    assert!(
-        lib.clear(),
-        "clearing a populated library changes persisted state"
-    );
-    assert!(lib.books().is_empty(), "all books are removed");
-    assert_eq!(lib.last_opened(), None, "last_opened is cleared");
-}
-
-#[test]
-fn add_orders_books_by_natural_title() {
-    // Non-existent paths are already their caller-supplied identities.
-    let mut lib = Library::new();
-    add(&mut lib, "/manga/vol 10.cbz");
-    add(&mut lib, "/manga/vol 1.cbz");
-    add(&mut lib, "/manga/vol 2.cbz");
-    let titles: Vec<&str> = lib.books().iter().map(|b| b.title()).collect();
-    assert_eq!(
-        titles,
-        vec!["vol 1", "vol 2", "vol 10"],
-        "library order must use natural title sorting"
-    );
-}
-
-#[test]
 fn add_tie_breaks_same_title_by_canonical_path() {
     let dir = tempfile::tempdir().unwrap();
     let a_dir = dir.path().join("a");
@@ -430,18 +286,6 @@ fn add_tie_breaks_same_title_by_canonical_path() {
 
     let paths: Vec<&BookId> = lib.books().iter().map(|book| book.id()).collect();
     assert_eq!(paths, vec![&a, &b]);
-}
-
-#[test]
-fn add_dedups_by_path_and_returns_false() {
-    let mut lib = Library::new();
-    add(&mut lib, "/manga/a.cbz");
-    let id = BookId::new("/manga/a.cbz");
-    assert!(
-        lib.add(id.clone(), title(&id)).is_none(),
-        "adding an existing path must be a no-op returning None"
-    );
-    assert_eq!(lib.books().len(), 1);
 }
 
 #[test]
@@ -471,75 +315,6 @@ fn add_returns_stored_canonical_path_then_none_on_duplicate() {
         "adding the same path again must return None (duplicate)"
     );
     assert_eq!(lib.books().len(), 1);
-}
-
-#[test]
-fn add_many_matches_repeated_add() {
-    let already_present = BookId::new("/manga/already.cbz");
-    let vol10 = BookId::new("/manga/vol 10.cbz");
-    let vol2 = BookId::new("/manga/vol 2.cbz");
-    let vol1 = BookId::new("/manga/vol 1.cbz");
-    let inputs = vec![
-        vol10.clone(),
-        already_present.clone(),
-        vol2.clone(),
-        vol2.clone(),
-        vol1.clone(),
-    ];
-
-    let mut batched = Library::new();
-    assert!(batched
-        .add(already_present.clone(), title(&already_present))
-        .is_some());
-    let added = batched.add_many(inputs.iter().map(|id| (id.clone(), title(id))).collect());
-
-    let mut repeated = Library::new();
-    assert!(repeated
-        .add(already_present.clone(), title(&already_present))
-        .is_some());
-    let repeated_added: Vec<BookId> = inputs
-        .into_iter()
-        .filter_map(|path| repeated.add(path.clone(), title(&path)).cloned())
-        .collect();
-
-    let batched_paths: Vec<&BookId> = batched.books().iter().map(Book::id).collect();
-    let repeated_paths: Vec<&BookId> = repeated.books().iter().map(Book::id).collect();
-    assert_eq!(batched_paths, repeated_paths);
-    assert_eq!(added, repeated_added);
-    assert_eq!(added, vec![vol10, vol2, vol1]);
-}
-
-#[test]
-fn add_many_sorts_once_into_natural_order() {
-    let vol10 = BookId::new("/manga/vol 10.cbz");
-    let vol2 = BookId::new("/manga/vol 2.cbz");
-    let vol1 = BookId::new("/manga/vol 1.cbz");
-    let mut lib = Library::new();
-
-    assert_eq!(
-        lib.add_many(
-            [&vol10, &vol2, &vol1]
-                .map(|id| (id.clone(), title(id)))
-                .to_vec()
-        ),
-        vec![vol10.clone(), vol2.clone(), vol1.clone()]
-    );
-
-    let paths: Vec<&BookId> = lib.books().iter().map(Book::id).collect();
-    assert_eq!(paths, vec![&vol1, &vol2, &vol10]);
-}
-
-#[test]
-fn add_many_empty_input_is_a_no_op() {
-    let existing = BookId::new("/manga/existing.cbz");
-    let mut lib = Library::new();
-    assert!(lib.add(existing.clone(), title(&existing)).is_some());
-    let before = lib.to_json().unwrap();
-
-    assert!(lib.add_many(Vec::new()).is_empty());
-
-    assert_eq!(lib.to_json().unwrap(), before);
-    assert_eq!(lib.books()[0].id(), &existing);
 }
 
 #[test]
@@ -591,110 +366,6 @@ fn add_stores_the_given_identity_verbatim() {
         &BookId::from_canonical_path(&non_canonical).unwrap(),
         "add must store the caller-supplied identity verbatim"
     );
-}
-
-#[test]
-fn remove_existing_returns_true_and_drops_book() {
-    let mut lib = Library::new();
-    let path = BookId::new("/manga/a.cbz");
-    assert!(lib.add(path.clone(), title(&path)).is_some());
-    assert!(lib.remove(&path));
-    assert!(lib.books().is_empty());
-}
-
-#[test]
-fn remove_absent_returns_false() {
-    let mut lib = Library::new();
-    assert!(!lib.remove(&BookId::new("/manga/missing.cbz")));
-}
-
-#[test]
-fn remove_many_removes_multiple_and_reports_them() {
-    let mut lib = Library::new();
-    for name in ["a.cbz", "b.cbz", "c.cbz"] {
-        add(&mut lib, &format!("/manga/{name}"));
-    }
-    let report = lib.remove_many(&[BookId::new("/manga/a.cbz"), BookId::new("/manga/c.cbz")]);
-    assert_eq!(
-        report.removed,
-        vec![BookId::new("/manga/a.cbz"), BookId::new("/manga/c.cbz")]
-    );
-    assert!(report.not_found.is_empty());
-    let titles: Vec<&str> = lib.books().iter().map(|b| b.title()).collect();
-    assert_eq!(titles, vec!["b"], "only the unremoved book survives");
-}
-
-#[test]
-fn remove_many_preserves_natural_order_of_survivors() {
-    // Survivors must stay in natural title order after a bulk removal (the
-    // retain keeps relative order, so no re-sort is needed).
-    let mut lib = Library::new();
-    for name in ["vol 1.cbz", "vol 2.cbz", "vol 10.cbz", "vol 11.cbz"] {
-        add(&mut lib, &format!("/manga/{name}"));
-    }
-    // Remove the two middle volumes; vol 1 and vol 11 must remain in order.
-    let report = lib.remove_many(&[
-        BookId::new("/manga/vol 2.cbz"),
-        BookId::new("/manga/vol 10.cbz"),
-    ]);
-    assert_eq!(report.removed.len(), 2);
-    let titles: Vec<&str> = lib.books().iter().map(|b| b.title()).collect();
-    assert_eq!(
-        titles,
-        vec!["vol 1", "vol 11"],
-        "survivors keep natural title order"
-    );
-}
-
-#[test]
-fn remove_many_splits_not_found() {
-    let mut lib = Library::new();
-    add(&mut lib, "/manga/a.cbz");
-    let report = lib.remove_many(&[
-        BookId::new("/manga/a.cbz"),
-        BookId::new("/manga/missing.cbz"),
-    ]);
-    assert_eq!(report.removed, vec![BookId::new("/manga/a.cbz")]);
-    assert_eq!(
-        report.not_found,
-        vec![BookId::new("/manga/missing.cbz")],
-        "an input matching no book is reported, not removed"
-    );
-    assert!(lib.books().is_empty());
-}
-
-#[test]
-fn remove_many_empty_input_yields_empty_report() {
-    let mut lib = Library::new();
-    let book = BookId::new("/manga/a.cbz");
-    assert!(lib.add(book.clone(), title(&book)).is_some());
-    // Register it as last-opened so we can verify it is preserved.
-    lib.register_opened(&book, &title(&book), None);
-    let report = lib.remove_many(&[]);
-    assert_eq!(report, RemovalReport::default());
-    assert!(report.removed.is_empty());
-    assert!(report.not_found.is_empty());
-    assert_eq!(lib.books().len(), 1, "no input removes nothing");
-    assert_eq!(
-        lib.last_opened(),
-        Some(&book),
-        "empty remove_many must not disturb last_opened"
-    );
-}
-
-#[test]
-fn remove_many_counts_duplicate_input_once() {
-    let mut lib = Library::new();
-    add(&mut lib, "/manga/a.cbz");
-    // The same path passed twice must be removed once and reported once.
-    let report = lib.remove_many(&[BookId::new("/manga/a.cbz"), BookId::new("/manga/a.cbz")]);
-    assert_eq!(
-        report.removed,
-        vec![BookId::new("/manga/a.cbz")],
-        "a duplicated input path is counted once"
-    );
-    assert!(report.not_found.is_empty());
-    assert!(lib.books().is_empty());
 }
 
 #[test]
@@ -802,83 +473,6 @@ fn book_without_page_count_field_deserializes_to_unknown() {
 }
 
 #[test]
-fn progress_reflects_last_page_and_page_count() {
-    let mut lib = Library::new();
-    let path = BookId::new("/manga/a.cbz");
-    assert!(lib.add(path.clone(), title(&path)).is_some());
-    assert!(lib.set_resume_page(&path, 3));
-    assert!(lib.set_page_count(&path, PageCount::new(10).unwrap()));
-    let p = lib.books()[0].progress();
-    assert_eq!(p.last_viewed(), 3);
-    assert_eq!(p.total(), PageCount::new(10));
-    assert_eq!(p.current(), 4);
-    let expected: f32 = 3.0 / 9.0;
-    assert!(
-        (p.fraction() - expected).abs() < 1e-6,
-        "fraction should be 3/9, got {}",
-        p.fraction()
-    );
-}
-
-#[test]
-fn register_opened_adds_fresh_book_and_back_fills_count() {
-    let mut lib = Library::new();
-    let path = BookId::new("/manga/a.cbz");
-    let reg = lib.register_opened(&path, &title(&path), PageCount::new(10));
-    assert_eq!(lib.books().len(), 1, "fresh open must add the book");
-    assert!(reg.count_changed, "0 -> 10 must report a count change");
-    assert_eq!(
-        reg.resume.last_viewed(),
-        0,
-        "fresh book resumes at the start"
-    );
-    assert_eq!(reg.resume.total(), PageCount::new(10));
-}
-
-#[test]
-fn register_opened_is_idempotent_and_reports_no_change_when_count_unchanged() {
-    let mut lib = Library::new();
-    let path = BookId::new("/manga/a.cbz");
-    lib.register_opened(&path, &title(&path), PageCount::new(10));
-    let reg = lib.register_opened(&path, &title(&path), PageCount::new(10));
-    assert_eq!(lib.books().len(), 1, "re-opening must not duplicate");
-    assert!(
-        !reg.count_changed,
-        "an unchanged count must report no change"
-    );
-}
-
-#[test]
-fn register_opened_skips_back_fill_when_count_unknown() {
-    // `None` means the total is unknown: the `is_some_and` guard skips set_page_count,
-    // so the stored count stays unknown and surfaces as `total() == None`.
-    let mut lib = Library::new();
-    let path = BookId::new("/manga/b.cbz");
-    let reg = lib.register_opened(&path, &title(&path), None);
-    assert_eq!(lib.books().len(), 1, "the book is still added");
-    assert!(
-        !reg.count_changed,
-        "an unknown count must not change the count"
-    );
-    assert_eq!(reg.resume.total(), None, "count stays unknown");
-}
-
-#[test]
-fn register_opened_resumes_at_recorded_last_page() {
-    let mut lib = Library::new();
-    let path = BookId::new("/manga/a.cbz");
-    assert!(lib.add(path.clone(), title(&path)).is_some());
-    assert!(lib.set_resume_page(&path, 5));
-    let reg = lib.register_opened(&path, &title(&path), PageCount::new(10));
-    assert_eq!(
-        reg.resume.last_viewed(),
-        5,
-        "resume reflects the recorded page"
-    );
-    assert_eq!(reg.resume.current(), 6, "current is last_viewed + 1");
-}
-
-#[test]
 fn transient_smaller_page_count_does_not_lower_resume() {
     let mut lib = Library::new();
     let id = BookId::new("/manga/a.cbz");
@@ -893,191 +487,7 @@ fn transient_smaller_page_count_does_not_lower_resume() {
     assert_eq!(restored.resume.last_viewed(), 8);
 }
 
-#[test]
-fn register_opened_twice_preserves_recorded_resume_page() {
-    // Re-opening a book must NOT reset its resume position: the idempotent
-    // register_opened keeps the existing entry (and its resume_page).
-    // The resume is within the measured 10-page count.
-    let mut lib = Library::new();
-    let p = BookId::new("/manga/a.cbz");
-    lib.register_opened(&p, &title(&p), PageCount::new(10));
-    assert!(lib.set_resume_page(&p, 4));
-    let reg = lib.register_opened(&p, &title(&p), PageCount::new(10));
-    assert_eq!(lib.books().len(), 1, "re-open must not duplicate the book");
-    assert_eq!(
-        reg.resume.last_viewed(),
-        4,
-        "re-open must preserve resume_page"
-    );
-    assert!(!reg.count_changed, "same count on re-open is no change");
-}
-
-#[test]
-fn register_opened_reports_count_change_on_new_nonzero_count() {
-    // A legitimately changed (non-zero -> different non-zero) page count is
-    // reported as count_changed, flowing set_page_count's "did it move" branch.
-    let mut lib = Library::new();
-    let p = BookId::new("/manga/a.cbz");
-    assert!(
-        lib.register_opened(&p, &title(&p), PageCount::new(10))
-            .count_changed
-    );
-    let reg = lib.register_opened(&p, &title(&p), PageCount::new(12));
-    assert!(reg.count_changed, "10 -> 12 is a real change");
-    assert_eq!(reg.resume.total(), PageCount::new(12));
-}
-
-#[test]
-fn register_opened_with_caller_supplied_identity_keeps_invariant() {
-    // Invariant: register_opened always sets last_opened to the stored book when the
-    // caller supplies the identity for a path containing a `..` detour.
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("Book.cbz");
-    std::fs::write(&file, []).unwrap();
-
-    // Build a non-canonical path: enter a subdirectory and navigate back up.
-    // If the tempdir has no subdirectory yet, create one purely for the detour.
-    let sub = dir.path().join("sub");
-    std::fs::create_dir(&sub).unwrap();
-    let non_canonical = sub.join("..").join("Book.cbz");
-    let canonical = BookId::from_canonical_path(&canonical_identity(&non_canonical)).unwrap();
-
-    let mut lib = Library::new();
-    lib.register_opened(&canonical, &title(&canonical), None);
-
-    // last_opened is set, and its path is a book actually in the shelf.
-    let lo = lib
-        .last_opened()
-        .expect("register_opened must always set last_opened")
-        .clone();
-    assert!(
-        lib.books().iter().any(|b| b.id() == &lo),
-        "last_opened must point at a book actually in the shelf"
-    );
-    assert_eq!(
-        lo, canonical,
-        "last_opened must equal the caller-supplied stored identity"
-    );
-}
-
-#[test]
-fn set_overrides_updates_and_reports_change() {
-    let mut lib = Library::new();
-    let p = BookId::new("/manga/a.cbz");
-    assert!(lib.add(p.clone(), title(&p)).is_some());
-    let ov = crate::view_override::ViewOverride {
-        reading_direction: Some(crate::view_modes::ReadingDirection::Rtl),
-        ..crate::view_override::ViewOverride::none()
-    };
-    // First set changes the value -> true.
-    assert!(lib.set_overrides(&p, ov));
-    assert_eq!(lib.overrides_for(&p), ov);
-    // Setting the same value again is a no-op -> false (mirrors set_resume_page).
-    assert!(!lib.set_overrides(&p, ov));
-}
-
-#[test]
-fn set_overrides_clear_to_none_reports_change_and_empties() {
-    let mut lib = Library::new();
-    let p = BookId::new("/manga/a.cbz");
-    assert!(lib.add(p.clone(), title(&p)).is_some());
-    let ov = crate::view_override::ViewOverride {
-        reading_direction: Some(crate::view_modes::ReadingDirection::Rtl),
-        ..crate::view_override::ViewOverride::none()
-    };
-    assert!(lib.set_overrides(&p, ov));
-    // Clearing back to none() is a real change -> true, and leaves it empty.
-    assert!(lib.set_overrides(&p, crate::view_override::ViewOverride::none()));
-    assert!(lib.overrides_for(&p).is_empty());
-}
-
-#[test]
-fn set_overrides_false_when_path_absent() {
-    let mut lib = Library::new();
-    let ov = crate::view_override::ViewOverride::none();
-    assert!(!lib.set_overrides(&BookId::new("/manga/missing.cbz"), ov));
-}
-
 // --- last_opened tests ---
-
-#[test]
-fn register_opened_sets_last_opened_on_fresh_book() {
-    let mut lib = Library::new();
-    let path = BookId::new("/manga/a.cbz");
-    lib.register_opened(&path, &title(&path), None);
-    assert_eq!(lib.last_opened(), Some(&BookId::new("/manga/a.cbz")));
-}
-
-#[test]
-fn register_opened_updates_last_opened_on_reopen() {
-    // Opening a different book after the first one replaces last_opened.
-    let mut lib = Library::new();
-    let a = BookId::new("/manga/a.cbz");
-    let b = BookId::new("/manga/b.cbz");
-    lib.register_opened(&a, &title(&a), None);
-    lib.register_opened(&b, &title(&b), None);
-    assert_eq!(lib.last_opened(), Some(&BookId::new("/manga/b.cbz")));
-}
-
-#[test]
-fn register_opened_same_book_twice_preserves_last_opened() {
-    // Re-opening the same book keeps last_opened pointing at it.
-    let mut lib = Library::new();
-    let path = BookId::new("/manga/a.cbz");
-    lib.register_opened(&path, &title(&path), None);
-    lib.register_opened(&path, &title(&path), None);
-    assert_eq!(lib.last_opened(), Some(&BookId::new("/manga/a.cbz")));
-}
-
-#[test]
-fn remove_last_opened_book_clears_last_opened() {
-    let mut lib = Library::new();
-    let path = BookId::new("/manga/a.cbz");
-    lib.register_opened(&path, &title(&path), None);
-    assert!(lib.remove(&path));
-    assert_eq!(lib.last_opened(), None);
-}
-
-#[test]
-fn remove_different_book_preserves_last_opened() {
-    let mut lib = Library::new();
-    let a = BookId::new("/manga/a.cbz");
-    let b = BookId::new("/manga/b.cbz");
-    lib.register_opened(&a, &title(&a), None);
-    lib.add(b.clone(), title(&b));
-    assert!(lib.remove(&b));
-    assert_eq!(
-        lib.last_opened(),
-        Some(&BookId::new("/manga/a.cbz")),
-        "removing a different book must not clear last_opened"
-    );
-}
-
-#[test]
-fn remove_many_containing_last_opened_clears_it() {
-    let mut lib = Library::new();
-    let a = BookId::new("/manga/a.cbz");
-    let b = BookId::new("/manga/b.cbz");
-    lib.register_opened(&a, &title(&a), None);
-    lib.add(b.clone(), title(&b));
-    lib.remove_many(&[a.clone(), b.clone()]);
-    assert_eq!(lib.last_opened(), None);
-}
-
-#[test]
-fn remove_many_not_containing_last_opened_preserves_it() {
-    let mut lib = Library::new();
-    let a = BookId::new("/manga/a.cbz");
-    let b = BookId::new("/manga/b.cbz");
-    lib.register_opened(&a, &title(&a), None);
-    lib.add(b.clone(), title(&b));
-    lib.remove_many(std::slice::from_ref(&b));
-    assert_eq!(
-        lib.last_opened(),
-        Some(&BookId::new("/manga/a.cbz")),
-        "removing an unrelated book must not clear last_opened"
-    );
-}
 
 #[test]
 fn last_opened_is_shelved_after_every_public_mutation() {
@@ -1440,22 +850,299 @@ fn title_for_prefers_the_stored_title() {
 }
 
 #[test]
-fn register_opened_adds_a_fresh_book_in_shelf_order() {
-    let mut library = Library::new();
-    for (id, title) in [
-        ("/m/c.cbz", "Vol 10"),
-        ("/m/b.cbz", "Vol 2"),
-        ("/m/a.cbz", "Vol 1"),
-    ] {
-        library.register_opened(&BookId::new(id), title, None);
-    }
-    let titles: Vec<_> = library.books().iter().map(Book::title).collect();
-    assert_eq!(titles, ["Vol 1", "Vol 2", "Vol 10"]);
-    assert_eq!(library.last_opened(), Some(&BookId::new("/m/a.cbz")));
-}
-
-#[test]
 fn from_json_ignores_an_orphan_last_opened() {
     let library = Library::from_json(r#"{"version":1,"books":[{"path":"/m/a.cbz","title":"a","last_page":0,"page_count":0}],"last_opened":"/m/gone.cbz"}"#).unwrap();
     assert_eq!(library.last_opened(), None);
+}
+
+mod props {
+    use super::*;
+
+    #[derive(Debug, Default)]
+    struct ModelBook {
+        title: &'static str,
+        recorded: usize,
+        total: Option<usize>,
+        overrides: ViewOverride,
+    }
+
+    impl ModelBook {
+        fn displayed(&self) -> usize {
+            self.total
+                .map_or(self.recorded, |n| self.recorded.min(n - 1))
+        }
+
+        fn check_progress(&self, progress: ReadingProgress) {
+            assert_eq!(progress.recorded(), self.recorded);
+            assert_eq!(progress.total().map(PageCount::get), self.total);
+            assert_eq!(progress.last_viewed(), self.displayed());
+            assert_eq!(progress.current(), self.displayed() + 1);
+            let fraction = match self.total {
+                None => 0.0,
+                Some(1) => 1.0,
+                Some(n) => self.displayed() as f32 / (n - 1) as f32,
+            };
+            assert_eq!(progress.fraction(), fraction);
+        }
+    }
+
+    type Entry = (usize, &'static str);
+
+    #[derive(Debug, Clone)]
+    enum Op {
+        Add(Entry),
+        AddMany(Vec<Entry>),
+        Remove(usize),
+        RemoveMany(Vec<usize>),
+        Register(Entry, Option<usize>),
+        Resume(usize, usize),
+        ResumeDisplayed(usize),
+        Count(usize, usize),
+        Overrides(usize, ViewOverride),
+        Clear,
+        RoundTrip,
+    }
+
+    fn operations() -> impl Strategy<Value = Vec<Op>> {
+        let entry = (
+            0usize..9,
+            prop::sample::select(vec![
+                "vol 2", "Vol 10", "vol 1", "Vol 01", "", "Ω 3", "vol 2",
+            ]),
+        );
+        let overrides = (
+            prop::option::of(prop::sample::select(vec![
+                ReadingDirection::Ltr,
+                ReadingDirection::Rtl,
+            ])),
+            prop::option::of(prop::sample::select(vec![
+                SpreadMode::Auto,
+                SpreadMode::Single,
+                SpreadMode::Double,
+            ])),
+            prop::option::of(prop::sample::select(vec![
+                CoverMode::Paired,
+                CoverMode::Standalone,
+            ])),
+            prop::option::of(prop::sample::select(vec![
+                FitMode::Width,
+                FitMode::Whole,
+                FitMode::Actual,
+            ])),
+        )
+            .prop_map(
+                |(reading_direction, spread_mode, cover_mode, fit_mode)| ViewOverride {
+                    reading_direction,
+                    spread_mode,
+                    cover_mode,
+                    fit_mode,
+                },
+            );
+        let op = prop_oneof![
+            entry.clone().prop_map(Op::Add),
+            prop::collection::vec(entry.clone(), 0..5).prop_map(Op::AddMany),
+            (0usize..9).prop_map(Op::Remove),
+            prop::collection::vec(0usize..9, 0..5).prop_map(Op::RemoveMany),
+            (entry, prop::option::of(1usize..=50)).prop_map(|(e, n)| Op::Register(e, n)),
+            (0usize..9, 0usize..80).prop_map(|(i, n)| Op::Resume(i, n)),
+            (0usize..9).prop_map(Op::ResumeDisplayed),
+            (0usize..9, 1usize..=50).prop_map(|(i, n)| Op::Count(i, n)),
+            (0usize..9, overrides).prop_map(|(i, v)| Op::Overrides(i, v)),
+            Just(Op::Clear),
+            Just(Op::RoundTrip),
+        ];
+        prop::collection::vec(op, 0..40)
+    }
+
+    #[derive(Default)]
+    struct Shelf {
+        books: Vec<(BookId, ModelBook)>,
+        last_opened: Option<BookId>,
+    }
+
+    impl Shelf {
+        fn book(&mut self, id: &BookId) -> Option<&mut ModelBook> {
+            self.books
+                .iter_mut()
+                .find(|(key, _)| key == id)
+                .map(|(_, book)| book)
+        }
+
+        fn add(&mut self, id: &BookId, title: &'static str) -> bool {
+            if self.book(id).is_some() {
+                return false;
+            }
+            self.books.push((
+                id.clone(),
+                ModelBook {
+                    title,
+                    ..Default::default()
+                },
+            ));
+            self.books.sort_by(|(a, left), (b, right)| {
+                crate::ordering::natural_cmp(left.title, right.title)
+                    .then_with(|| a.as_str().cmp(b.as_str()))
+            });
+            true
+        }
+
+        fn remove(&mut self, id: &BookId) -> bool {
+            let Some(index) = self.books.iter().position(|(key, _)| key == id) else {
+                return false;
+            };
+            self.books.remove(index);
+            if self.last_opened.as_ref() == Some(id) {
+                self.last_opened = None;
+            }
+            true
+        }
+
+        fn check(&self, lib: &Library, ids: &[BookId]) {
+            assert_eq!(lib.last_opened(), self.last_opened.as_ref());
+            assert_eq!(lib.books().len(), self.books.len());
+            for (actual, (id, expected)) in lib.books().iter().zip(&self.books) {
+                assert_eq!(actual.id(), id);
+                assert_eq!(actual.title(), expected.title);
+                expected.check_progress(actual.progress());
+            }
+            for id in ids {
+                let expected = self.books.iter().find(|(key, _)| key == id);
+                assert_eq!(lib.book(id).map(Book::id), expected.map(|(key, _)| key));
+                assert_eq!(
+                    lib.overrides_for(id),
+                    expected.map(|(_, b)| b.overrides).unwrap_or_default()
+                );
+            }
+        }
+
+        fn apply(&mut self, op: Op, lib: &mut Library, ids: &[BookId]) {
+            match op {
+                Op::Add((i, title)) => {
+                    assert_eq!(
+                        lib.add(ids[i].clone(), title.into()),
+                        self.add(&ids[i], title).then_some(&ids[i])
+                    );
+                }
+                Op::AddMany(entries) => {
+                    let input = entries
+                        .iter()
+                        .map(|&(i, title)| (ids[i].clone(), title.into()))
+                        .collect();
+                    let added: Vec<_> = entries
+                        .into_iter()
+                        .filter(|&(i, title)| self.add(&ids[i], title))
+                        .map(|(i, _)| ids[i].clone())
+                        .collect();
+                    assert_eq!(lib.add_many(input), added);
+                }
+                Op::Remove(i) => assert_eq!(lib.remove(&ids[i]), self.remove(&ids[i])),
+                Op::RemoveMany(indices) => {
+                    let mut input: Vec<_> = indices.into_iter().map(|i| ids[i].clone()).collect();
+                    let actual = lib.remove_many(&input);
+                    input.sort();
+                    input.dedup();
+                    let (removed, not_found) = input.into_iter().partition(|id| self.remove(id));
+                    assert_eq!(actual, RemovalReport { removed, not_found });
+                }
+                Op::Register((i, title), count) => {
+                    self.add(&ids[i], title);
+                    let book = self.book(&ids[i]).unwrap();
+                    let changed = count.is_some() && book.total != count;
+                    book.total = count.or(book.total);
+                    let actual =
+                        lib.register_opened(&ids[i], title, count.and_then(PageCount::new));
+                    assert_eq!(actual.count_changed, changed);
+                    book.check_progress(actual.resume);
+                    self.last_opened = Some(ids[i].clone());
+                }
+                Op::Resume(i, page) => {
+                    let changed = self.book(&ids[i]).is_some_and(|book| {
+                        page != book.displayed()
+                            && std::mem::replace(&mut book.recorded, page) != page
+                    });
+                    assert_eq!(lib.set_resume_page(&ids[i], page), changed);
+                }
+                Op::ResumeDisplayed(i) => {
+                    let page = self.book(&ids[i]).map_or(0, |book| book.displayed());
+                    assert!(!lib.set_resume_page(&ids[i], page));
+                }
+                Op::Count(i, n) => {
+                    let changed = self
+                        .book(&ids[i])
+                        .is_some_and(|book| book.total.replace(n) != Some(n));
+                    assert_eq!(
+                        lib.set_page_count(&ids[i], PageCount::new(n).unwrap()),
+                        changed
+                    );
+                }
+                Op::Overrides(i, value) => {
+                    let changed = self
+                        .book(&ids[i])
+                        .is_some_and(|book| std::mem::replace(&mut book.overrides, value) != value);
+                    assert_eq!(lib.set_overrides(&ids[i], value), changed);
+                }
+                Op::Clear => {
+                    assert_eq!(
+                        lib.clear(),
+                        !self.books.is_empty() || self.last_opened.is_some()
+                    );
+                    *self = Self::default();
+                }
+                Op::RoundTrip => *lib = Library::from_json(&lib.to_json().unwrap()).unwrap(),
+            }
+        }
+    }
+
+    proptest! {
+        /// Restoring removed books and their bookmark reproduces the original shelf JSON.
+        #[test]
+        fn prop_remove_then_restore_reproduces_library_json(books in shelf_books(), bookmark in last_opened_index()) {
+            let (mut lib, ids) = populated_library("/m", &books, bookmark);
+            let before = lib.to_json().unwrap();
+            let last_opened = lib.last_opened().cloned();
+            let subset: Vec<_> = ids.into_iter().zip(&books)
+                .filter_map(|(id, book)| book.remove.then_some(id))
+                .collect();
+            let removed = subset.iter().map(|id| lib.book(id).unwrap().clone()).collect();
+
+            let report = lib.remove_many(&subset);
+            prop_assert_eq!(report.removed.len(), subset.len());
+            for id in &subset {
+                prop_assert!(lib.book(id).is_none());
+            }
+            lib.restore(removed, last_opened);
+
+            prop_assert_eq!(lib.to_json().unwrap(), before);
+        }
+
+        /// Restoring an older copy preserves the progress of a book already on the shelf.
+        #[test]
+        fn prop_restore_does_not_overwrite_newer_progress(
+            books in shelf_books(), bookmark in last_opened_index(), index in 0usize..8,
+        ) {
+            let (mut lib, ids) = populated_library("/m", &books, bookmark);
+            let id = &ids[index % ids.len()];
+            let stale = lib.book(id).unwrap().clone();
+            prop_assert!(lib.set_resume_page(id, stale.progress().last_viewed() - 1));
+            let updated = lib.to_json().unwrap();
+
+            lib.restore(vec![stale], None);
+
+            prop_assert_eq!(lib.to_json().unwrap(), updated);
+        }
+
+        /// Each operation reports its effect and leaves the sorted shelf, progress and bookmark equal to the model.
+        #[test]
+        fn prop_library_matches_reference_model(ops in operations()) {
+            let ids: [BookId; 9] = std::array::from_fn(|i| {
+                BookId::new(format!("/gashuu-pbt-absent/{}{}.cbz", ["a", "B", "c"][i % 3], i / 3))
+            });
+            let mut lib = Library::new();
+            let mut model = Shelf::default();
+            for op in ops {
+                model.apply(op, &mut lib, &ids);
+                model.check(&lib, &ids);
+            }
+        }
+    }
 }
