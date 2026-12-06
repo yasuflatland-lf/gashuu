@@ -97,7 +97,7 @@ pub use viewport::{
     anchored_zoom, centered_offset, clamp_offset, clamp_zoom, fit_scale, ViewPoint, ViewSize,
     ZOOM_MAX, ZOOM_MIN,
 };
-pub use window_geometry::{center_in, Rect, WindowGeometry, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
+pub use window_geometry::{Rect, Restore, WindowGeometry, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
 
 #[cfg(feature = "testing")]
 pub use page_source::MockPageSource;
