@@ -424,7 +424,7 @@ mod tests {
                 let scale = state.scale();
                 let before = state.offset;
                 state.zoom_step(true);
-                let mid = state.offset;
+                let peak = state.offset;
                 state.zoom_step(false);
 
                 // Allow four f32 epsilons of relative error in zoom and scale.
@@ -433,14 +433,14 @@ mod tests {
                         "expected {}, got {}", expected, actual);
                 }
 
-                // #920: The round trip is exact in exact arithmetic. Each step computes
-                // anchor - (anchor - offset) * ratio in f32, so rounding grows with M.
-                // The sweep saw at most 3 ulps of M; 8 leaves margin. The original 1e-3
-                // tolerance is the floor for small offsets. Real webtoon strips under
-                // Width fit reach offset magnitudes above 32768, so keep the full domain.
+                // #920: The round trip is exact in exact arithmetic, but each step computes
+                // anchor - (anchor - offset) * ratio in f32, so rounding error scales with the
+                // largest magnitude involved (`m`). A sweep saw at most 3 ulps of `m`; 8 leaves
+                // margin, and the original 1e-3 is the floor for small offsets. Keep the full
+                // domain: real webtoon strips under Width fit reach offsets above 32768.
                 for (start, peak, end, anchor) in [
-                    (before.x, mid.x, state.offset.x, cx),
-                    (before.y, mid.y, state.offset.y, cy),
+                    (before.x, peak.x, state.offset.x, cx),
+                    (before.y, peak.y, state.offset.y, cy),
                 ] {
                     let m = start.abs().max(peak.abs()).max(anchor.abs());
                     let tolerance = 1e-3 + 8.0 * (m.next_up() - m);
