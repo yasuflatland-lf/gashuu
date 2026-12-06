@@ -80,37 +80,46 @@ mod tests {
 
     #[test]
     fn guidance_prioritizes_missing_then_quota_then_platform() {
-        for persisted in [None, Some(false), Some(true)] {
-            for ios_family in [false, true] {
-                for standalone in [false, true] {
-                    for (usage, quota, near) in [
-                        (Some(90), Some(100), false),
-                        (Some(91), Some(100), true),
-                        (None, Some(100), false),
-                        (Some(u64::MAX), None, false),
-                        (Some(u64::MAX), Some(0), false),
-                        (Some(u64::MAX / 10 * 9), Some(u64::MAX), false),
-                    ] {
-                        let status = StorageStatus {
-                            persisted,
-                            usage,
-                            quota,
-                            standalone,
-                            ios_family,
-                        };
-                        assert_eq!(guidance(&status, 2), Guidance::Evicted { count: 2 });
-                        let expected = if near {
-                            Guidance::NearQuota
-                        } else if persisted == Some(false) && ios_family && !standalone {
-                            Guidance::AddToHomeScreen
-                        } else if persisted == Some(false) {
-                            Guidance::PersistDenied
-                        } else {
-                            Guidance::None
-                        };
-                        assert_eq!(guidance(&status, 0), expected);
-                    }
-                }
+        for (persisted, ios_family, standalone, not_near) in [
+            (None, false, false, Guidance::None),
+            (None, false, true, Guidance::None),
+            (None, true, false, Guidance::None),
+            (None, true, true, Guidance::None),
+            (Some(true), false, false, Guidance::None),
+            (Some(true), false, true, Guidance::None),
+            (Some(true), true, false, Guidance::None),
+            (Some(true), true, true, Guidance::None),
+            (Some(false), false, false, Guidance::PersistDenied),
+            (Some(false), false, true, Guidance::PersistDenied),
+            (Some(false), true, false, Guidance::AddToHomeScreen),
+            (Some(false), true, true, Guidance::PersistDenied),
+        ] {
+            for (usage, quota, near) in [
+                (Some(90), Some(100), false),
+                (Some(91), Some(100), true),
+                (None, Some(100), false),
+                (Some(u64::MAX), None, false),
+                (Some(u64::MAX), Some(0), false),
+                (Some(u64::MAX / 10 * 9), Some(u64::MAX), false),
+            ] {
+                let status = StorageStatus {
+                    persisted,
+                    usage,
+                    quota,
+                    standalone,
+                    ios_family,
+                };
+                assert_eq!(
+                    guidance(&status, 2),
+                    Guidance::Evicted { count: 2 },
+                    "{status:?}"
+                );
+                let expected = if near {
+                    &Guidance::NearQuota
+                } else {
+                    &not_near
+                };
+                assert_eq!(&guidance(&status, 0), expected, "{status:?}");
             }
         }
     }

@@ -25,8 +25,8 @@ pub(crate) struct AddReport {
 }
 
 /// Apply already-probed sources to `lib`, the UI-thread APPLY half of the bulk
-/// add (issue 206). The probe half runs off the UI thread (`add_controller::probe_path`
-/// on rayon workers) so opening each archive never freezes the event loop; this
+/// add (issue 206). The probe half runs off the UI thread (through
+/// `add_controller`) so opening each archive never freezes the event loop; this
 /// half takes the resulting [`add_controller::ProbeOutcome`]s — which the controller
 /// has already re-sorted to INPUT order — and mutates the `!Send` `Library` here:
 ///
@@ -167,6 +167,7 @@ pub(crate) fn select_add_notice(added: usize, skipped: usize) -> AddNotice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{make_book_dir, probe_path};
     use gashuu_core::ArchivePolicy;
 
     /// Test convenience around the split add: probe `paths` synchronously in
@@ -184,25 +185,9 @@ mod tests {
         let outcomes = paths
             .into_iter()
             .enumerate()
-            .map(|(index, path)| add_controller::probe_path(index, path, policy))
+            .map(|(index, path)| probe_path(index, path, policy))
             .collect();
         apply_outcomes(lib, outcomes)
-    }
-
-    // add_paths PROBES each source before insert (empty-book rule: a source needs >=1 image
-    // page). These helpers build real temp dirs so probing sees a genuine filesystem.
-
-    /// Create a fresh temp directory under `parent/<name>` holding `pages`
-    /// zero-byte `*.png` files (so it probes to a `pages`-page book). With
-    /// `pages == 0` the directory is empty and probes to `EmptyBook`. Returns the
-    /// directory path (its canonical form is what the apply half stores).
-    fn make_book_dir(parent: &std::path::Path, name: &str, pages: usize) -> std::path::PathBuf {
-        let dir = parent.join(name);
-        std::fs::create_dir_all(&dir).expect("create book dir");
-        for i in 0..pages {
-            std::fs::write(dir.join(format!("page{i:03}.png")), []).expect("write page");
-        }
-        dir
     }
 
     /// Produce the same caller-side identity as the apply half so test expectations
@@ -538,11 +523,7 @@ mod tests {
     fn apply_outcomes_and_save_returns_report_when_save_fails() {
         let root = tempfile::tempdir().expect("tempdir");
         let book = make_book_dir(root.path(), "book", 2);
-        let outcomes = vec![add_controller::probe_path(
-            0,
-            book.clone(),
-            ArchivePolicy::default(),
-        )];
+        let outcomes = vec![probe_path(0, book.clone(), ArchivePolicy::default())];
         let mut lib = Library::new();
 
         let (report, save_result) = apply_outcomes_and_save(&mut lib, outcomes, |_| {

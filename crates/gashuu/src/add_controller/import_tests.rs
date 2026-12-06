@@ -75,7 +75,7 @@ fn imported(key: u32) -> ImportedBook {
 
 #[test]
 fn import_dispatches_a_batch_and_finalizes_in_input_order() {
-    let ui = crate::cover_loader::test_window();
+    let ui = crate::test_support::headless_window();
     let controller = AddController::new(FakeBackend::new());
     let importer = FakeImporter::default();
     let ticks = Rc::new(RefCell::new(Vec::new()));
@@ -144,7 +144,7 @@ fn import_dispatches_a_batch_and_finalizes_in_input_order() {
 
 #[test]
 fn superseding_an_import_discards_early_and_late_successes() {
-    let ui = crate::cover_loader::test_window();
+    let ui = crate::test_support::headless_window();
     let controller = AddController::new(FakeBackend::new());
     let importer = FakeImporter::default();
     let start = |keys: &[u32]| {
@@ -192,7 +192,7 @@ fn superseding_an_import_discards_early_and_late_successes() {
 
 #[test]
 fn superseding_an_import_batch_cancels_its_queued_imports() {
-    let ui = crate::cover_loader::test_window();
+    let ui = crate::test_support::headless_window();
     let controller = AddController::new(FakeBackend::new());
     let importer = FakeImporter::default();
     let start = |keys: &[u32]| {
@@ -214,7 +214,7 @@ fn superseding_an_import_batch_cancels_its_queued_imports() {
 
 #[test]
 fn cancel_import_invokes_the_pending_canceller() {
-    let ui = crate::cover_loader::test_window();
+    let ui = crate::test_support::headless_window();
     let importer = FakeBackend::new();
     let controller = AddController::new(importer.clone());
     controller.start_import(
@@ -237,7 +237,7 @@ fn cancel_import_invokes_the_pending_canceller() {
 
 #[test]
 fn finished_batch_is_not_cancelled_by_the_next_batch() {
-    let ui = crate::cover_loader::test_window();
+    let ui = crate::test_support::headless_window();
     let controller = AddController::new(FakeBackend::new());
     let importer = FakeImporter::default();
     let start = |key| {

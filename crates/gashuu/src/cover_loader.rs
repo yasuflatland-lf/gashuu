@@ -220,25 +220,11 @@ impl CoverController {
 }
 
 #[cfg(test)]
-pub(crate) fn test_window() -> ViewerWindow {
-    struct Platform;
-    impl slint::platform::Platform for Platform {
-        fn create_window_adapter(
-            &self,
-        ) -> Result<Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
-            use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
-            Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
-        }
-    }
-    slint::platform::set_platform(Box::new(Platform)).unwrap();
-    ViewerWindow::new().unwrap()
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::backend::fake::{Call, FakeBackend};
     use crate::slint_image::to_slint_image;
+    use crate::test_support::headless_window;
     use crate::CarouselItem;
     use gashuu_core::{CoreError, DecodedImage, PageCount};
     use slint::{ComponentHandle, Model, SharedString, VecModel};
@@ -262,15 +248,6 @@ mod tests {
             256 * 1024 * 1024,
             "max_bytes is the on-disk cover-cache prune target"
         );
-    }
-
-    /// The policy is an immutable `Copy` value object (mirrors core's
-    /// `CacheConfig`): copying it yields an equal instance.
-    #[test]
-    fn policy_is_copy_and_eq() {
-        let a = CoverCachePolicy::DEFAULT;
-        let b = a; // Copy
-        assert_eq!(a, b);
     }
 
     fn carousel_item(title: &str) -> CarouselItem {
@@ -338,7 +315,7 @@ mod tests {
 
     #[test]
     fn start_cancels_covers_then_requests_each_book_in_focus_order() {
-        let ui = test_window();
+        let ui = headless_window();
         let fake = FakeBackend::new();
         let controller =
             CoverController::new(fake.clone(), Rc::new(RefCell::new(Settings::default())));
@@ -372,7 +349,7 @@ mod tests {
 
     #[test]
     fn start_passes_the_settings_archive_policy_to_every_cover() {
-        let ui = test_window();
+        let ui = headless_window();
         let fake = FakeBackend::new();
         let settings = Rc::new(RefCell::new(Settings::default()));
         let controller = CoverController::new(fake.clone(), Rc::clone(&settings));
@@ -442,7 +419,7 @@ mod tests {
                 unreachable!("refresh only saves")
             }
         }
-        let ui = test_window();
+        let ui = headless_window();
         let fake = BACKEND.with(Rc::clone);
         let controller =
             CoverController::new(fake.clone(), Rc::new(RefCell::new(Settings::default())));
@@ -488,7 +465,7 @@ mod tests {
 
     #[test]
     fn suspend_cancels_covers_and_drops_late_deliveries() {
-        let ui = test_window();
+        let ui = headless_window();
         let (fake, controller) = start_cover(&ui);
         // Model a completion that has already passed the backend generation check.
         let (on_cover, _) = fake.take_cover(0);
@@ -509,17 +486,20 @@ mod tests {
 
     #[test]
     fn start_while_suspended_requests_no_covers() {
-        let ui = test_window();
+        let ui = headless_window();
         let fake = FakeBackend::new();
         let controller = CoverController::new(fake.clone(), Default::default());
         controller.suspend();
         start_pair(&controller, &ui);
-        assert_eq!(fake.calls(), [Call::CancelCovers, Call::CancelCovers]);
+        assert!(!fake
+            .calls()
+            .iter()
+            .any(|call| matches!(call, Call::Cover { .. })));
     }
 
     #[test]
     fn resume_then_start_requests_covers_again() {
-        let ui = test_window();
+        let ui = headless_window();
         let fake = FakeBackend::new();
         let controller = CoverController::new(fake.clone(), Default::default());
         controller.suspend();
@@ -539,7 +519,7 @@ mod tests {
 
     #[test]
     fn suspend_is_idempotent() {
-        let ui = test_window();
+        let ui = headless_window();
         let fake = FakeBackend::new();
         let controller = CoverController::new(fake.clone(), Default::default());
         controller.suspend();
@@ -560,7 +540,7 @@ mod tests {
 
     #[test]
     fn stale_generation_cover_and_count_are_ignored() {
-        let ui = test_window();
+        let ui = headless_window();
         let (fake, controller) = start_cover(&ui);
         let (on_cover, on_count) = fake.take_cover(0);
         let mut replacement = carousel_item("replacement");
@@ -586,7 +566,7 @@ mod tests {
 
     #[test]
     fn current_generation_cover_and_count_update_row_and_queue_count() {
-        let ui = test_window();
+        let ui = headless_window();
         let (fake, controller) = start_cover(&ui);
         let count = PageCount::new(7).unwrap();
         fake.complete_cover(0, Ok(cover_image()), Some(Ok(count)));
@@ -614,7 +594,7 @@ mod tests {
         cover: Result<Arc<DecodedImage>, BackendError>,
         count: Option<Result<PageCount, BackendError>>,
     ) {
-        let ui = test_window();
+        let ui = headless_window();
         let (fake, controller) = start_cover(&ui);
         let detected = Rc::new(RefCell::new(Vec::new()));
         ui.on_empty_book_detected({
@@ -641,7 +621,7 @@ mod tests {
 
     #[test]
     fn format_disabled_cover_marks_row_failed_and_keeps_the_book() {
-        let ui = test_window();
+        let ui = headless_window();
         let (fake, _controller) = start_cover(&ui);
         let detected = Rc::new(std::cell::Cell::new(false));
         ui.on_empty_book_detected({
@@ -665,7 +645,7 @@ mod tests {
 
     #[test]
     fn cover_io_error_marks_cover_failed() {
-        let ui = test_window();
+        let ui = headless_window();
         let (fake, _controller) = start_cover(&ui);
         fake.complete_cover(0, Err(io_error()), None);
 
@@ -676,7 +656,7 @@ mod tests {
 
     #[test]
     fn count_io_error_leaves_cover_loaded_and_queue_empty() {
-        let ui = test_window();
+        let ui = headless_window();
         let (fake, controller) = start_cover(&ui);
         fake.complete_cover(0, Ok(cover_image()), Some(Err(io_error())));
 

@@ -73,26 +73,6 @@ fn platform_cache_config(requested: CacheConfig, is_web: bool) -> CacheConfig {
 }
 
 impl ViewerState {
-    pub fn new() -> Self {
-        Self::with_cache_config(CacheConfig::default())
-    }
-
-    /// Construct with explicit cache config and fixed display modes
-    /// (Single / Standalone / Ltr — deliberate pins, NOT the `Settings` defaults)
-    /// so callers that only care about cache sizing get single-page behavior.
-    pub fn with_cache_config(cache_config: CacheConfig) -> Self {
-        Self {
-            session: None,
-            nav: SpreadNavigation::new(SpreadMode::Single, CoverMode::Standalone),
-            cache_config: platform_cache_config(cache_config, cfg!(target_arch = "wasm32")),
-            reading_direction: ReadingDirection::Ltr,
-            last_open_skipped: 0,
-            last_open_truncated: false,
-            open_book: None,
-            open_title: None,
-        }
-    }
-
     /// Construct from persisted `Settings`, copying both the cache config and the
     /// display modes.
     pub fn from_settings(settings: &Settings) -> Self {
@@ -190,36 +170,6 @@ impl ViewerState {
 
     pub fn open_title(&self) -> Option<&str> {
         self.open_title.as_deref()
-    }
-
-    #[cfg(test)]
-    pub fn open_path(&mut self, path: &Path) -> Result<(), gashuu_core::CoreError> {
-        let source = gashuu_core::ArchiveLoader::open_with_policy(path, Default::default())?;
-        let id = BookId::from_canonical_path(&gashuu_core::canonical_identity(path))?;
-        let _ = self.install_opened(&OpenedBook {
-            session: Self::test_session(),
-            id,
-            page_count: PageCount::new(source.page_count()),
-            skipped: source.skipped_count(),
-            listing_truncated: source.listing_truncated(),
-            is_dir: path.is_dir(),
-        });
-        Ok(())
-    }
-
-    #[cfg(test)]
-    fn test_session() -> SessionId {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(u64::MAX);
-        SessionId::for_test(NEXT.fetch_sub(1, Ordering::Relaxed))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn install_test_book(&mut self, page_count: usize) -> Option<SessionId> {
-        self.nav.set_page_count(PageCount::new(page_count));
-        self.open_book = None;
-        self.open_title = None;
-        self.session.replace(Self::test_session())
     }
 
     /// The current source's page count, or `None` for an empty or absent source.
@@ -414,6 +364,57 @@ impl ViewerState {
     }
 }
 
+#[cfg(test)]
+impl ViewerState {
+    pub fn new() -> Self {
+        Self::with_cache_config(CacheConfig::default())
+    }
+
+    /// Construct with explicit cache config and fixed display modes
+    /// (Single / Standalone / Ltr — deliberate pins, NOT the `Settings` defaults)
+    /// so callers that only care about cache sizing get single-page behavior.
+    pub fn with_cache_config(cache_config: CacheConfig) -> Self {
+        Self {
+            session: None,
+            nav: SpreadNavigation::new(SpreadMode::Single, CoverMode::Standalone),
+            cache_config: platform_cache_config(cache_config, cfg!(target_arch = "wasm32")),
+            reading_direction: ReadingDirection::Ltr,
+            last_open_skipped: 0,
+            last_open_truncated: false,
+            open_book: None,
+            open_title: None,
+        }
+    }
+
+    pub fn open_path(&mut self, path: &Path) -> Result<(), gashuu_core::CoreError> {
+        let source = gashuu_core::ArchiveLoader::open_with_policy(path, Default::default())?;
+        let id = BookId::from_canonical_path(&gashuu_core::canonical_identity(path))?;
+        let _ = self.install_opened(&OpenedBook {
+            session: Self::test_session(),
+            id,
+            page_count: PageCount::new(source.page_count()),
+            skipped: source.skipped_count(),
+            listing_truncated: source.listing_truncated(),
+            is_dir: path.is_dir(),
+        });
+        Ok(())
+    }
+
+    fn test_session() -> SessionId {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(u64::MAX);
+        SessionId::for_test(NEXT.fetch_sub(1, Ordering::Relaxed))
+    }
+
+    pub(crate) fn install_test_book(&mut self, page_count: usize) -> Option<SessionId> {
+        self.nav.set_page_count(PageCount::new(page_count));
+        self.open_book = None;
+        self.open_title = None;
+        self.session.replace(Self::test_session())
+    }
+}
+
+#[cfg(test)]
 impl Default for ViewerState {
     fn default() -> Self {
         Self::new()

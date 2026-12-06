@@ -50,7 +50,7 @@ fn for_open_distinguishes_corrupt_and_missing_file() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("bad.cbz");
     std::fs::write(&path, b"invalid archive").unwrap();
-    let error = crate::book_path::open(&path, ArchivePolicy::default())
+    let error = crate::test_support::open(&path, ArchivePolicy::default())
         .err()
         .unwrap();
     let detail = error.to_string();

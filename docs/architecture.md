@@ -97,8 +97,7 @@ over the size ceiling is a counted `Skip`, and an image within the ceiling is a 
 size cap (`take(max + 1)` + length check → `EntryTooLarge`) shared by `FolderSource` and
 `ZipSource`. Its `capacity_hint` is a BOUNDED growth hint, never the defense: `ZipSource` derives it
 via `initial_capacity(entry.size())`, which clamps the declared size to `INITIAL_READ_CAPACITY`
-(1 MiB), and `FolderSource` still passes `0`. Compile-time assertions pin the bound to 1 MiB and
-require it to stay below `MAX_ENTRY_BYTES`. A hint must NEVER be derived from an entry's DECLARED
+(1 MiB), and `FolderSource` still passes `0`. A hint must NEVER be derived from an entry's DECLARED
 size, because that value is attacker-controlled: a hostile CBZ of a few KB can claim
 `MAX_ENTRY_BYTES` per entry, and under rayon prefetch (radius ≤ `MAX_PREFETCH_RADIUS` = 5 ⇒ up to 11
 concurrent reads) that turned into GiBs of transient allocation.
@@ -276,8 +275,6 @@ existing top-level keys immediately after `version`.
 slint/tracing). `Settings::to_json` and `Settings::from_json` call the shared codec in `persist`.
 The settings implementation of `PersistedDocument` calls the crate-private `Settings::normalize`
 after deserialization to restore domain invariants.
-During deserialization, the window field is validated by `WindowGeometry::new`, which floors
-undersized frames and discards oversized ones.
 In `bootstrap.rs`, both documents use `load_or_default` for startup recovery. After a failed load, the
 helper supplies the current timestamp to the repository's `quarantine` method, records a notice,
 and returns the default value. On desktop, a successful quarantine preserves the original file
@@ -879,6 +876,9 @@ is `view_override_to_write_back(open_book, view, global, inherit_pending)`; pend
 priority and emits `ViewOverride::none()` outright. The predicate is derived from runtime equality,
 so mode setters do not participate in its maintenance.
 
+UI tests read the stored resume position through `stored_resume`, which requires the book
+to remain on the shelf even when the expected position is zero.
+
 See [Per-book view overrides: write-back-at-leave-point + screen-scoped dialog routing](patterns.md#per-book-view-overrides-write-back-at-leave-point--screen-scoped-dialog-routing-per-book-view-overrides).
 
 ### runtime_view
@@ -1049,8 +1049,9 @@ justified by `dynamic.rs` as the real consumer (per the dead-code-getter rule in
 [patterns.md](patterns.md), it was deferred until the getter had a non-test caller). `loader.rs`
 holds the `#[derive(RustEmbed)] struct Localizations` (embeds `i18n/`) and the exhaustive
 `langid_for(Language) -> LanguageIdentifier` (no wildcard — the compile-time gate replacing the
-former `messages.rs` exhaustive match). The completeness/parity/byte-oracle integration tests live
-in `mod.rs`'s `#[cfg(test)]`. The `Language` enum stays in headless `gashuu-core`; ALL Fluent
+former `messages.rs` exhaustive match). Catalog tests in `mod.rs` check message ID parity,
+argument parity through selectors and variants, and that Japanese message patterns differ from
+English except for explicitly allowlisted IDs. The `Language` enum stays in headless `gashuu-core`; ALL Fluent
 machinery is UI-crate-only, per [ADR-0002](ADRs/0002-layered-two-crate-architecture.md).
 `Localizer::push_strings_to_ui(&self, ui: &ViewerWindow)` (#113) in `mod.rs` is the single chokepoint that resolves
 every Fluent-served static string via `fl!()` and pushes it into the `Strings` global (next entry);
