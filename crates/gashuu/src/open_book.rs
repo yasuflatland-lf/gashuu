@@ -186,9 +186,9 @@ impl OpenBookUseCase {
             Err(error) => return OpenOutcome::Error(error),
         };
         let id = self.state.borrow().open_book().cloned();
-        // `page_count_opt()` returns a `Copy` `Option<PageCount>`; the `borrow()` drops at
+        // `page_count()` returns a `Copy` `Option<PageCount>`; the `borrow()` drops at
         // the `;` so it cannot conflict with the `borrow_mut()`s the later steps take.
-        let page_count = self.state.borrow().page_count_opt();
+        let page_count = self.state.borrow().page_count();
         // Reject an empty book HERE, before `register_opened` and before the recents push, so
         // a zero-page source bypasses both (spec-pinned, ADR-0009). Deliberately an early
         // return rather than a single exit point.
@@ -1458,7 +1458,7 @@ mod tests {
         );
         let state = state.borrow();
         assert!(state.open_book().is_none());
-        assert_eq!(state.page_count(), 0);
+        assert_eq!(state.page_count(), None);
         assert!(state.session().is_none());
     }
 
@@ -1504,7 +1504,7 @@ mod tests {
         );
         let state = state.borrow();
         assert!(state.open_book().is_none());
-        assert_eq!(state.page_count(), 0);
+        assert_eq!(state.page_count(), None);
         drop(state);
         assert!(
             library

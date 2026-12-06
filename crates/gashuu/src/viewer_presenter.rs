@@ -4,13 +4,16 @@ use crate::{
     CarouselRefresh, ViewerWindow,
 };
 use crate::{
-    page_loader::{PageController, PageSlot, SpreadDecodeRequest},
+    page_index,
+    page_loader::{spread_content_size, PageController},
     slint_image::to_slint_image,
     thumbnail_strip::ThumbnailController,
-    viewer_state::{SpreadCacheState, ViewerState},
+    viewer_state::ViewerState,
     viewport::ViewportState,
 };
-use gashuu_core::{DecodedImage, ReadingDirection};
+#[cfg(test)]
+use gashuu_core::DecodedImage;
+use gashuu_core::ReadingDirection;
 use slint::ComponentHandle;
 use std::{cell::RefCell, rc::Rc};
 
@@ -79,14 +82,15 @@ impl ViewerPresenter {
         let state = self.state.borrow();
         // Keep the thumbnail-strip highlight in sync with the current spread's
         // leading page after every navigation/refresh.
-        ui.set_current_index(state.index() as i32);
+        ui.set_current_index(page_index::to_slint(state.index()));
 
         // Seed the scrubber chrome (1-based) from the current spread; `double` mirrors
         // whether it has a trailing page. Display-only — does NOT change the page body.
-        let total = state.page_count();
-        let current_1based = self.current_page_1based();
-        ui.set_scrubber_total_pages(total as i32);
-        ui.set_scrubber_current_page(current_1based as i32);
+        let current_1based = state
+            .page_count()
+            .map_or(0, |_| page_index::display_number(state.index()));
+        ui.set_scrubber_total_pages(page_index::count_to_slint(state.page_count()));
+        ui.set_scrubber_current_page(page_index::to_slint(current_1based));
         // `preview_is_double` resolves the trailing page with the SAME layout as the body
         // (decode-free), so it's the exact "has a trailing page" predicate without decoding.
         let is_double = state.preview_is_double(state.index());
@@ -110,7 +114,7 @@ impl ViewerPresenter {
             Some(failed) => ui.set_status_text(
                 format!(
                     "{base_status}  {}",
-                    crate::i18n::dynamic::page_unavailable(loader, failed + 1)
+                    crate::i18n::dynamic::page_unavailable(loader, failed)
                 )
                 .into(),
             ),
@@ -130,22 +134,18 @@ impl ViewerPresenter {
         ui.set_rtl(matches!(state.reading_direction(), ReadingDirection::Rtl));
         match state.classify_spread(pages.backend()) {
             Some(slots) => {
-                let leading_idx = slots.leading.0;
-                let trailing_idx = slots.trailing.as_ref().map(|(index, _)| *index);
-                pages.set_target(leading_idx, trailing_idx, slots.single);
+                let leading_idx = slots.leading().0;
+                let trailing_idx = slots.trailing().map(|(index, _)| index);
+                pages.set_target(slots.spread());
 
-                let leading_missing = slots.leading.1.is_none();
+                let leading_missing = slots.leading().1.is_none();
                 let trailing_missing = slots
-                    .trailing
-                    .as_ref()
+                    .trailing()
                     .is_some_and(|(_, decoded)| decoded.is_none());
 
                 if !leading_missing && !trailing_missing {
-                    let leading = slots.leading.1.as_ref().expect("checked HIT");
-                    let trailing = slots
-                        .trailing
-                        .as_ref()
-                        .and_then(|(_, decoded)| decoded.as_ref());
+                    let leading = slots.leading().1.as_ref().expect("checked HIT");
+                    let trailing = slots.trailing().and_then(|(_, decoded)| decoded.as_ref());
                     let (content_w, content_h) =
                         spread_content_size(leading, trailing.map(|img| img.as_ref()));
                     ui.set_leading_loading(false);
@@ -155,14 +155,14 @@ impl ViewerPresenter {
                         ui,
                         to_slint_image(leading),
                         trailing.map(|img| to_slint_image(img)),
-                        slots.single,
+                        slots.is_single(),
                     );
-                    self.apply_spread_geometry(ui, content_w, content_h, slots.single, None);
+                    self.apply_spread_geometry(ui, content_w, content_h, slots.is_single(), None);
                 } else {
                     ui.set_status_text(
                         crate::i18n::dynamic::format_status(loader, &state.status_content()).into(),
                     );
-                    ui.set_single(slots.single);
+                    ui.set_single(slots.is_single());
                     ui.set_leading_page(slint::Image::default());
                     ui.set_trailing_page(slint::Image::default());
                     self.viewport.borrow_mut().set_content(0.0, 0.0);
@@ -174,7 +174,11 @@ impl ViewerPresenter {
                     ui.invoke_arm_pointer_reveal_suppression();
 
                     if let Some(session) = state.session() {
-                        pages.dispatch_spread(ui.as_weak(), session, spread_request(slots));
+                        pages.dispatch_spread(
+                            ui.as_weak(),
+                            session,
+                            slots.map(|_, decoded| decoded.is_none()),
+                        );
                     }
                 }
             }
@@ -230,7 +234,10 @@ impl ViewerPresenter {
                 thumbs.start(
                     ui.as_weak(),
                     self.state.borrow().session(),
-                    self.state.borrow().page_count(),
+                    self.state
+                        .borrow()
+                        .page_count()
+                        .map_or(0, gashuu_core::PageCount::get),
                 );
                 for detail in crate::i18n::dynamic::format_notices(loader, &notices) {
                     let base = ui.get_status_text().to_string();
@@ -258,16 +265,6 @@ impl ViewerPresenter {
         }
     }
 
-    /// Returns the current 1-based page number (0 when no pages loaded).
-    pub(crate) fn current_page_1based(&self) -> usize {
-        let state = self.state.borrow();
-        if state.page_count() == 0 {
-            0
-        } else {
-            state.index() + 1
-        }
-    }
-
     /// Push the viewport's render geometry (content_x/y/w/h, logical px as `f32`)
     /// into the UI properties.
     pub(crate) fn apply_viewport(&self, ui: &ViewerWindow) {
@@ -292,31 +289,6 @@ pub(crate) fn apply_spread_images(
         ui.set_trailing_page(trailing.unwrap_or_default());
     }
     ui.set_single(single);
-}
-
-fn spread_content_size(leading: &DecodedImage, trailing: Option<&DecodedImage>) -> (f32, f32) {
-    match trailing {
-        Some(trailing) => (
-            (leading.width() + trailing.width()) as f32,
-            leading.height().max(trailing.height()) as f32,
-        ),
-        None => (leading.width() as f32, leading.height() as f32),
-    }
-}
-
-fn page_slot(index: usize, decoded: Option<std::sync::Arc<DecodedImage>>) -> PageSlot {
-    PageSlot {
-        index,
-        missing: decoded.is_none(),
-    }
-}
-
-fn spread_request(slots: SpreadCacheState) -> SpreadDecodeRequest {
-    let leading = page_slot(slots.leading.0, slots.leading.1);
-    match slots.trailing {
-        Some((index, decoded)) => SpreadDecodeRequest::double(leading, page_slot(index, decoded)),
-        None => SpreadDecodeRequest::single(leading),
-    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -399,15 +371,6 @@ mod tests {
         assert!(decodes(&backend).is_empty());
     }
 
-    #[test]
-    fn current_page_1based_is_zero_without_pages() {
-        let (_, viewer, _) = fixture();
-        assert_eq!(viewer.current_page_1based(), 0);
-        viewer.state().borrow_mut().install_test_book(4);
-        viewer.state().borrow_mut().jump_to(2);
-        assert_eq!(viewer.current_page_1based(), 3);
-    }
-
     fn populated_viewer(ui: &ViewerWindow) -> (Rc<PageController>, ThumbnailController) {
         let backend = FakeBackend::new();
         let pages = PageController::new(backend.clone());
@@ -424,7 +387,14 @@ mod tests {
         ui.set_page_jump_text("2".into());
         ui.set_current_index(1);
         ui.set_scrubber_double(true);
-        pages.set_target(1, Some(2), false);
+        pages.set_target({
+            let mut state = ViewerState::new();
+            state.install_test_book(3);
+            state.set_cover_mode(gashuu_core::CoverMode::Standalone);
+            state.toggle_spread();
+            state.jump_to(1);
+            state.current_spread().unwrap()
+        });
         assert!(pages.reserve_dispatch(1));
         (Rc::new(pages), strip)
     }

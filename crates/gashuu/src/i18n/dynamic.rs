@@ -115,15 +115,15 @@ pub(crate) fn web_storage_full(loader: &FluentLanguageLoader) -> String {
 }
 
 /// Parenthesized marker for the trailing page of a spread that failed to decode.
-/// `page` is 1-based.
-pub(crate) fn page_unavailable(loader: &FluentLanguageLoader, page: usize) -> String {
-    let page = page as i64;
+/// `page_index` is 0-based.
+pub(crate) fn page_unavailable(loader: &FluentLanguageLoader, page_index: usize) -> String {
+    let page = crate::page_index::display_number(page_index) as i64;
     fl!(loader, "viewer-page-unavailable", page = page)
 }
 
 /// Status line when page `page_index` (0-based) of the current spread failed to decode.
 pub(crate) fn page_decode_error(loader: &FluentLanguageLoader, page_index: usize) -> String {
-    let page = page_index.saturating_add(1);
+    let page = crate::page_index::display_number(page_index);
     fl!(loader, "viewer-decode-error", page = page)
 }
 
@@ -837,6 +837,11 @@ mod tests {
     }
 
     #[test]
+    fn page_unavailable_takes_a_zero_based_index() {
+        assert!(page_unavailable(en().loader(), 2).contains('3'));
+    }
+
+    #[test]
     fn page_decode_error_shows_one_based_page_in_both_locales() {
         assert_eq!(
             page_decode_error(en().loader(), 4),
@@ -915,7 +920,7 @@ mod tests {
             .contains("boom"));
             #[cfg(not(target_arch = "wasm32"))]
             assert!(open_inaccessible(l, "銃夢火星戦記 03巻").contains("銃夢火星戦記 03巻"));
-            assert!(page_unavailable(l, 7).contains('7'));
+            assert!(page_unavailable(l, 6).contains('7'));
             assert!(page_decode_error(l, 4).contains('5'));
             assert!(failed_save_settings(l, &"io").contains("io"));
             assert!(failed_save_library(l, &"io").contains("io"));
