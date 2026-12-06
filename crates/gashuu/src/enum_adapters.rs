@@ -219,7 +219,10 @@ mod tests {
                 prop_assert_eq!(encode(variant), position as i32);
                 prop_assert_eq!(decode(position as i32), variant);
             }
-            let expected = variants.get(index as usize).unwrap_or(&variants[0]);
+            let expected = usize::try_from(index)
+                .ok()
+                .and_then(|i| variants.get(i))
+                .unwrap_or(&variants[0]);
             prop_assert_eq!(decode(index), *expected);
             Ok(())
         }

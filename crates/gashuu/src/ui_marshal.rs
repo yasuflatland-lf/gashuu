@@ -312,9 +312,7 @@ mod tests {
                 }
                 prop_assert_eq!(generation.take(tickets.last().unwrap().epoch()), Some(latest));
             }
-        }
 
-        proptest! {
             /// Every positive Slint `int` is a valid epoch and round-trips unchanged.
             #[test]
             fn prop_epoch_crosses_slint_losslessly(raw in 1..=i32::MAX) {
