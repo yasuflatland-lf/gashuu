@@ -496,8 +496,8 @@ mod tests {
         let mut viewport = ViewportState::from_settings(&Settings::default());
         viewport.set_fit(FitMode::Actual);
 
-        // NON-mirrored fields set to NON-default via struct-update (dodges
-        // clippy::field_reassign_with_default) to prove reconcile touches only the four.
+        // NON-mirrored fields set to NON-default via setters to prove reconcile
+        // touches only the four.
         let mut settings = Settings::default();
         settings.set_prefetch_radius(4);
         settings.set_cache_capacity(99);
@@ -714,16 +714,12 @@ mod tests {
             .expect("persist leave point");
         assert!(library.borrow().overrides_for(&canonical).is_empty());
 
-        *settings.borrow_mut() = {
-            let mut settings = Settings::default();
-            settings.set_view_defaults(ResolvedView {
-                reading_direction: ReadingDirection::Ltr,
-                spread_mode: SpreadMode::Single,
-                cover_mode: CoverMode::Standalone,
-                fit_mode: FitMode::Whole,
-            });
-            settings
-        };
+        settings.borrow_mut().set_view_defaults(ResolvedView {
+            reading_direction: ReadingDirection::Ltr,
+            spread_mode: SpreadMode::Single,
+            cover_mode: CoverMode::Standalone,
+            fit_mode: FitMode::Whole,
+        });
         // Opening a book resolves its stored override against the settings in
         // force at that time; exercise that same reopen boundary directly.
         let reopened = library
@@ -786,16 +782,12 @@ mod tests {
             }
         );
 
-        *settings.borrow_mut() = {
-            let mut settings = Settings::default();
-            settings.set_view_defaults(ResolvedView {
-                reading_direction: ReadingDirection::Ltr,
-                spread_mode: SpreadMode::Auto,
-                cover_mode: CoverMode::Standalone,
-                fit_mode: FitMode::Whole,
-            });
-            settings
-        };
+        settings.borrow_mut().set_view_defaults(ResolvedView {
+            reading_direction: ReadingDirection::Ltr,
+            spread_mode: SpreadMode::Auto,
+            cover_mode: CoverMode::Standalone,
+            fit_mode: FitMode::Whole,
+        });
         let reopened = library
             .borrow()
             .overrides_for(&canonical)

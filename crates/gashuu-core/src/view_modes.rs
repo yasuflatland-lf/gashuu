@@ -1,5 +1,6 @@
 //! View-mode vocabulary: the ubiquitous-language enums for how pages are
-//! displayed — reading direction, spread mode/layout, cover pairing, and fit — plus the `KeyBindings` value object and `SpreadMode::resolve`.
+//! displayed — reading direction, spread mode/layout, cover pairing, and fit —
+//! plus the `KeyBindings` value object and `SpreadMode::resolve`.
 //!
 //! Extracted from `settings.rs` so the vocabulary is single-owned here and the
 //! pure modules that consume it (`spread`, `viewport`, `view_override`) no longer

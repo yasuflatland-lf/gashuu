@@ -1,8 +1,9 @@
 use super::*;
 use crate::persist::tests::migrate_document;
 use crate::window_geometry::{Rect, WindowGeometry};
-use crate::{CoverMode, FitMode, ReadingDirection, SpreadMode};
-use crate::{MAX_CACHE_CAPACITY, MAX_PREFETCH_RADIUS};
+use crate::{
+    CoverMode, FitMode, ReadingDirection, SpreadMode, MAX_CACHE_CAPACITY, MAX_PREFETCH_RADIUS,
+};
 use proptest::prelude::*;
 
 fn settings() -> impl Strategy<Value = Settings> {

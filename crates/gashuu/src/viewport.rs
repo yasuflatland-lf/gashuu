@@ -212,6 +212,7 @@ impl ViewportState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gashuu_core::ResolvedView;
 
     /// Float comparison tolerance for geometry assertions.
     fn approx(a: f32, b: f32) -> bool {
@@ -223,7 +224,7 @@ mod tests {
     /// height ratio ~0.667, so the fit baseline is 0.5 and the page fits.
     fn state_with(fit: FitMode) -> ViewportState {
         let mut settings = Settings::default();
-        settings.set_view_defaults(gashuu_core::ResolvedView {
+        settings.set_view_defaults(ResolvedView {
             fit_mode: fit,
             ..Default::default()
         });
@@ -241,7 +242,7 @@ mod tests {
     /// fires only when a displayed axis is `<=` the viewport).
     fn square_state() -> ViewportState {
         let mut settings = Settings::default();
-        settings.set_view_defaults(gashuu_core::ResolvedView {
+        settings.set_view_defaults(ResolvedView {
             fit_mode: FitMode::Whole,
             ..Default::default()
         });
@@ -265,7 +266,7 @@ mod tests {
         // Whole is a NON-default variant (default is Width), so this proves the
         // setting is adopted rather than re-defaulted.
         let mut settings = Settings::default();
-        settings.set_view_defaults(gashuu_core::ResolvedView {
+        settings.set_view_defaults(ResolvedView {
             fit_mode: FitMode::Whole,
             ..Default::default()
         });
@@ -579,7 +580,7 @@ mod tests {
     /// in `[vp - disp, 0] = [-400, 0]`.
     fn tall_width_state() -> ViewportState {
         let mut settings = Settings::default();
-        settings.set_view_defaults(gashuu_core::ResolvedView {
+        settings.set_view_defaults(ResolvedView {
             fit_mode: FitMode::Width,
             ..Default::default()
         });

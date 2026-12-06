@@ -416,7 +416,8 @@ mod tests {
     use crate::viewport::ViewportState;
 
     use gashuu_core::{
-        CoverMode, FitMode, LibraryStore, ReadingDirection, SettingsStore, SpreadMode, ViewOverride,
+        CoverMode, FitMode, LibraryStore, ReadingDirection, ResolvedView, SettingsStore,
+        SpreadMode, ViewOverride,
     };
     use std::cell::Cell;
     use std::path::PathBuf;
@@ -961,12 +962,10 @@ mod tests {
 
         let settings_writes = Rc::new(Cell::new(0));
         let counted_settings_writes = Rc::clone(&settings_writes);
+        let mut enabled_settings = Settings::default();
+        enabled_settings.set_track_recent_sources(true);
         let enabled = use_case_parts(
-            {
-                let mut settings = Settings::default();
-                settings.set_track_recent_sources(true);
-                settings
-            },
+            enabled_settings,
             Rc::new(RefCell::new(Library::new())),
             |_| Ok(()),
             move |_| {
@@ -1077,7 +1076,7 @@ mod tests {
             let source = make_book_dir(root.path(), total);
             let canonical = book_path::identify(&source, true).unwrap().0;
             let mut settings = Settings::default();
-            settings.set_view_defaults(gashuu_core::ResolvedView {
+            settings.set_view_defaults(ResolvedView {
                 spread_mode: before_spread,
                 cover_mode: before_cover,
                 ..Default::default()
@@ -1133,7 +1132,7 @@ mod tests {
         let source = make_book_dir(root.path(), 5);
         let canonical = book_path::identify(&source, true).unwrap().0;
         let mut settings = Settings::default();
-        settings.set_view_defaults(gashuu_core::ResolvedView {
+        settings.set_view_defaults(ResolvedView {
             spread_mode: SpreadMode::Double,
             cover_mode: CoverMode::Standalone,
             ..Default::default()
@@ -1174,7 +1173,7 @@ mod tests {
         let source = make_book_dir(root.path(), 5);
         let canonical = book_path::identify(&source, true).unwrap().0;
         let mut settings = Settings::default();
-        settings.set_view_defaults(gashuu_core::ResolvedView {
+        settings.set_view_defaults(ResolvedView {
             spread_mode: SpreadMode::Single,
             cover_mode: CoverMode::Standalone,
             ..Default::default()
@@ -1293,7 +1292,7 @@ mod tests {
         let empty = root.path().join("empty");
         std::fs::create_dir(&empty).unwrap();
         let mut defaults = Settings::default();
-        defaults.set_view_defaults(gashuu_core::ResolvedView {
+        defaults.set_view_defaults(ResolvedView {
             reading_direction: ReadingDirection::Ltr,
             spread_mode: SpreadMode::Single,
             cover_mode: CoverMode::Standalone,
@@ -1311,7 +1310,7 @@ mod tests {
             parts.use_case.apply_opened(&request, probe),
             OpenOutcome::Success { .. }
         ));
-        parts.runtime.apply(gashuu_core::ResolvedView {
+        parts.runtime.apply(ResolvedView {
             reading_direction: ReadingDirection::Rtl,
             spread_mode: SpreadMode::Double,
             cover_mode: CoverMode::Paired,
@@ -1690,7 +1689,7 @@ mod tests {
         let canonical_b = book_path::identify(&book_b, true).unwrap().0;
 
         let mut settings = Settings::default();
-        settings.set_view_defaults(gashuu_core::ResolvedView {
+        settings.set_view_defaults(ResolvedView {
             reading_direction: ReadingDirection::Rtl,
             spread_mode: SpreadMode::Double,
             cover_mode: CoverMode::Paired,
@@ -1758,16 +1757,12 @@ mod tests {
         // Make B's still-open runtime differ from every global at write time.
         // With the pending intent discarded, B's next leave point writes that
         // four-field diff; without the discard, the stale guard would emit none.
-        *settings.borrow_mut() = {
-            let mut settings = Settings::default();
-            settings.set_view_defaults(gashuu_core::ResolvedView {
-                reading_direction: ReadingDirection::Ltr,
-                spread_mode: SpreadMode::Single,
-                cover_mode: CoverMode::Standalone,
-                fit_mode: FitMode::Whole,
-            });
-            settings
-        };
+        settings.borrow_mut().set_view_defaults(ResolvedView {
+            reading_direction: ReadingDirection::Ltr,
+            spread_mode: SpreadMode::Single,
+            cover_mode: CoverMode::Standalone,
+            fit_mode: FitMode::Whole,
+        });
         parts
             .use_case
             .leave_point

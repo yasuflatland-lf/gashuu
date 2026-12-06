@@ -1,11 +1,12 @@
 use super::*;
+use gashuu_core::ResolvedView;
 use proptest::prelude::*;
 
 /// Build a Double-mode state (Standalone cover, Ltr) via `from_settings`,
 /// since the mode fields are private.
 fn double_state() -> ViewerState {
     let mut settings = Settings::default();
-    settings.set_view_defaults(gashuu_core::ResolvedView {
+    settings.set_view_defaults(ResolvedView {
         reading_direction: ReadingDirection::Ltr,
         spread_mode: SpreadMode::Double,
         cover_mode: CoverMode::Standalone,
@@ -124,7 +125,7 @@ fn with_cache_config_defaults_to_single_standalone_ltr() {
 #[test]
 fn from_settings_copies_all_modes_and_cache_config() {
     let mut settings = Settings::default();
-    settings.set_view_defaults(gashuu_core::ResolvedView {
+    settings.set_view_defaults(ResolvedView {
         reading_direction: ReadingDirection::Rtl,
         spread_mode: SpreadMode::Double,
         cover_mode: CoverMode::Paired,
@@ -204,7 +205,7 @@ proptest::proptest! {
                     (ReadingDirection::Rtl, ReadingDirection::Ltr),
                 ] {
                     let mut settings = Settings::default();
-                    settings.set_view_defaults(gashuu_core::ResolvedView {
+                    settings.set_view_defaults(ResolvedView {
                         reading_direction: direction,
                         spread_mode,
                         cover_mode,
@@ -251,7 +252,7 @@ fn toggles_are_noop_safe_with_no_folder() {
 #[test]
 fn toggle_cover_twice_returns_to_the_same_spread() {
     let mut settings = Settings::default();
-    settings.set_view_defaults(gashuu_core::ResolvedView {
+    settings.set_view_defaults(ResolvedView {
         spread_mode: SpreadMode::Double,
         cover_mode: CoverMode::Paired,
         ..Default::default()
@@ -294,7 +295,7 @@ fn status_text_double_standalone_cover_is_single_form() {
 #[test]
 fn status_text_reflects_rtl_label() {
     let mut settings = Settings::default();
-    settings.set_view_defaults(gashuu_core::ResolvedView {
+    settings.set_view_defaults(ResolvedView {
         reading_direction: ReadingDirection::Rtl,
         spread_mode: SpreadMode::Double,
         cover_mode: CoverMode::Standalone,
@@ -317,7 +318,7 @@ fn status_text_reflects_rtl_label() {
 /// Build an Auto-mode state (Standalone cover, Ltr) via `from_settings`.
 fn auto_state() -> ViewerState {
     let mut settings = Settings::default();
-    settings.set_view_defaults(gashuu_core::ResolvedView {
+    settings.set_view_defaults(ResolvedView {
         reading_direction: ReadingDirection::Ltr,
         spread_mode: SpreadMode::Auto,
         cover_mode: CoverMode::Standalone,
