@@ -16,7 +16,7 @@ use super::entry_policy::{
 use super::FileReadAt;
 use super::{PageEntry, PageSource, ReadAt, ReadAtCursor};
 use crate::error::CoreError;
-use crate::ordering::natural_cmp;
+use crate::ordering::natural_path_cmp;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -25,8 +25,7 @@ struct EntryMeta {
     /// Index into the archive's central directory for `by_index`.
     zip_index: usize,
     /// Safe display name resolved via `enclosed_name` (zip-slip rejected).
-    /// Holds the full flattened path (e.g. `sub/3.png`), which is also the
-    /// natural-sort key, so nested pages order intuitively against top-level ones.
+    /// The full path (e.g. `sub/3.png`) orders pages component by component.
     name: String,
 }
 
@@ -94,9 +93,7 @@ impl ZipSource {
                 EntryClass::Ignore => {}
             }
         }
-        // Sort by the full flattened name with natural (digit-aware) ordering so
-        // `2.png` precedes `10.png`.
-        entries.sort_by(|a, b| natural_cmp(&a.name, &b.name));
+        entries.sort_by(|a, b| natural_path_cmp(&a.name, &b.name));
         Ok(Self {
             archive,
             entries,
@@ -206,12 +203,30 @@ mod tests {
                 name: safe.to_string_lossy().into_owned(),
             });
         }
-        entries.sort_by(|a, b| natural_cmp(&a.name, &b.name));
+        entries.sort_by(|a, b| natural_path_cmp(&a.name, &b.name));
         ZipSource {
             archive,
             entries,
             skipped: 0,
         }
+    }
+
+    #[test]
+    fn zip_lists_padded_chapter_folders_contiguously() {
+        let mut expected = Vec::new();
+        image::RgbaImage::new(1, 1)
+            .write_to(&mut Cursor::new(&mut expected), image::ImageFormat::Png)
+            .unwrap();
+        let cbz = write_cbz(&[
+            ("1/c.png", tiny_png()),
+            ("01/b.png", expected.clone()),
+            ("1/a.png", tiny_png()),
+        ]);
+        let src = ZipSource::open(cbz.path()).unwrap();
+        let pages = names(&src);
+        let paths: Vec<_> = pages.iter().map(Path::new).collect();
+        assert_eq!(paths, ["01/b.png", "1/a.png", "1/c.png"].map(Path::new));
+        assert_eq!(src.read_bytes(0).unwrap(), expected);
     }
 
     #[test]
@@ -288,10 +303,10 @@ mod tests {
         ]);
         let src = ZipSource::open(cbz.path()).unwrap();
 
-        // Build the expected order by applying real `natural_cmp` to the surviving names,
+        // Build the expected order by applying real `natural_path_cmp` to the surviving names,
         // so the test pins "natural order" not a hardcoded guess about the `sub/` prefix.
         let mut expected = vec!["1.png", "2.png", "10.png", "a.jpg", "sub/3.png"];
-        expected.sort_by(|a, b| natural_cmp(a, b));
+        expected.sort_by(|a, b| natural_path_cmp(a, b));
         let expected: Vec<String> = expected.into_iter().map(String::from).collect();
 
         assert_eq!(names(&src), expected);

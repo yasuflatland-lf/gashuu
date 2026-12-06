@@ -85,7 +85,9 @@ export component ViewerWindow inherits Window {
     // back to reveal-chrome-now(). Arrow/page-turn keys call it directly instead.
     callback reveal-chrome();
     callback spread-anchored(float, float, bool, int, int, int);
-    callback page-decode-error(int);
+    // Fired once per failed spread completion: the page whose failure is shown,
+    // and the spread's leading and trailing indices (-1 = no trailing page).
+    callback page-decode-error(/* failed */ int, /* leading */ int, /* trailing */ int);
 
     in property <image> leading-page;
     in property <image> trailing-page;
