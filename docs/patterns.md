@@ -67,11 +67,11 @@ Clicking a `Button` moves focus to it; the page `FocusScope` must call `fs.focus
 
 `Settings::from_json` must reject non-object roots (`5`/`[]`/`"x"`/`true`/`null`) BEFORE `migrate()`, which indexes the `serde_json::Value` as a map and PANICS on a non-object. A panic bypasses the UI's `unwrap_or_else` recovery → startup crash on a hand-edited file. Guard with `!value.is_object()` and deserialize into `serde_json::Map` to surface a typed `Err`. **Do NOT guard with `from_value::<Settings>`** — every field is `#[serde(default)]`, so serde will deserialize a JSON array positionally and silently return defaults instead of erroring.
 
-This guard, the version resolution, and the migrate dispatch are now single-homed in `persist::parse_versioned_object(json, current, migrate)`, shared by `Settings::from_json` and `Library::from_json` so the two cannot drift; each caller keeps its own `from_value` mapping, error variant, and post-deserialize step. The guard order is unchanged: non-object root FIRST, then the version.
+`persist::decode` shares the guard, version resolution, and migration dispatch through `parse_versioned_object`. The `PersistedDocument` hooks supply the document-specific steps. `json_error` wraps JSON errors in the document's error variant, and `from_current` deserializes the current-version value and restores document invariants. The guard order is unchanged: non-object root FIRST, then the version.
 
 ### A schema `version` from the FUTURE is a hard load error — never deserialize it, never save over it
 
-`parse_versioned_object` returns `VersionedDocument::FromFuture { found }` when the stored `version` exceeds the binary's, and BOTH callers map that to `CoreError::FutureSchema { what, found, supported }` — `settings.json` and `library.json` alike. Two reasons, both silent-data-loss:
+`parse_versioned_object` returns `VersionedDocument::FromFuture { found }` when the stored `version` exceeds the binary's. `persist::decode` maps it to `CoreError::FutureSchema { what, found, supported }` in one place for both `settings.json` and `library.json`. Two reasons, both silent-data-loss:
 
 - **Never deserialize.** Every field is `#[serde(default)]`, so `serde_json::from_value` would happily drop every field this build does not know and return a plausible-looking value.
 - **Never save over.** The survivors would be re-saved. `settings.json` kept its FUTURE version label, which permanently inoculated the file against every later migration step (each fires only when `stored < target`); `library.json` was force-stamped honestly and was therefore silently DOWNGRADED instead. Neither is recoverable after the fact.

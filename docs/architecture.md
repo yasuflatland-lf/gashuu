@@ -1261,11 +1261,6 @@ vertical-only — over `struct ThumbnailItem { image, page, loaded, failed }`. #
 per-cell markup with the shared `ThumbnailCell` component (border ring / background / radius /
 loaded-loading-failed-highlighted states now live there).
 
-**`ui_marshal.rs`** provides the `EpochCounter` and `EpochGuard` used to drop superseded
-UI completions. `Epoch` fits in a positive Slint `int`, so open and add can pass it
-through their finalize callbacks. Finalize handlers reject nonpositive values and
-drain only a started, current generation.
-
 **`thumbnail_strip.rs`** owns the strip model on desktop and web. On open it creates one
 placeholder per page and requests the first 16 pages (or the whole book if shorter) via
 `BookBackend::thumbnail`.
@@ -1409,7 +1404,7 @@ the same asynchronous page decoder as strip thumbnails to decode page zero and
 passes the resulting cover to `CoverContext::store`.
 The OPFS bridge preloads cover bytes before dispatch and applies the writes and removals
 queued by the staged `ThumbStore`. A staged purge reports zero files removed
-because the OPFS bridge performs the deletion later. Reads and writes are best-effort. At startup, the
-worker uses the same `PrunePlan` as desktop to prune covers to a 64 MiB budget.
+because the OPFS bridge performs the deletion later. Reads and writes are
+best-effort. At startup, the worker uses the same `PrunePlan` as desktop to prune covers to a 64 MiB budget.
 Only successful removals count toward that budget. A `DeleteBook` request purges
 the carousel cover at `COVER_MAX_SIDE`, the same size the UI requests.

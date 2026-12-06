@@ -9,8 +9,6 @@ use std::collections::HashSet;
 #[cfg(not(target_arch = "wasm32"))]
 use std::marker::PhantomData;
 use std::rc::Rc;
-#[cfg(test)]
-use std::sync::Arc;
 
 /// Owns viewer page-decode dispatch bookkeeping.
 ///
@@ -298,6 +296,7 @@ mod tests {
     use proptest::prelude::*;
     use slint::ComponentHandle;
     use std::cell::RefCell;
+    use std::sync::Arc;
 
     fn headless_window() -> ViewerWindow {
         struct HeadlessPlatform;
