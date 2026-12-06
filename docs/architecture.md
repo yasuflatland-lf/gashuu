@@ -120,7 +120,7 @@ signatures and the RAR prefix `Rar!\x1A\x07`. Unrecognized files return `Unsuppo
 `Arc<dyn PageSource>`. It returns `FormatDisabled { kind: ArchiveKind::Rar }` for RAR.
 `probe_page_count_read_at(name, src)` and `probe_page_count_with_policy(path, policy)` share
 the check that a successfully opened book contains at least one image page. Both return
-`NonZeroUsize` or `CoreError::EmptyBook { label }`, and propagate open errors unchanged. The label
+`PageCount` or `CoreError::EmptyBook { label }`, and propagate open errors unchanged. The label
 in `EmptyBook` or `UnsupportedFormat` is the supplied name or the path's display string. See
 [ADR-0009](ADRs/0009-reject-empty-books.md) and [patterns.md](patterns.md).
 
@@ -227,7 +227,7 @@ Intentionally not `Deserialize` (that would bypass the clamp). See
 `(total, spread_mode, cover_mode, viewport_aspect, anchor)` and derives `index()` as the leading
 page of the spread containing the anchor. Jumps and successful next/previous moves set the anchor
 to the destination spread's leading page. Mode and viewport changes preserve it.
-`set_page_count(Option<NonZeroUsize>)` resets the anchor to 0.
+`set_page_count(Option<PageCount>)` resets the anchor to 0. `page_count()` returns the optional count.
 Jumps, next/previous, previews, and resume positions all use the same crate-private pairing
 functions (`spread_at`, `next_leading`, `prev_leading`, and `normalize_leading`). The crate-private
 `SpreadContext` bundles the page count, resolved layout, and cover mode for those calls. On a
@@ -356,10 +356,16 @@ The crate-private `SpreadLayout` has only `Single` and `Double` variants and is 
 `spread`/`viewport`/`view_override` import the vocabulary directly. Headless (serde only, no
 slint/tracing). `lib.rs` re-exports the public view modes from `view_modes`.
 
+### page_count
+
+`PageCount` represents a known count of at least one page. Its `last_index()` and
+`clamp_index(index)` methods bound reading positions. An empty source or an unknown
+total is `None`. The library file and worker messages keep their integer encodings.
+
 ### reading_progress
 
 `reading_progress.rs` defines the immutable, `Copy` value that each `Book` stores as
-`ReadingProgress { last_viewed, total: Option<NonZeroUsize> }`. The resume index is
+`ReadingProgress { last_viewed, total: Option<PageCount> }`. The resume index is
 normally the displayed spread's leading, but the final page INDEX when the
 displayed spread contains the final page. On reopen, the stored page selects the spread containing it under
 the current layout. A different window aspect in Auto mode or a change to inherited view
@@ -920,7 +926,7 @@ keeps the derivation table-testable without a display backend. Each row is built
 `Book::progress()`: 1-based `current = ReadingProgress::current()` (`last_viewed() + 1`, saturating)
 and `progress = ReadingProgress::fraction()` (position-normalized over `total - 1`, with `0.0`
 for an unknown total and `1.0` for a one-page total or a resume at the final page).
-`total = ReadingProgress::total() -> Option<NonZeroUsize>`. The free derivation no longer lives in `library_model`
+`total = ReadingProgress::total() -> Option<PageCount>`. The free derivation no longer lives in `library_model`
 — it is centralised in `ReadingProgress` (see core entry below). `available` is derived by an injected predicate, keeping the availability decision outside core. `bookmarked: bool` is a pure derivation computed in
 `carousel_data_for_indices`: `Some(book.id()) == library.last_opened()` — true for at most one row
 (the last-opened book); the `BookmarkRibbon` atom in `CoverCard` shows when this is `true`.
