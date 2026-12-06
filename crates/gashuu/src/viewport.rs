@@ -214,6 +214,281 @@ mod tests {
     use super::*;
     use gashuu_core::ResolvedView;
 
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
+
+        #[derive(Clone, Debug)]
+        enum Op {
+            Content(f32, f32),
+            Resize(f32, f32),
+            Wheel(f32, f32, f32),
+            Step(bool),
+            Reset,
+            Fit(FitMode),
+            CycleFit,
+            Drag(f32, f32),
+            Scroll(f32, f32),
+            Pinch(f32, f32, f32),
+        }
+
+        fn fit_modes() -> impl Strategy<Value = FitMode> {
+            prop_oneof![
+                Just(FitMode::Whole),
+                Just(FitMode::Width),
+                Just(FitMode::Actual)
+            ]
+        }
+
+        fn wheel_deltas() -> impl Strategy<Value = f32> {
+            prop_oneof![1 => Just(0.0), 8 => -5.0..5.0f32]
+        }
+
+        // Gesture and size strategies generate only finite inputs. The example
+        // tests cover invalid inputs.
+        fn operations() -> impl Strategy<Value = Op> {
+            prop_oneof![
+                (1.0..4000.0f32, 1.0..4000.0f32).prop_map(|(w, h)| Op::Content(w, h)),
+                (1.0..4000.0f32, 1.0..4000.0f32).prop_map(|(w, h)| Op::Resize(w, h)),
+                (-100.0..4100.0f32, -100.0..4100.0f32, wheel_deltas())
+                    .prop_map(|(x, y, delta)| Op::Wheel(x, y, delta)),
+                any::<bool>().prop_map(Op::Step),
+                Just(Op::Reset),
+                fit_modes().prop_map(Op::Fit),
+                Just(Op::CycleFit),
+                (-5000.0..5000.0f32, -5000.0..5000.0f32).prop_map(|(dx, dy)| Op::Drag(dx, dy)),
+                (-5000.0..5000.0f32, -5000.0..5000.0f32).prop_map(|(dx, dy)| Op::Scroll(dx, dy)),
+                (0.1..10.0f32, -100.0..4100.0f32, -100.0..4100.0f32)
+                    .prop_map(|(factor, x, y)| Op::Pinch(factor, x, y)),
+            ]
+        }
+
+        fn wheel_factor(delta: f32) -> f32 {
+            if delta > 0.0 {
+                ZOOM_STEP
+            } else if delta < 0.0 {
+                1.0 / ZOOM_STEP
+            } else {
+                1.0
+            }
+        }
+
+        impl Op {
+            /// Apply the interaction and return its requested zoom before clamping.
+            fn apply(&self, state: &mut ViewportState) -> f32 {
+                let zoom = state.zoom;
+                match *self {
+                    Self::Content(w, h) => {
+                        state.set_content(w, h);
+                        zoom
+                    }
+                    Self::Resize(w, h) => {
+                        state.resize(w, h);
+                        zoom
+                    }
+                    Self::Wheel(x, y, delta) => {
+                        state.zoom_at(x, y, delta);
+                        zoom * wheel_factor(delta)
+                    }
+                    Self::Step(zoom_in) => {
+                        state.zoom_step(zoom_in);
+                        zoom * if zoom_in { ZOOM_STEP } else { 1.0 / ZOOM_STEP }
+                    }
+                    Self::Reset => {
+                        state.reset();
+                        vp::ZOOM_MIN
+                    }
+                    Self::Fit(mode) => {
+                        state.set_fit(mode);
+                        vp::ZOOM_MIN
+                    }
+                    Self::CycleFit => {
+                        state.cycle_fit();
+                        vp::ZOOM_MIN
+                    }
+                    Self::Drag(dx, dy) => {
+                        state.begin_pan();
+                        state.pan_to(dx, dy);
+                        zoom
+                    }
+                    Self::Scroll(dx, dy) => {
+                        state.pan_by(dx, dy);
+                        zoom
+                    }
+                    Self::Pinch(factor, x, y) => {
+                        state.begin_pinch();
+                        state.pinch_to(factor, x, y);
+                        zoom * factor
+                    }
+                }
+            }
+        }
+
+        proptest! {
+            /// After each interaction, zoom is bounded and content covers or centers on each axis.
+            #[test]
+            fn prop_viewport_geometry_stays_valid(
+                start_zoom in prop_oneof![Just(vp::ZOOM_MIN), Just(vp::ZOOM_MAX), vp::ZOOM_MIN..vp::ZOOM_MAX],
+                ops in prop::collection::vec(operations(), 0..40),
+            ) {
+                let mut state = state_with(FitMode::Whole);
+                state.begin_pinch();
+                state.pinch_to(start_zoom, 100.0, 100.0);
+                for op in ops {
+                    let pan_target = match op {
+                        Op::Drag(dx, dy) | Op::Scroll(dx, dy) => Some(state.offset.offset_by(dx, dy)),
+                        _ => None,
+                    };
+                    let requested = op.apply(&mut state);
+                    prop_assert_eq!(state.zoom, requested.clamp(vp::ZOOM_MIN, vp::ZOOM_MAX), "{:?}", op);
+                    let (x, y, w, h) = state.geometry();
+                    prop_assert!([x, y, w, h].iter().all(|v| v.is_finite()));
+                    for (offset, displayed, viewport) in [
+                        (x, w, state.vp_size.width),
+                        (y, h, state.vp_size.height),
+                    ] {
+                        let edge = viewport - displayed;
+                        if displayed > viewport {
+                            prop_assert!((edge..=0.0).contains(&offset), "{:?}", op);
+                        } else {
+                            prop_assert_eq!(offset, edge * 0.5, "{:?}", op);
+                        }
+                    }
+                    prop_assert_eq!(
+                        state.offset,
+                        vp::clamp_offset(state.displayed(), state.vp_size, state.offset),
+                        "{:?}", op
+                    );
+                    if let Some(target) = pan_target {
+                        prop_assert_eq!(
+                            state.offset,
+                            vp::clamp_offset(state.displayed(), state.vp_size, target),
+                            "{:?}", op
+                        );
+                    }
+                }
+            }
+
+            /// Wheel, pinch, and keyboard zoom preserve the content point on each
+            /// unclamped axis when the requested zoom is inside the zoom limits.
+            #[test]
+            fn prop_anchored_zoom_keeps_the_content_point_under_the_anchor(
+                viewport in (1.0..4000.0f32, 1.0..4000.0f32),
+                content in (1.0..4000.0f32, 1.0..4000.0f32),
+                fit in fit_modes(),
+                zoom in vp::ZOOM_MIN..=vp::ZOOM_MAX,
+                pan in (-5000.0..5000.0f32, -5000.0..5000.0f32),
+                anchor in (0.0..=1.0f32, 0.0..=1.0f32),
+                delta in wheel_deltas(),
+                pinch in 0.1..10.0f32,
+            ) {
+                let (ax, ay) = (anchor.0 * viewport.0, anchor.1 * viewport.1);
+                let center = (viewport.0 / 2.0, viewport.1 / 2.0);
+                for (op, (ax, ay)) in [
+                    (Op::Wheel(ax, ay, delta), (ax, ay)),
+                    (Op::Pinch(pinch, ax, ay), (ax, ay)),
+                    (Op::Step(true), center),
+                    (Op::Step(false), center),
+                ] {
+                    let mut state = state_with(fit);
+                    state.resize(viewport.0, viewport.1);
+                    state.set_content(content.0, content.1);
+                    state.begin_pinch();
+                    state.pinch_to(zoom, ax, ay);
+                    state.pan_by(pan.0, pan.1);
+
+                    let before = state.offset;
+                    let old_scale = f64::from(state.scale());
+                    let fit_scale = state.fit();
+                    let requested = op.apply(&mut state);
+                    prop_assert_eq!(state.scale(), fit_scale * requested.clamp(vp::ZOOM_MIN, vp::ZOOM_MAX));
+                    if requested <= vp::ZOOM_MIN || requested >= vp::ZOOM_MAX {
+                        continue;
+                    }
+
+                    let new_scale = f64::from(state.scale());
+                    let (x, y, w, h) = state.geometry();
+                    for (anchor, old_offset, new_offset, displayed, viewport) in [
+                        (ax, before.x, x, w, viewport.0),
+                        (ay, before.y, y, h, viewport.1),
+                    ] {
+                        let anchor = f64::from(anchor);
+                        let point_before = (anchor - f64::from(old_offset)) / old_scale;
+                        // Project the original point independently of the offset returned
+                        // by the operation, so a broken anchor correction cannot skip the check.
+                        let ideal_offset = anchor - point_before * new_scale;
+                        if displayed > viewport && (f64::from(viewport - displayed)..=0.0).contains(&ideal_offset) {
+                            let point_after = (anchor - f64::from(new_offset)) / new_scale;
+                            prop_assert!((point_before - point_after).abs() < 1e-2,
+                                "{:?}: content point moved from {} to {}", op, point_before, point_after);
+                        }
+                    }
+                }
+            }
+
+            /// Drag deltas remain relative to the press. Each scroll event adds
+            /// its delta and clamps the result. On each axis that never clamps,
+            /// the sequence matches a single scroll by the sum of the raw deltas.
+            #[test]
+            fn prop_pan_to_is_absolute_from_the_press_and_pan_by_accumulates(
+                viewport in (1..4000u16, 1..4000u16),
+                content in (1..4000u16, 1..4000u16),
+                deltas in prop::collection::vec(
+                    prop_oneof![(-20..20i16, -20..20i16), (-5000..5000i16, -5000..5000i16)],
+                    2..20,
+                ),
+            ) {
+                // Actual fit and integral dimensions/deltas keep the sums exact,
+                // including the half-pixel offsets from centering odd sizes.
+                let fitted = || {
+                    let mut state = state_with(FitMode::Actual);
+                    state.resize(f32::from(viewport.0), f32::from(viewport.1));
+                    state.set_content(f32::from(content.0), f32::from(content.1));
+                    state
+                };
+                let mut drag = fitted();
+                let mut last_drag = fitted();
+                drag.begin_pan();
+                last_drag.begin_pan();
+                let mut scroll = fitted();
+                let mut summed_scroll = fitted();
+                let start = scroll.offset;
+                let displayed = scroll.displayed();
+                let mut expected_scroll = start;
+                let (mut sum_dx, mut sum_dy) = (0.0, 0.0);
+                let (mut clamped_x, mut clamped_y) = (false, false);
+                for &(dx, dy) in &deltas {
+                    let (dx, dy) = (f32::from(dx), f32::from(dy));
+                    drag.pan_to(dx, dy);
+                    let drag_target = ViewPoint::new(start.x + dx, start.y + dy);
+                    let expected_drag = vp::clamp_offset(displayed, drag.vp_size, drag_target);
+                    prop_assert_eq!(drag.offset, expected_drag);
+
+                    scroll.pan_by(dx, dy);
+                    let scroll_target = ViewPoint::new(expected_scroll.x + dx, expected_scroll.y + dy);
+                    expected_scroll = vp::clamp_offset(displayed, scroll.vp_size, scroll_target);
+                    clamped_x |= expected_scroll.x != scroll_target.x;
+                    clamped_y |= expected_scroll.y != scroll_target.y;
+                    sum_dx += dx;
+                    sum_dy += dy;
+                    prop_assert_eq!(scroll.offset, expected_scroll);
+                }
+
+                let &(last_dx, last_dy) = deltas.last().expect("at least two drag deltas");
+                last_drag.pan_to(f32::from(last_dx), f32::from(last_dy));
+                prop_assert_eq!(drag.geometry(), last_drag.geometry());
+
+                summed_scroll.pan_by(sum_dx, sum_dy);
+                if !clamped_x {
+                    prop_assert_eq!(scroll.offset.x, summed_scroll.offset.x);
+                }
+                if !clamped_y {
+                    prop_assert_eq!(scroll.offset.y, summed_scroll.offset.y);
+                }
+            }
+        }
+    }
+
     /// Float comparison tolerance for geometry assertions.
     fn approx(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-3
@@ -250,13 +525,6 @@ mod tests {
         s.resize(200.0, 200.0);
         s.set_content(600.0, 600.0);
         s
-    }
-
-    /// The content point under a viewport anchor: `(anchor - offset) / scale`.
-    fn content_point_under(s: &ViewportState, ax: f32, ay: f32) -> (f32, f32) {
-        let (ox, oy, _, _) = s.geometry();
-        let scale = s.scale();
-        ((ax - ox) / scale, (ay - oy) / scale)
     }
 
     // ---- from_settings -----------------------------------------------------
@@ -314,90 +582,7 @@ mod tests {
         assert_eq!(state.geometry(), (0.0, 0.0, 400.0, 300.0));
     }
 
-    #[test]
-    fn resize_reclamps_offset_into_range() {
-        // Square content keeps both axes overflowing as the viewport shrinks; a
-        // non-square page could start fitting on one axis and trip the centering branch.
-        let mut s = square_state();
-        // Zoom in so the content overflows and the offset is meaningful.
-        s.zoom_step(true);
-        s.zoom_step(true);
-        // Drag the content far past the edge, then shrink the viewport: the
-        // offset must be re-clamped into the new (still-overflowing) valid range.
-        s.begin_pan();
-        s.pan_to(-9999.0, -9999.0);
-        s.resize(100.0, 100.0);
-        let ViewSize {
-            width: dw,
-            height: dh,
-        } = s.displayed();
-        assert!(dw > 100.0 && dh > 100.0, "both axes must still overflow");
-        let (ox, oy, _, _) = s.geometry();
-        // Overflowing axes clamp into [vp - disp, 0].
-        let lo_x = 100.0_f32 - dw;
-        let lo_y = 100.0_f32 - dh;
-        assert!(ox >= lo_x - 1e-3 && ox <= 1e-3, "x out of range: {ox}");
-        assert!(oy >= lo_y - 1e-3 && oy <= 1e-3, "y out of range: {oy}");
-    }
-
     // ---- zoom_step / zoom_at -----------------------------------------------
-
-    #[test]
-    fn zoom_step_in_increases_scale_and_keeps_center_point() {
-        let mut s = state_with(FitMode::Whole);
-        let scale_before = s.scale();
-        let (cx, cy) = (s.vp_size.width / 2.0, s.vp_size.height / 2.0);
-        let point_before = content_point_under(&s, cx, cy);
-        s.zoom_step(true);
-        let scale_after = s.scale();
-        assert!(scale_after > scale_before, "zoom-in must increase scale");
-        let point_after = content_point_under(&s, cx, cy);
-        assert!(
-            approx(point_before.0, point_after.0) && approx(point_before.1, point_after.1),
-            "center content point must stay put: {point_before:?} vs {point_after:?}"
-        );
-    }
-
-    #[test]
-    fn zoom_at_cursor_keeps_anchored_point_and_increases_scale() {
-        // Square content that overflows both axes once zoomed, so the clamp's
-        // centering branch never overrides the anchored offset on either axis.
-        let mut s = square_state();
-        // Zoom in first so the content already overflows before the anchored step.
-        s.zoom_step(true);
-        s.zoom_step(true);
-        // Anchor at an off-center cursor position.
-        let (ax, ay) = (160.0, 40.0);
-        let scale_before = s.scale();
-        let point_before = content_point_under(&s, ax, ay);
-        s.zoom_at(ax, ay, 1.0);
-        assert!(s.scale() > scale_before, "zoom-in must increase scale");
-        let point_after = content_point_under(&s, ax, ay);
-        assert!(
-            approx(point_before.0, point_after.0) && approx(point_before.1, point_after.1),
-            "cursor content point must stay put: {point_before:?} vs {point_after:?}"
-        );
-    }
-
-    #[test]
-    fn zoom_clamps_at_max_after_many_steps() {
-        let mut s = state_with(FitMode::Whole);
-        for _ in 0..100 {
-            s.zoom_step(true);
-        }
-        assert!(approx(s.zoom, vp::ZOOM_MAX), "zoom must clamp to ZOOM_MAX");
-    }
-
-    #[test]
-    fn zoom_clamps_at_min_after_many_steps_out() {
-        let mut s = state_with(FitMode::Whole);
-        s.zoom_step(true);
-        s.zoom_step(true);
-        for _ in 0..100 {
-            s.zoom_step(false);
-        }
-        assert!(approx(s.zoom, vp::ZOOM_MIN), "zoom must clamp to ZOOM_MIN");
-    }
 
     #[test]
     fn zoom_at_zero_delta_is_noop() {
@@ -408,45 +593,6 @@ mod tests {
         assert!(approx(s.zoom, zoom_before));
         let after = s.geometry();
         assert!(approx(before.0, after.0) && approx(before.1, after.1));
-    }
-
-    // ---- pan_to ------------------------------------------------------------
-
-    #[test]
-    fn pan_to_is_relative_to_press_point_no_drift() {
-        let mut s = state_with(FitMode::Whole);
-        // Zoom in so the content overflows the viewport and panning has room.
-        s.zoom_step(true);
-        s.zoom_step(true);
-        s.begin_pan();
-        s.pan_to(-10.0, -5.0);
-        let first = s.offset;
-        // Calling again with the SAME total delta must land on the same offset
-        // (absolute-from-press, not cumulative).
-        s.pan_to(-10.0, -5.0);
-        let second = s.offset;
-        assert!(
-            approx(first.x, second.x) && approx(first.y, second.y),
-            "pan_to must be absolute from the press point (no drift): {first:?} vs {second:?}"
-        );
-    }
-
-    #[test]
-    fn pan_to_on_fitting_content_stays_centered_regardless_of_delta() {
-        // 400x300 in 200x200 (Whole) -> displayed 200x150; both axes fit, so
-        // clamp_offset takes the centering branch and overrides any pan delta.
-        let mut s = state_with(FitMode::Whole);
-        s.begin_pan();
-        s.pan_to(500.0, -500.0);
-        let ViewPoint { x: ox, y: oy } = s.offset;
-        assert!(
-            approx(ox, 0.0),
-            "x stays centered (200-200)/2 = 0, got {ox}"
-        );
-        assert!(
-            approx(oy, 25.0),
-            "y stays centered (200-150)/2 = 25, got {oy}"
-        );
     }
 
     #[test]
@@ -482,96 +628,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn pan_to_clamps_at_boundary() {
-        // Square content overflowing both axes -> both clamp (never center).
-        let mut s = square_state();
-        s.zoom_step(true);
-        s.zoom_step(true);
-        let ViewSize {
-            width: dw,
-            height: dh,
-        } = s.displayed();
-        assert!(
-            dw > s.vp_size.width && dh > s.vp_size.height,
-            "both axes must overflow"
-        );
-        s.begin_pan();
-        // Drag far past the left/top edge: offset clamps to the low bound
-        // (vp - disp) on each overflowing axis.
-        s.pan_to(-100000.0, -100000.0);
-        let ViewPoint { x: ox, y: oy } = s.offset;
-        let lo_x = s.vp_size.width - dw;
-        let lo_y = s.vp_size.height - dh;
-        assert!(
-            approx(ox, lo_x),
-            "x must clamp to low bound {lo_x}, got {ox}"
-        );
-        assert!(
-            approx(oy, lo_y),
-            "y must clamp to low bound {lo_y}, got {oy}"
-        );
-
-        // And the opposite edge clamps to the high bound 0 on both axes.
-        s.begin_pan();
-        s.pan_to(100000.0, 100000.0);
-        let ViewPoint { x: ox2, y: oy2 } = s.offset;
-        assert!(approx(ox2, 0.0), "x must clamp to high bound 0, got {ox2}");
-        assert!(approx(oy2, 0.0), "y must clamp to high bound 0, got {oy2}");
-    }
-
-    // ---- pan_by ------------------------------------------------------------
-
-    #[test]
-    fn pan_by_accumulates_incrementally() {
-        let mut s = square_state();
-        s.zoom_step(true);
-        s.zoom_step(true);
-        // Overflow range per axis is [vp - disp, 0]; step twice by a small delta
-        // that stays inside the range to observe accumulation, not clamping.
-        let start = s.offset;
-        s.pan_by(-10.0, -10.0);
-        let first = s.offset;
-        assert!(
-            approx(first.x, start.x - 10.0) && approx(first.y, start.y - 10.0),
-            "first pan_by must move offset by (-10,-10): {start:?} -> {first:?}"
-        );
-        s.pan_by(-10.0, -10.0);
-        let second = s.offset;
-        assert!(
-            approx(second.x, first.x - 10.0) && approx(second.y, first.y - 10.0),
-            "pan_by must accumulate onto the live offset (not absolute): {first:?} -> {second:?}"
-        );
-    }
-
-    #[test]
-    fn pan_by_clamps_at_boundary() {
-        let mut s = square_state();
-        s.zoom_step(true);
-        s.zoom_step(true);
-        let ViewSize {
-            width: dw,
-            height: dh,
-        } = s.displayed();
-        s.pan_by(-100000.0, -100000.0);
-        let ViewPoint { x: ox, y: oy } = s.offset;
-        let lo_x = s.vp_size.width - dw;
-        let lo_y = s.vp_size.height - dh;
-        assert!(approx(ox, lo_x), "x clamps to low bound {lo_x}, got {ox}");
-        assert!(approx(oy, lo_y), "y clamps to low bound {lo_y}, got {oy}");
-    }
-
-    #[test]
-    fn pan_by_on_fitting_content_stays_centered() {
-        // 400x300 in 200x200 (Whole) -> displayed 200x150, both axes fit, so
-        // clamp_offset takes the centering branch and overrides any pan delta.
-        let mut s = state_with(FitMode::Whole);
-        s.pan_by(500.0, -500.0);
-        let ViewPoint { x: ox, y: oy } = s.offset;
-        assert!(approx(ox, 0.0), "x stays centered 0, got {ox}");
-        assert!(approx(oy, 25.0), "y stays centered 25, got {oy}");
-    }
-
     // ---- Width fit vertical overflow ---------------------------------------
 
     /// A tall page under Width fit: 200x600 content in a 200x200 viewport. Width
@@ -601,29 +657,6 @@ mod tests {
         // y overflows (600 > 200): centered_offset gives (200-600)/2 = -200, which
         // is inside [-400, 0] so clamp keeps it.
         assert!(approx(oy, -200.0));
-    }
-
-    #[test]
-    fn width_fit_tall_page_pan_clamps_to_both_vertical_edges() {
-        let mut s = tall_width_state();
-        // pan_origin = current offset (0, -200). The valid y range is [-400, 0].
-        // A large DOWNWARD drag is positive total_dy: -200 + big > 0 -> high bound 0.
-        s.begin_pan();
-        s.pan_to(0.0, 100000.0);
-        let (_, oy_down, _, _) = s.geometry();
-        assert!(
-            approx(oy_down, 0.0),
-            "downward (positive dy) drag clamps y to high bound 0, got {oy_down}"
-        );
-
-        // A large UPWARD drag is negative total_dy: -200 - big < -400 -> low bound.
-        s.begin_pan();
-        s.pan_to(0.0, -100000.0);
-        let (_, oy_up, _, _) = s.geometry();
-        assert!(
-            approx(oy_up, -400.0),
-            "upward (negative dy) drag clamps y to low bound -400, got {oy_up}"
-        );
     }
 
     // ---- reset -------------------------------------------------------------
@@ -687,50 +720,6 @@ mod tests {
     }
 
     // ---- begin_pinch / pinch_to --------------------------------------------
-
-    #[test]
-    fn pinch_to_keeps_anchored_point_and_scales() {
-        // Square content overflows both axes once zoomed, so the clamp's
-        // centering branch never overrides the anchored offset.
-        let mut s = square_state();
-        s.zoom_step(true);
-        s.zoom_step(true);
-        let (ax, ay) = (160.0, 40.0);
-        let scale_before = s.scale();
-        let point_before = content_point_under(&s, ax, ay);
-        s.begin_pinch();
-        s.pinch_to(1.3, ax, ay);
-        assert!(s.scale() > scale_before, "pinch in must increase scale");
-        let point_after = content_point_under(&s, ax, ay);
-        assert!(
-            approx(point_before.0, point_after.0) && approx(point_before.1, point_after.1),
-            "anchor content point must stay put: {point_before:?} vs {point_after:?}"
-        );
-    }
-
-    #[test]
-    fn pinch_to_clamps_at_max() {
-        let mut s = square_state();
-        s.begin_pinch();
-        s.pinch_to(1000.0, 100.0, 100.0);
-        assert!(
-            approx(s.zoom, vp::ZOOM_MAX),
-            "pinch in must clamp to ZOOM_MAX"
-        );
-    }
-
-    #[test]
-    fn pinch_to_clamps_at_min() {
-        let mut s = square_state();
-        s.zoom_step(true);
-        s.zoom_step(true);
-        s.begin_pinch();
-        s.pinch_to(0.0001, 100.0, 100.0);
-        assert!(
-            approx(s.zoom, vp::ZOOM_MIN),
-            "pinch out must clamp to ZOOM_MIN"
-        );
-    }
 
     #[test]
     fn pinch_to_is_relative_to_origin_snapshot_not_cumulative() {

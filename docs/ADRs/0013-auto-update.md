@@ -55,10 +55,9 @@ action**: self-replace on the two safe forms, a reliable guided/manual path ever
    automatic check to once per 24h (`CHECK_INTERVAL_SECS = 24 * 60 * 60`), and only if
    `Settings.auto_update_check` is enabled. A manual "Check for updates now" button in the Settings
    dialog's About section bypasses both the toggle and the throttle (`force = true`).
-2. **Detection is pure core logic.** `gashuu_core::update::version::is_update_available(current,
-   latest)` parses both strings as semver (tolerating a leading `v`/`V`), returns
-   `latest > current`; `should_notify` additionally suppresses a version the user chose to skip
-   (`Settings.skipped_version`). `release::parse_latest_release` parses the GitHub
+2. **Detection is pure core logic.** `gashuu_core::update::version::should_notify(current,
+   latest, skipped)` parses both versions as semver, tolerating a leading `v` or `V`.
+   It returns true when `latest > current` unless `latest` matches `Settings.skipped_version`. `release::parse_latest_release` parses the GitHub
    `releases/latest` JSON payload into a `ReleaseInfo { tag, version, html_url, body, assets }`.
    `releases/latest` (used, not `releases`) automatically excludes prereleases and drafts.
 3. **Notification is a modal, not a passive badge.** `UpdateAvailableDialog.slint` (`GlassModal`-based,

@@ -76,55 +76,60 @@ mod tests {
     use proptest::prelude::*;
     use std::collections::BTreeSet;
 
-    proptest! {
-        #[test]
-        fn visible_selection_matches_set_operations_across_a_query_pivot(
-            selected in proptest::collection::btree_set(0usize..10, 0..=10),
-            before in proptest::collection::btree_set(0usize..10, 0..=10),
-            after in proptest::collection::btree_set(0usize..10, 0..=10),
-        ) {
-            let ids: Vec<_> = (0..10).map(|i| BookId::new(format!("/manga/{i}.cbz"))).collect();
-            let mut library = Library::new();
-            library.add_many(ids.iter().map(|id| (id.clone(), id.to_string())).collect());
-            let to_ids = |members: &BTreeSet<usize>| {
-                members.iter().map(|&i| ids[i].clone()).collect::<BTreeSet<_>>()
-            };
-            let mut selection = LibrarySelectionState::default();
-            let mut expected = to_ids(&selected);
-            for id in &expected {
-                selection.insert(id.clone());
-            }
+    mod props {
+        use super::*;
 
-            let mut search = LibrarySearchState::default();
-            for (membership, select) in [(&before, true), (&after, false)] {
-                let visible = to_ids(membership);
-                search.set_query("matches no book".into(), &library);
-                search.force_visible(visible.iter().cloned(), &library);
-                let expected_all = !visible.is_empty() && visible.is_subset(&expected);
-                prop_assert_eq!(all_visible_selected(&selection, &search, &library), expected_all);
-                prop_assert_eq!(
-                    visible_selected_count(&selection, &search, &library),
-                    expected.intersection(&visible).count()
-                );
-
-                if select {
-                    select_visible(&mut selection, &search, &library);
-                    expected.extend(visible.iter().cloned());
-                } else {
-                    deselect_visible(&mut selection, &search, &library);
-                    expected.retain(|id| !visible.contains(id));
+        proptest! {
+            /// Selecting and deselecting visible books follows set union and difference across queries.
+            #[test]
+            fn prop_visible_selection_matches_set_operations_across_a_query_pivot(
+                selected in proptest::collection::btree_set(0usize..10, 0..=10),
+                before in proptest::collection::btree_set(0usize..10, 0..=10),
+                after in proptest::collection::btree_set(0usize..10, 0..=10),
+            ) {
+                let ids: Vec<_> = (0..10).map(|i| BookId::new(format!("/manga/{i}.cbz"))).collect();
+                let mut library = Library::new();
+                library.add_many(ids.iter().map(|id| (id.clone(), id.to_string())).collect());
+                let to_ids = |members: &BTreeSet<usize>| {
+                    members.iter().map(|&i| ids[i].clone()).collect::<BTreeSet<_>>()
+                };
+                let mut selection = LibrarySelectionState::default();
+                let mut expected = to_ids(&selected);
+                for id in &expected {
+                    selection.insert(id.clone());
                 }
 
-                let actual: BTreeSet<_> = selection.selected().cloned().collect();
-                prop_assert_eq!(&actual, &expected);
-                prop_assert_eq!(
-                    all_visible_selected(&selection, &search, &library),
-                    !visible.is_empty() && visible.is_subset(&expected)
-                );
-                prop_assert_eq!(
-                    visible_selected_count(&selection, &search, &library),
-                    expected.intersection(&visible).count()
-                );
+                let mut search = LibrarySearchState::default();
+                for (membership, select) in [(&before, true), (&after, false)] {
+                    let visible = to_ids(membership);
+                    search.set_query("matches no book".into(), &library);
+                    search.force_visible(visible.iter().cloned(), &library);
+                    let expected_all = !visible.is_empty() && visible.is_subset(&expected);
+                    prop_assert_eq!(all_visible_selected(&selection, &search, &library), expected_all);
+                    prop_assert_eq!(
+                        visible_selected_count(&selection, &search, &library),
+                        expected.intersection(&visible).count()
+                    );
+
+                    if select {
+                        select_visible(&mut selection, &search, &library);
+                        expected.extend(visible.iter().cloned());
+                    } else {
+                        deselect_visible(&mut selection, &search, &library);
+                        expected.retain(|id| !visible.contains(id));
+                    }
+
+                    let actual: BTreeSet<_> = selection.selected().cloned().collect();
+                    prop_assert_eq!(&actual, &expected);
+                    prop_assert_eq!(
+                        all_visible_selected(&selection, &search, &library),
+                        !visible.is_empty() && visible.is_subset(&expected)
+                    );
+                    prop_assert_eq!(
+                        visible_selected_count(&selection, &search, &library),
+                        expected.intersection(&visible).count()
+                    );
+                }
             }
         }
     }

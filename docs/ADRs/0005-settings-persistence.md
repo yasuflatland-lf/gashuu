@@ -154,7 +154,7 @@ remaining migrations and reports future-schema errors. Both documents retain the
 The desktop `platform_dirs` module resolves the config, data and cache directories. Both document
 schemas remain at version 1, with the same JSON shape, file locations and startup recovery policy.
 
-## Amendment 2026-12-06 — remove unused keyboard bindings
+## Amendment 2026-12-06: remove unused keyboard bindings
 
 Settings ignore unknown keys on load. A version 1 file containing the former `key_bindings`
 field still loads, and startup repair rewrites it once in canonical form without that field.
