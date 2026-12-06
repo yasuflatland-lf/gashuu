@@ -397,15 +397,13 @@ fn normalize_stores_the_sanitized_window_geometry() {
         (Some(sane), Some(sane)),
     ] {
         let mut document = serde_json::json!({"version": 1});
-        if let Some(Rect {
-            width,
-            height,
-            x,
-            y,
-        }) = window
-        {
-            document["window"] =
-                serde_json::json!({"width": width, "height": height, "x": x, "y": y});
+        if let Some(frame) = window {
+            document["window"] = serde_json::json!({
+                "width": frame.width,
+                "height": frame.height,
+                "x": frame.x,
+                "y": frame.y,
+            });
         }
         let settings = Settings::from_json(&document.to_string()).unwrap();
         assert_eq!(settings.window(), window.and_then(WindowGeometry::new));

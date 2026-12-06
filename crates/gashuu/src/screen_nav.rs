@@ -65,7 +65,7 @@ mod tests {
 
     #[test]
     fn screen_nav_round_trip_syncs_the_screen_property() {
-        let ui = crate::cover_loader::test_window();
+        let ui = crate::test_support::headless_window();
         let nav = Rc::new(RefCell::new(NavState::new()));
         let carousel = CarouselRefresh {
             library: Rc::new(RefCell::new(Library::new())),

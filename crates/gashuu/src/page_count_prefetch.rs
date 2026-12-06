@@ -91,20 +91,3 @@ impl PageCountPrefetch {
         self.apply(library, library_store);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn record_count_queues_nonzero_count() {
-        let pending = PageCountPrefetch::new().queue();
-        let id = BookId::new("book.cbz");
-        let count = PageCount::new(7).unwrap();
-        PageCountPrefetch::queue_count(&pending, id.clone(), count);
-        let records = pending.lock().unwrap();
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].id, id);
-        assert_eq!(records[0].count, count);
-    }
-}

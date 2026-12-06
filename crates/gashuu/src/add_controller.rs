@@ -71,17 +71,6 @@ impl ProbeKind {
     }
 }
 
-// The apply-half tests construct outcomes from real filesystem fixtures.
-#[cfg(test)]
-pub(crate) fn probe_path(index: usize, path: PathBuf, policy: ArchivePolicy) -> ProbeOutcome {
-    let result = location::probe_page_count(&path, policy).map_err(|e| BackendError::from_core(&e));
-    ProbeOutcome {
-        index,
-        subject: ProbeSubject::Path(path),
-        kind: ProbeKind::from_probe(result),
-    }
-}
-
 /// Completed fraction of a bulk add for the progress bar fill, in `[0.0, 1.0]`.
 /// Returns `0.0` for an empty batch (no divide-by-zero) and clamps so a stray
 /// over-count never overfills the bar. Pure so the mapping is unit-testable
@@ -367,7 +356,7 @@ mod tests {
 
     #[test]
     fn add_start_probes_every_path_once_and_finalizes_after_last() {
-        let ui = crate::cover_loader::test_window();
+        let ui = crate::test_support::headless_window();
         let fake = FakeBackend::new();
         let controller = AddController::new(fake.clone());
         let ticks = Rc::new(RefCell::new(Vec::new()));
@@ -411,7 +400,7 @@ mod tests {
 
     #[test]
     fn add_superseded_batch_probe_completions_are_ignored() {
-        let ui = crate::cover_loader::test_window();
+        let ui = crate::test_support::headless_window();
         let fake = FakeBackend::new();
         let controller = AddController::new(fake.clone());
         let ticks = Rc::new(RefCell::new(Vec::new()));
@@ -461,7 +450,7 @@ mod tests {
     #[test]
     fn add_non_utf8_path_is_unreadable_without_dispatch() {
         use std::os::unix::ffi::OsStrExt;
-        let ui = crate::cover_loader::test_window();
+        let ui = crate::test_support::headless_window();
         let fake = FakeBackend::new();
         let controller = AddController::new(fake.clone());
         let path = PathBuf::from(std::ffi::OsStr::from_bytes(&[255]));
@@ -546,5 +535,5 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "add_import_tests.rs"]
+#[path = "add_controller/import_tests.rs"]
 mod import_tests;

@@ -287,6 +287,17 @@ fn stage_view_override_write_back(
     library.borrow_mut().set_overrides(&id, overrides);
 }
 
+/// The stored resume position of `id`. Panics if the book is missing from the shelf,
+/// so a test cannot read 0 for a book that vanished.
+#[cfg(test)]
+pub(crate) fn stored_resume(library: &Library, id: &BookId) -> usize {
+    library
+        .book(id)
+        .expect("book must still be on the shelf")
+        .progress()
+        .last_viewed()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -393,14 +404,7 @@ mod tests {
         *f.library.borrow_mut() = Library::from_json(&before).unwrap();
         assert_eq!(suspend, f.persist(ViewModeRoute::AppExit));
         assert_eq!(settings, f.settings.borrow().view_defaults());
-        assert_eq!(
-            f.library
-                .borrow()
-                .book(&f.book_id)
-                .map(|b| b.progress().last_viewed())
-                .unwrap_or(0),
-            7
-        );
+        assert_eq!(stored_resume(&f.library.borrow(), &f.book_id), 7);
     }
 
     fn assert_suspend_dialog(scope: DialogScope) {
@@ -414,13 +418,7 @@ mod tests {
         let runtime = f.runtime.current();
         let saved = f.persist(ViewModeRoute::Suspend);
         let saved = Library::from_json(&saved).unwrap();
-        assert_eq!(
-            saved
-                .book(&f.book_id)
-                .map(|b| b.progress().last_viewed())
-                .unwrap_or(0),
-            7
-        );
+        assert_eq!(stored_resume(&saved, &f.book_id), 7);
         assert_eq!(saved.overrides_for(&f.book_id), overrides);
         assert_eq!(f.settings.borrow().view_defaults(), settings);
         assert_eq!(f.session.borrow().scope(), Some(scope));
@@ -450,14 +448,7 @@ mod tests {
         f.persist(ViewModeRoute::DialogClosedOnLibrary);
         let overrides = f.library.borrow().overrides_for(&f.book_id);
         let settings = f.settings.borrow().view_defaults();
-        assert_eq!(
-            f.library
-                .borrow()
-                .book(&f.book_id)
-                .map(|b| b.progress().last_viewed())
-                .unwrap_or(0),
-            7
-        );
+        assert_eq!(stored_resume(&f.library.borrow(), &f.book_id), 7);
         *f.library.borrow_mut() = Library::from_json(&initial).unwrap();
         *f.settings.borrow_mut() = Settings::default();
         f.open_dialog(DialogScope::Library);
@@ -466,14 +457,7 @@ mod tests {
         f.persist(ViewModeRoute::DialogClosedOnLibrary);
         assert_eq!(f.library.borrow().overrides_for(&f.book_id), overrides);
         assert_eq!(f.settings.borrow().view_defaults(), settings);
-        assert_eq!(
-            f.library
-                .borrow()
-                .book(&f.book_id)
-                .map(|b| b.progress().last_viewed())
-                .unwrap_or(0),
-            0
-        );
+        assert_eq!(stored_resume(&f.library.borrow(), &f.book_id), 0);
     }
 
     #[test]
@@ -620,14 +604,7 @@ mod tests {
 
         stage_position_write_back(&state, &library);
 
-        assert_eq!(
-            library
-                .borrow()
-                .book(&canonical)
-                .map(|b| b.progress().last_viewed())
-                .unwrap_or(0),
-            9
-        );
+        assert_eq!(stored_resume(&library.borrow(), &canonical), 9);
     }
 
     // ---- view_override_to_write_back (per-book overrides) ------------------
@@ -1326,10 +1303,7 @@ mod tests {
                             | ViewModeRoute::AppExit
                     );
                     assert_eq!(
-                        library
-                            .book(&canonical)
-                            .map(|b| b.progress().last_viewed())
-                            .unwrap_or(0),
+                        stored_resume(&library, &canonical),
                         if writes_position { 2 } else { 0 },
                         "{route:?}: position sink"
                     );

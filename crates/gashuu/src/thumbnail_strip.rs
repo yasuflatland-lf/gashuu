@@ -210,26 +210,10 @@ impl ThumbnailController {
 #[cfg(test)]
 mod tests {
     use super::*;
-
     use crate::backend::fake::{Call, FakeBackend};
     use crate::backend::BackendError;
+    use crate::test_support::headless_window;
     use std::sync::Arc;
-
-    fn headless_window() -> ViewerWindow {
-        struct HeadlessPlatform;
-        impl slint::platform::Platform for HeadlessPlatform {
-            fn create_window_adapter(
-                &self,
-            ) -> Result<Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
-                use slint::platform::software_renderer::{
-                    MinimalSoftwareWindow, RepaintBufferType,
-                };
-                Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
-            }
-        }
-        slint::platform::set_platform(Box::new(HeadlessPlatform)).unwrap();
-        ViewerWindow::new().unwrap()
-    }
 
     #[test]
     fn clear_drops_rows_and_ignores_late_thumbnails() {

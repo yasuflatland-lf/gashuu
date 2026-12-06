@@ -297,6 +297,7 @@ mod tests {
     use crate::{
         backend::fake::{Call, FakeBackend},
         cover_loader,
+        test_support::headless_window,
     };
     use gashuu_core::{Language, Library, Settings};
 
@@ -312,7 +313,7 @@ mod tests {
     }
 
     fn fixture() -> (ViewerWindow, ViewerPresenter, Rc<FakeBackend>) {
-        let ui = cover_loader::test_window();
+        let ui = headless_window();
         let backend = FakeBackend::new();
         let viewer = presenter(Rc::new(PageController::new(backend.clone())));
         (ui, viewer, backend)
@@ -402,7 +403,7 @@ mod tests {
     #[test]
     fn closing_the_open_book_clears_the_viewer() {
         use slint::Model;
-        let ui = cover_loader::test_window();
+        let ui = headless_window();
         let (pages, strip) = populated_viewer(&ui);
         let viewer = presenter(pages.clone());
         ui.set_status_text("Library notice".into());
@@ -427,7 +428,7 @@ mod tests {
     #[test]
     fn empty_book_rejection_clears_the_previous_books_viewer() {
         use slint::Model;
-        let ui = cover_loader::test_window();
+        let ui = headless_window();
         let (pages, strip) = populated_viewer(&ui);
         let settings = Rc::new(RefCell::new(Settings::default()));
         let deps = CarouselRefresh {

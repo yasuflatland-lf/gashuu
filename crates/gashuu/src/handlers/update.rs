@@ -482,7 +482,7 @@ fn downloads_dir() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cover_loader::test_window;
+    use crate::test_support::headless_window;
     use CheckRequest::{Automatic, Manual};
 
     const NEWER: &str = "9999.0.0";
@@ -506,7 +506,7 @@ mod tests {
 
     #[test]
     fn fd03_second_check_result_during_download_keeps_the_dialog_committed() {
-        let ui = test_window();
+        let ui = headless_window();
         start_download(&ui);
         apply_check_result(&ui, Manual, Some(release(NEWER)), None);
         assert!(ui.get_update_in_progress());
@@ -523,7 +523,7 @@ mod tests {
 
     #[test]
     fn fd04_later_stays_blocked_after_a_late_check_result() {
-        let ui = test_window();
+        let ui = headless_window();
         start_download(&ui);
         apply_check_result(&ui, Manual, Some(release(NEWER)), None);
         for action in [UpdateDialogAction::Later, UpdateDialogAction::Skip] {
@@ -533,7 +533,7 @@ mod tests {
 
     #[test]
     fn late_check_result_does_not_replace_the_stashed_release() {
-        let ui = test_window();
+        let ui = headless_window();
         start_download(&ui);
         apply_check_result(&ui, Automatic, Some(release("9999.1.0")), None);
         assert_eq!(latest_release().unwrap().version, NEWER);
@@ -560,7 +560,7 @@ mod tests {
 
     #[test]
     fn manual_result_ignores_the_skipped_version() {
-        let ui = test_window();
+        let ui = headless_window();
         apply_check_result(&ui, Automatic, Some(release(NEWER)), Some(NEWER));
         assert!(!ui.get_show_update_available());
         apply_check_result(&ui, Manual, Some(release(NEWER)), Some(NEWER));
@@ -569,7 +569,7 @@ mod tests {
 
     #[test]
     fn manual_result_on_the_latest_version_reports_into_settings() {
-        let ui = test_window();
+        let ui = headless_window();
         apply_check_result(&ui, Manual, Some(release(CURRENT_VERSION)), None);
         assert_eq!(
             ui.get_settings_update_status(),
@@ -580,7 +580,7 @@ mod tests {
 
     #[test]
     fn manual_result_during_download_only_clears_the_checking_status() {
-        let ui = test_window();
+        let ui = headless_window();
         start_download(&ui);
         ui.set_settings_update_status(ui.global::<Strings>().get_update_status_checking());
         apply_check_result(&ui, Manual, None, None);
