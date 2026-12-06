@@ -872,6 +872,8 @@ mod props {
     use super::*;
     use proptest::prelude::*;
 
+    const MIB: u64 = 1 << 20;
+
     fn upload_name() -> impl Strategy<Value = String> {
         prop_oneof![
             ".{0,160}",
@@ -889,15 +891,18 @@ mod props {
             use crate::import::{sanitise_upload_name, upload_title};
             let name = sanitise_upload_name(&raw);
             prop_assert!(!name.is_empty() && name.len() <= 120);
-            prop_assert_eq!(sanitise_upload_name(&name), &*name);
+            prop_assert_eq!(sanitise_upload_name(&name), name.as_str());
             let id = BookId::new(format!("books/0123/{name}"));
             prop_assert!(id.stored_book().is_some());
             prop_assert!(!upload_title(&name).is_empty());
             prop_assert!(!name.ends_with(char::is_whitespace));
-            if let Some((stem, _)) = name.rsplit_once('.').filter(|(_, ext)| {
-                ["cbz", "zip", "cbr", "rar"].iter().any(|e| ext.eq_ignore_ascii_case(e))
-            })
-            {
+            let archive_stem = name.rsplit_once('.').and_then(|(stem, ext)| {
+                ["cbz", "zip", "cbr", "rar"]
+                    .iter()
+                    .any(|e| ext.eq_ignore_ascii_case(e))
+                    .then_some(stem)
+            });
+            if let Some(stem) = archive_stem {
                 prop_assert!(!stem.ends_with(char::is_whitespace));
             }
         }
@@ -911,16 +916,16 @@ mod props {
 
         /// Fingerprint samples cover both ends, each up to one MiB.
         #[test]
-        fn prop_head_tail_ranges_cover_both_ends(size in prop_oneof![0u64..4_000_000, Just(u64::MAX), (1u64 << 20) - 2..=(1u64 << 20) + 2]) {
+        fn prop_head_tail_ranges_cover_both_ends(
+            size in prop_oneof![0u64..4_000_000, Just(u64::MAX), MIB - 2..=MIB + 2],
+        ) {
             let (head, tail) = crate::lifecycle::head_tail_ranges(size);
-            let n = size.min(1 << 20);
+            let n = size.min(MIB);
             prop_assert_eq!(head, 0..n);
             prop_assert_eq!(tail.end, size);
             prop_assert_eq!(tail.end.checked_sub(tail.start), Some(n));
         }
-    }
 
-    proptest! {
         /// Quota checks always return, and if an upload fits, any smaller upload fits under the same estimates.
         #[test]
         fn prop_fits_in_quota_is_monotone_in_size(

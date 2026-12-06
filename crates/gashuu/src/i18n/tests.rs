@@ -25,9 +25,9 @@ mod web_font_subset {
         for character in characters {
             let codepoint = format!("U+{:04X}", u32::from(character));
             assert!(
-                codepoints.contains(codepoint.as_str()),
-                "Japanese catalog character {character:?} ({codepoint}) is missing from the web font subset. Run bash scripts/subset-web-font.sh."
-            );
+                    codepoints.contains(codepoint.as_str()),
+                    "Japanese catalog character {character:?} ({codepoint}) is missing from the web font subset. Run bash scripts/subset-web-font.sh."
+                );
         }
     }
 
@@ -59,35 +59,6 @@ fn get_args(localizer: &Localizer, id: &str, args: HashMap<&str, String>) -> Str
 /// Parse an embedded .ftl source into an AST, panicking on a parse error.
 fn parse_ftl(src: &str) -> Resource<&str> {
     parse(src).expect(".ftl failed to parse")
-}
-
-#[test]
-fn every_ja_message_differs_from_en_except_allowlisted_ids() {
-    // The current catalogs have no intentionally identical message patterns.
-    const SAME_IN_BOTH: &[&str] = &[];
-
-    let en = parse_ftl(include_str!("../../i18n/en/gashuu.ftl"));
-    let ja = parse_ftl(include_str!("../../i18n/ja/gashuu.ftl"));
-    let en_patterns: HashMap<_, _> = en
-        .body
-        .iter()
-        .filter_map(|entry| match entry {
-            Entry::Message(message) => Some((message.id.name, &message.value)),
-            _ => None,
-        })
-        .collect();
-
-    for entry in &ja.body {
-        if let Entry::Message(message) = entry {
-            let id = message.id.name;
-            if !SAME_IN_BOTH.contains(&id) {
-                assert_ne!(
-                    &message.value, en_patterns[id],
-                    "Japanese message '{id}' matches the English pattern"
-                );
-            }
-        }
-    }
 }
 
 /// Collect message IDs from an AST in source order, so callers can detect
@@ -152,6 +123,64 @@ fn all_ftl_ids_present_in_every_locale() {
         "IDs present in Ja but missing from En: {:?}",
         missing_in_en
     );
+}
+
+/// Both catalogs require top-level message values. Japanese values must
+/// differ from their English counterparts unless the ID is allowlisted.
+#[test]
+fn every_ja_message_differs_from_en_except_allowlisted_ids() {
+    // The current catalogs have no intentionally identical message patterns.
+    const SAME_IN_BOTH: &[&str] = &[];
+
+    let en = parse_ftl(include_str!("../../i18n/en/gashuu.ftl"));
+    let ja = parse_ftl(include_str!("../../i18n/ja/gashuu.ftl"));
+    assert_ja_message_patterns_differ(&en, &ja, SAME_IN_BOTH);
+}
+
+#[test]
+#[should_panic(expected = "ja message 'example' has no top-level value")]
+fn attribute_only_ja_message_fails_even_when_allowlisted() {
+    let en = parse_ftl("example = Open\n");
+    let ja = parse_ftl("example =\n    .label = 開く\n");
+    assert_ja_message_patterns_differ(&en, &ja, &["example"]);
+}
+
+fn assert_ja_message_patterns_differ(
+    en: &Resource<&str>,
+    ja: &Resource<&str>,
+    same_in_both: &[&str],
+) {
+    let en_patterns: HashMap<_, _> = en
+        .body
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Message(message) => {
+                let id = message.id.name;
+                let pattern = message
+                    .value
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("en message '{id}' has no top-level value"));
+                Some((id, pattern))
+            }
+            _ => None,
+        })
+        .collect();
+
+    for entry in &ja.body {
+        if let Entry::Message(message) = entry {
+            let id = message.id.name;
+            let pattern = message
+                .value
+                .as_ref()
+                .unwrap_or_else(|| panic!("ja message '{id}' has no top-level value"));
+            if !same_in_both.contains(&id) {
+                assert_ne!(
+                    pattern, en_patterns[id],
+                    "Japanese message '{id}' matches the English pattern"
+                );
+            }
+        }
+    }
 }
 
 // ---- test 2: Ja spread vocabulary ---------------------------------
@@ -776,14 +805,17 @@ fn format_notices_preserves_skipped_settings_library_order() {
 /// reference names in the pattern AST is identical between en.ftl and
 /// ja.ftl.  A per-locale argument-name typo (e.g. `$lable` vs `$label`)
 /// would otherwise surface only as a runtime log + malformed string in PR-3.
+/// The walk includes select selectors and variant patterns.
 #[test]
 fn message_arguments_match_across_locales() {
     use fluent_syntax::ast::{Expression, InlineExpression, PatternElement};
-    use std::collections::{BTreeSet, HashMap};
+    use std::collections::BTreeSet;
 
     let en_ast = parse_ftl(include_str!("../../i18n/en/gashuu.ftl"));
     let ja_ast = parse_ftl(include_str!("../../i18n/ja/gashuu.ftl"));
 
+    /// Collect every `$variable` in a pattern, descending into nested placeables
+    /// and select expressions.
     fn collect_vars<'a>(elements: &[PatternElement<&'a str>], vars: &mut BTreeSet<&'a str>) {
         for element in elements {
             if let PatternElement::Placeable { expression } = element {

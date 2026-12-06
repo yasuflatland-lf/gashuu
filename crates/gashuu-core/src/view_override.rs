@@ -110,86 +110,130 @@ mod tests {
         views
     }
 
-    #[test]
-    fn differences_resolve_to_each_view_for_every_global() {
-        let views = all_views();
-        for &global in &views {
-            assert_eq!(ViewOverride::none().resolve(global), global);
-            for &view in &views {
-                let differences = ViewOverride::differences_from(view, global);
-                assert_eq!(differences.resolve(global), view);
-                assert_eq!(
-                    differences,
-                    ViewOverride {
-                        reading_direction: (view.reading_direction != global.reading_direction)
-                            .then_some(view.reading_direction),
-                        spread_mode: (view.spread_mode != global.spread_mode)
-                            .then_some(view.spread_mode),
-                        cover_mode: (view.cover_mode != global.cover_mode)
-                            .then_some(view.cover_mode),
-                        fit_mode: (view.fit_mode != global.fit_mode).then_some(view.fit_mode),
-                    },
-                    "view {view:?}, global {global:?}",
-                );
-            }
+    fn masked_overrides(view: ResolvedView) -> impl Iterator<Item = ViewOverride> {
+        (0..16).map(move |mask| ViewOverride {
+            reading_direction: (mask & 1 != 0).then_some(view.reading_direction),
+            spread_mode: (mask & 2 != 0).then_some(view.spread_mode),
+            cover_mode: (mask & 4 != 0).then_some(view.cover_mode),
+            fit_mode: (mask & 8 != 0).then_some(view.fit_mode),
+        })
+    }
+
+    #[track_caller]
+    fn assert_minimal_field<T: Copy + Eq + std::fmt::Debug>(
+        diff: Option<T>,
+        original: Option<T>,
+        resolved: T,
+        global: T,
+    ) {
+        if let Some(value) = diff {
+            assert_eq!(Some(value), original);
+        }
+        if resolved == global {
+            assert_eq!(diff, None);
         }
     }
 
     #[test]
-    fn every_override_resolves_set_fields_and_is_empty_only_if_all_are_none() {
+    fn differences_round_trip_and_store_only_what_the_reader_overrode() {
         let views = all_views();
-        // Every mask chooses which fields are set for each combination of values.
-        for &view in &views {
-            for mask in 0..16 {
-                let overrides = ViewOverride {
-                    reading_direction: (mask & 1 != 0).then_some(view.reading_direction),
-                    spread_mode: (mask & 2 != 0).then_some(view.spread_mode),
-                    cover_mode: (mask & 4 != 0).then_some(view.cover_mode),
-                    fit_mode: (mask & 8 != 0).then_some(view.fit_mode),
-                };
-                assert_eq!(overrides.is_empty(), mask == 0, "{overrides:?}");
-                for &global in &views {
-                    let resolved = overrides.resolve(global);
-                    assert_eq!(
-                        resolved.reading_direction,
-                        overrides
-                            .reading_direction
-                            .unwrap_or(global.reading_direction)
+        for overrides in views.iter().copied().flat_map(masked_overrides) {
+            let json = serde_json::to_string(&overrides).unwrap();
+            assert_eq!(
+                serde_json::from_str::<ViewOverride>(&json).unwrap(),
+                overrides
+            );
+            assert_eq!(json == "{}", overrides.is_empty());
+
+            for &global in &views {
+                let view = overrides.resolve(global);
+                let diff = ViewOverride::differences_from(view, global);
+                let resolved = diff.resolve(global);
+                assert_eq!(resolved, view);
+                assert_minimal_field(
+                    diff.reading_direction,
+                    overrides.reading_direction,
+                    view.reading_direction,
+                    global.reading_direction,
+                );
+                assert_minimal_field(
+                    diff.spread_mode,
+                    overrides.spread_mode,
+                    view.spread_mode,
+                    global.spread_mode,
+                );
+                assert_minimal_field(
+                    diff.cover_mode,
+                    overrides.cover_mode,
+                    view.cover_mode,
+                    global.cover_mode,
+                );
+                assert_minimal_field(
+                    diff.fit_mode,
+                    overrides.fit_mode,
+                    view.fit_mode,
+                    global.fit_mode,
+                );
+                assert_eq!(ViewOverride::differences_from(resolved, global), diff);
+            }
+        }
+    }
+
+    #[track_caller]
+    fn assert_resolved_field<T: Copy + Eq + std::fmt::Debug>(
+        preference: Option<T>,
+        resolved: [T; 2],
+        globals: [T; 2],
+    ) {
+        match preference {
+            Some(value) => assert_eq!(resolved, [value; 2]),
+            None => assert_eq!(resolved, globals),
+        }
+    }
+
+    #[test]
+    fn resolve_takes_set_fields_from_the_override_and_the_rest_from_the_global() {
+        let views = all_views();
+        for overrides in views.iter().copied().flat_map(masked_overrides) {
+            assert_eq!(
+                overrides.is_empty(),
+                overrides.reading_direction.is_none()
+                    && overrides.spread_mode.is_none()
+                    && overrides.cover_mode.is_none()
+                    && overrides.fit_mode.is_none()
+            );
+            for &first in &views {
+                for &second in views.iter().filter(|other| {
+                    other.reading_direction != first.reading_direction
+                        && other.spread_mode != first.spread_mode
+                        && other.cover_mode != first.cover_mode
+                        && other.fit_mode != first.fit_mode
+                }) {
+                    let globals = [first, second];
+                    let resolved = globals.map(|global| overrides.resolve(global));
+                    assert_resolved_field(
+                        overrides.reading_direction,
+                        resolved.map(|v| v.reading_direction),
+                        globals.map(|v| v.reading_direction),
                     );
-                    assert_eq!(
-                        resolved.spread_mode,
-                        overrides.spread_mode.unwrap_or(global.spread_mode)
+                    assert_resolved_field(
+                        overrides.spread_mode,
+                        resolved.map(|v| v.spread_mode),
+                        globals.map(|v| v.spread_mode),
                     );
-                    assert_eq!(
-                        resolved.cover_mode,
-                        overrides.cover_mode.unwrap_or(global.cover_mode)
+                    assert_resolved_field(
+                        overrides.cover_mode,
+                        resolved.map(|v| v.cover_mode),
+                        globals.map(|v| v.cover_mode),
                     );
-                    assert_eq!(
-                        resolved.fit_mode,
-                        overrides.fit_mode.unwrap_or(global.fit_mode)
+                    assert_resolved_field(
+                        overrides.fit_mode,
+                        resolved.map(|v| v.fit_mode),
+                        globals.map(|v| v.fit_mode),
                     );
                 }
             }
         }
-    }
-
-    fn global() -> ResolvedView {
-        // Distinct global values exercise inheritance across the four view modes.
-        ResolvedView {
-            reading_direction: ReadingDirection::Rtl,
-            spread_mode: SpreadMode::Double,
-            cover_mode: CoverMode::Paired,
-            fit_mode: FitMode::Actual,
-        }
-    }
-
-    #[test]
-    fn empty_diff_serializes_to_nothing() {
-        let global = global();
-        let view = ViewOverride::none().resolve(global);
-        let diff = ViewOverride::differences_from(view, global);
-
-        assert_eq!(serde_json::to_string(&diff).unwrap(), "{}");
     }
 
     #[test]

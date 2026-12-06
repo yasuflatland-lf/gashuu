@@ -174,9 +174,9 @@ cutover. Full harness in [docs/patterns.md](../patterns.md) ("Neutral content st
   documented.
 - **`fl!()` numeric args require explicit `usize as i64` casts.** Fluent does not coerce `usize`; every
   numeric call-site (`page`, `n`, `skipped`) casts to `i64` first — consistent across `dynamic.rs`.
-- **Test-guarantee migration used a named-successor audit.** Byte-exact content pins, the
-  cross-locale-differ assertions, and the args-embedded test families were each carried into the `i18n`
-  test module under named successors (no guarantee silently dropped). 515 tests passing at stage-3 HEAD.
+- **Fluent test coverage.** Tests in `i18n/mod.rs` pin historical strings byte for byte, check that
+  Japanese message values differ from their English counterparts except for allowlisted IDs, and
+  compare argument sets across locales. Formatting tests exercise selected messages with arguments.
 
 ## Implementation notes (as-built deltas — stage 4, #115)
 
