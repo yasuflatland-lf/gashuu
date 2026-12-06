@@ -495,7 +495,6 @@ fn remove_empty_book_with(
 mod tests {
     use super::*;
     use crate::viewport::ViewportState;
-
     use gashuu_core::{
         CoverMode, FitMode, LibraryStore, ReadingDirection, SettingsStore, SpreadMode, ViewOverride,
     };

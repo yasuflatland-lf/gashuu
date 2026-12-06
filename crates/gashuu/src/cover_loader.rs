@@ -18,8 +18,6 @@ use slint::{Model, VecModel};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
-#[cfg(test)]
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::Arc;
 
 /// Cover size for generation and desktop startup cache budget for pruning.
@@ -285,6 +283,7 @@ mod tests {
     use gashuu_core::CoreError;
     use slint::{ComponentHandle, SharedString};
     use std::num::NonZeroUsize;
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
     /// The cover-cache policy values are load-bearing for on-disk compatibility:
     /// `max_side` (512) is a cover-key ingredient, so the

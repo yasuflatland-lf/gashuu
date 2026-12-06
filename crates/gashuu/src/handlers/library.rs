@@ -4,7 +4,7 @@ use crate::dialog_session::{DialogScope, DialogSession};
 use crate::picker::{forget_uploads, BookPicker, PickedBook, UploadHandle};
 use crate::screen_nav::go_to_viewer;
 use crate::stores::{save_library, LibraryStoreHandle};
-use crate::ui_marshal::with_ui;
+use crate::ui_marshal::{with_ui, Epoch};
 use crate::viewer_presenter::ViewerPresenter;
 use crate::{
     add_controller,
@@ -222,7 +222,7 @@ pub(crate) fn wire_open_handlers(
         let localizer = Rc::clone(&localizer);
         let carousel = carousel.clone();
         ui.on_add_finalize(move |epoch| {
-            let Some(epoch) = crate::ui_marshal::Epoch::from_slint(epoch) else {
+            let Some(epoch) = Epoch::from_slint(epoch) else {
                 return;
             };
             with_ui(&ui_weak, |ui| {
@@ -437,7 +437,7 @@ pub(crate) fn wire_carousel_handlers(
         let thumbs = Rc::clone(&thumbs);
         let carousel = carousel.clone();
         ui.on_open_finalize(move |epoch| {
-            let Some(epoch) = crate::ui_marshal::Epoch::from_slint(epoch) else {
+            let Some(epoch) = Epoch::from_slint(epoch) else {
                 return;
             };
             with_ui(&ui_weak, |ui| {
