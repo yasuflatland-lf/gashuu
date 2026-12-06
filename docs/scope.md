@@ -117,13 +117,13 @@ guidance about eviction, quota and adding the app to the Home Screen.
 ### Cover sharpness, page-count prefetch, cover-flow z-order
 
 - **Sharper covers.** `cover_loader::COVER_MAX_SIDE` rises from 160 → **512 px**, decoupled from the page strip's `DEFAULT_THUMB_MAX_SIDE` (160). A focused cover slot is up to 240×336 logical px (≈480×672 physical at 2× Retina), so the old 160 px buffer upscaled ~4× and looked blurry. `max_side` is part of the `cache_key`, so the bump transparently invalidates and regenerates every stale 160 px cover on the next run. The strip path is unchanged.
-- **No more `1 / 0` before first open.** `CoverController` prefetches the REAL page count for never-opened books (`Book::page_count_opt() == None`, flagged `needs_count` in `cover_requests`). The cover-MISS worker reuses its archive open to read `list_pages().len()`; a cover-cache HIT resolves the count with one archive open on the same worker, after the cover marshal (originally a separate `spawn_count_only` job — folded into the unified worker by the async-cover-loading rework below). The count is streamed to the row's `total` immediately (`marshal_total`) and queued in `pending_counts` for UI-thread persistence — applied via `Library::set_page_count` + `save` at the next `start` and at shutdown (`flush_counts`), so it survives a relaunch (no re-open needed next time). A worker can't touch the `!Send` `Rc<RefCell<Library>>`, hence the queue + UI-thread drain.
+- **No more `1 / 0` before first open.** `CoverController` prefetches the REAL page count for never-opened books (`book.progress().total() == None`, flagged `needs_count` in `cover_requests`). The cover-MISS worker reuses its archive open to read `list_pages().len()`; a cover-cache HIT resolves the count with one archive open on the same worker, after the cover marshal (originally a separate `spawn_count_only` job — folded into the unified worker by the async-cover-loading rework below). The count is streamed to the row's `total` immediately (`marshal_total`) and queued in `pending_counts` for UI-thread persistence — applied via `Library::set_page_count` + `save` at the next `start` and at shutdown (`flush_counts`), so it survives a relaunch (no re-open needed next time). A worker can't touch the `!Send` `Rc<RefCell<Library>>`, hence the queue + UI-thread drain.
 - **Centered cover always on top.** The cover-flow now renders via a file-private `CoverCard` sub-component in TWO `for` passes (backing layer, then the centered card declared after → drawn on top), since Slint 1.x has no per-`Repeater`-item z. Both passes bind identical geometry — since the flow-position rework, pure bindings on the row's single animated scalar — so the Left/Right slide animates as one coherent band even under rapid input (docs/patterns.md "animation altitude"). Fixes the neighbor card overlapping the centered cover.
 - No new deps. The UI streaming/controller path stays coverage-exempt (same as the thumbnail strip); the pure `cover_requests` `needs_count` derivation is unit-tested.
 
 ### Library search (#88)
 
-- Live filter in the glass-pill NavBar by title and filesystem path; 120ms trailing debounce keeps the carousel responsive while typing.
+- Live filter in the glass-pill NavBar by title; 120ms trailing debounce keeps the carousel responsive while typing.
 - Freshly-added books remain visible until the query changes (the library model appends before filtering, so newly added books are not hidden mid-session).
 - Filtered carousel rows map through a visible-index projection so open / move / add operations resolve the correct book even when only a subset is shown.
 - The Settings button in the same nav bar opens the existing `SettingsDialog` — no new entry points.
@@ -174,7 +174,7 @@ guidance about eviction, quota and adding the app to the Home Screen.
 
 - **The cover-cache HIT path moved off the UI thread.** `CoverController::start` previously served warm-cache covers synchronously inside its request loop — per book: `fs::metadata` (mtime) + cached-QOI `fs::read` + decode + `to_slint_image`, ~2–8 ms each, so a ~500-book warm start blocked the event loop for seconds. `start` is now DISPATCH-ONLY: every request becomes one rayon job (`spawn_load`), and the worker derives the cache key (mtime read included), serves the hit or generates on miss, and marshals the cover back via the existing epoch-guarded `marshal_cover`. Hit and miss share one worker path — the same shape as the thumbnail strip, ending the controllers' execution-model asymmetry.
 - **`spawn_count_only` was folded into the unified worker**: a HIT row that still `needs_count` resolves it on the same worker (one archive open, after the cover marshal so the count never delays the visible cover).
-- **Focus-first dispatch.** `prioritize_by_focus(requests, focus_row)` (pure, unit-tested) reorders requests by `abs_diff` from the carousel's focused row before dispatch, so the covers the user is looking at stream in first on a large library; `refresh_library_carousel` reads `carousel_focused_index` after its reset-focus step.
+- **Focus-first dispatch.** `prioritize_by_focus(requests, focus_row)` (pure, unit-tested) reorders requests by `abs_diff` from the carousel's focused row before dispatch, so the covers the user is looking at stream in first on a large library; `refresh_library_carousel` reads `carousel_focused_index` after applying the requested `CarouselFocus`.
 - **`pending_counts` element is the named `ResolvedCount { path, count }`** (was a bare `(PathBuf, NonZeroUsize)` tuple).
 - `start` logs `dispatched` + `elapsed_us` at debug level — the UI-thread cost of a refresh is now measurable and independent of cache state.
 - Follow-ups deliberately NOT done here (filed as issues): #140 page-turn miss-decode analysis, #141 raw-RGBA/QOI cover-cache v2, #142 batched cover marshaling, #143 ThumbnailCache size cap/GC (since shipped — see the cover-cache GC section below), #144 failed-cover state.
@@ -267,6 +267,19 @@ first, then in-place self-replace for AppImage/Windows.
   in file manager).
 
 ---
+
+## Accepted behaviours (product decisions)
+
+Reviews must not report these as defects. Tests must not assert the opposite.
+
+| Finding IDs | Behaviour in user terms | Where recorded |
+| --- | --- | --- |
+| FD-01/FD-02 | An opened container with no admitted image entries is treated as empty and removed from the Library. | [ADR-0009](ADRs/0009-reject-empty-books.md#amendment-2026-12-06-clean-open-means-the-container-opened-fd-01-fd-02-and-cover-time-removal-keeps-the-viewer-u-47) |
+| U-47 | Cover-time removal leaves an already open viewer open. | [ADR-0009](ADRs/0009-reject-empty-books.md#amendment-2026-12-06-clean-open-means-the-container-opened-fd-01-fd-02-and-cover-time-removal-keeps-the-viewer-u-47) |
+| FC-06/U-40 | A removed book can return to the Library when its in-flight open finishes. | [Architecture: open_book](architecture.md#open_book) |
+| FD-05/FD-06 | Startup uses defaults after load failures, even when quarantine fails and a later save can overwrite the original. | [ADR-0005](ADRs/0005-settings-persistence.md#amendment-2026-12-06-startup-is-always-fail-safe-fd-05-fd-06) |
+| FC-03 | Opening and closing Library settings can move the bookmark earlier. | [ADR-0007](ADRs/0007-per-book-view-overrides.md#sub-amendment-2026-12-06-opening-and-closing-the-library-dialog-may-move-the-bookmark-fc-03) |
+| FC-05/T-01/T-02 | Large pages can cause prefetch to evict or discard pages under the byte budget. | [ADR-0003](ADRs/0003-image-loading-and-caching.md#adr-0003-load-images-lazily-with-3-prefetch-and-an-lru-cache) |
 
 ## Deferred (intentionally out of scope)
 

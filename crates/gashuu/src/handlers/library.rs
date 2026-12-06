@@ -479,7 +479,7 @@ pub(crate) fn wire_carousel_handlers(
                     .set_query(query.to_string(), &library.borrow());
                 // The selection (keyed by path) is ORTHOGONAL to the query: the rebuild
                 // re-applies it over the new visible rows, so a query change never drops a book.
-                refresh_library_carousel(&ui, &carousel, true);
+                refresh_library_carousel(&ui, &carousel, crate::CarouselFocus::First);
             })
         });
     }
@@ -527,9 +527,8 @@ pub(crate) fn wire_carousel_handlers(
         let state = Rc::clone(&state);
         ui.on_carousel_continue_reading(move || {
             with_ui(&ui_weak, |ui| {
-                // `Library::bookmark()` returns `last_opened` only when still on the shelf;
-                // a purged book yields None, counting as no bookmark (notice below).
-                let id = library.borrow().bookmark().cloned();
+                // When present, last_opened always names a shelved book.
+                let id = library.borrow().last_opened().cloned();
                 let Some(id) = id else {
                     // No registered bookmark — answer the click with a notice so
                     // the always-enabled capsule still gives feedback.
@@ -595,6 +594,8 @@ pub(crate) fn wire_selection_handlers(
     settings: &Rc<RefCell<Settings>>,
     library: &Rc<RefCell<Library>>,
     covers: &Rc<cover_loader::CoverController>,
+    pages: &Rc<PageController>,
+    strip: &Rc<ThumbnailController>,
     search: &Rc<RefCell<LibrarySearchState>>,
     selection: &Rc<RefCell<LibrarySelectionState>>,
     localizer: &Rc<i18n::Localizer>,
@@ -801,13 +802,18 @@ pub(crate) fn wire_selection_handlers(
             importer.clone(),
             Arc::clone(&thumbs),
         );
+        let viewport = Rc::clone(viewport);
+        let pages = Rc::clone(pages);
+        let strip = Rc::clone(strip);
         ui.on_confirm_delete_accepted(move || {
             with_ui(&ui_weak, |ui| {
                 let outcome = remove_books.run();
                 // Dismiss the modal in every outcome (its stale content props are
                 // rebuilt on the next open).
                 ui.set_show_confirm_delete(false);
-                finalize_remove(&ui, &carousel, outcome);
+                finalize_remove(&ui, &carousel, outcome, |ui| {
+                    crate::clear_closed_book_view(ui, &state.borrow(), &viewport, &pages, &strip);
+                });
             })
         });
     }

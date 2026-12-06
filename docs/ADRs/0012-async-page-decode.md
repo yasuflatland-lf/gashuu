@@ -46,6 +46,8 @@ thread; the UI side builds the `slint::Image` and applies it.
    returns an immediate HIT (no re-decode). `ImageCache::get` is refactored to delegate
    (`get_cached` HIT, else `dispatch_handle().decode_and_cache`) and stays `pub` as the
    sync entry for the existing cache tests.
+
+   **Amendment ([19/45]), 2026-12-06.** `ImageCache::get` was later removed. Tests use `get_cached` plus `dispatch_handle().decode_and_cache`.
 3. **The `!Send` boundary bridges via scalar-only Slint callbacks.** The marshal closure
    is `Send` (`Weak<ViewerWindow>`, `Arc<AtomicUsize>` epoch, `my_epoch`,
    `Arc<DecodedImage>`): inside `slint::invoke_from_event_loop` it builds the
@@ -70,6 +72,7 @@ thread; the UI side builds the `slint::Image` and applies it.
    dispatches per page (`reserve_dispatch` / `clear_dispatched`).
 
    **Amendment ([43/43]), 2026-11-24.** Reservations belong to one target and epoch. In `page_loader.rs`, `begin_generation` clears them on each target change. Navigating from A to C and back to A can therefore dispatch A again without leaving a placeholder waiting for the stale result.
+   Amendment (2026-12-06): a failed spread completion releases the reservations of both pages; page-decode-error carries the leading and trailing indices (FD-09).
 
 ## Alternatives considered
 

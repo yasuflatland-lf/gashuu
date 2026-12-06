@@ -1,5 +1,5 @@
 use super::*;
-use crate::window_geometry::{WindowGeometry, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
+use crate::window_geometry::{Rect, WindowGeometry};
 use crate::{MAX_CACHE_CAPACITY, MAX_PREFETCH_RADIUS};
 use proptest::prelude::*;
 
@@ -16,14 +16,15 @@ fn settings() -> impl Strategy<Value = Settings> {
     );
     let window = prop::option::of(
         (0u32..40_000, 0u32..40_000, any::<i32>(), any::<i32>()).prop_map(
-            |(width, height, x, y)| WindowGeometry {
+            |(width, height, x, y)| Rect {
                 width,
                 height,
                 x,
                 y,
             },
         ),
-    );
+    )
+    .prop_map(|frame| frame.and_then(WindowGeometry::new));
     let key_bindings = (
         prop::collection::vec("[a-z]{1,8}", 0..4),
         prop::collection::vec("[a-z]{1,8}", 0..4),
@@ -182,7 +183,7 @@ fn non_default_settings() -> Settings {
         recent_sources: vec![PathBuf::from("/a"), PathBuf::from("/b")],
         language: Language::Ja,
         allow_rar_archives: false,
-        window: Some(WindowGeometry {
+        window: WindowGeometry::new(Rect {
             width: 1024,
             height: 768,
             x: 120,
@@ -606,61 +607,58 @@ fn from_json_missing_window_defaults_to_none() {
 }
 
 #[test]
-fn normalize_floors_window_size() {
-    // A hand-edited / undersized stored geometry is floored to the minimum,
-    // mirroring how cache_capacity is normalized. Position is untouched.
-    let mut s = Settings {
-        window: Some(WindowGeometry {
-            width: 100,
-            height: 50,
-            x: 7,
-            y: 9,
-        }),
-        ..Default::default()
-    };
-    s.normalize();
+fn from_json_floors_window_size() {
+    let s = Settings::from_json(r#"{"version":1,"window":{"width":100,"height":50,"x":7,"y":9}}"#)
+        .unwrap();
     assert_eq!(
-        s.window,
-        Some(WindowGeometry {
-            width: MIN_WINDOW_WIDTH,
-            height: MIN_WINDOW_HEIGHT,
+        s.window.unwrap().frame(),
+        Rect {
+            width: 480,
+            height: 600,
             x: 7,
-            y: 9,
-        })
+            y: 9
+        }
     );
 }
 
 #[test]
-fn normalize_discards_inflated_window_geometry() {
-    // The corruption that blanked the window: a scale-factor round-trip inflated the
-    // stored size off-screen. Such geometry is discarded so the app boots at default.
-    let mut s = Settings {
-        window: Some(WindowGeometry {
-            width: 110592,
-            height: 1982,
-            x: 0,
-            y: 66,
-        }),
-        ..Default::default()
-    };
-    s.normalize();
+fn from_json_discards_inflated_window_geometry() {
+    let s = Settings::from_json(
+        r#"{"version":1,"window":{"width":110592,"height":1982,"x":0,"y":66}}"#,
+    )
+    .unwrap();
     assert_eq!(s.window, None);
 }
 
 #[test]
-fn normalize_keeps_a_sane_window_geometry() {
-    let geom = WindowGeometry {
-        width: 1400,
-        height: 900,
-        x: 100,
-        y: 100,
-    };
-    let mut s = Settings {
-        window: Some(geom),
+fn from_json_keeps_a_sane_window_geometry() {
+    let s = Settings::from_json(
+        r#"{"version":1,"window":{"width":1400,"height":900,"x":100,"y":100}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        s.window.unwrap().frame(),
+        Rect {
+            width: 1400,
+            height: 900,
+            x: 100,
+            y: 100
+        }
+    );
+}
+
+#[test]
+fn window_json_shape_is_unchanged() {
+    let settings = Settings {
+        window: WindowGeometry::new(Rect {
+            width: 1024,
+            height: 768,
+            x: 120,
+            y: -40,
+        }),
         ..Default::default()
     };
-    s.normalize();
-    assert_eq!(s.window, Some(geom));
+    assert!(settings.to_json().unwrap().contains("\"window\": {\n    \"width\": 1024,\n    \"height\": 768,\n    \"x\": 120,\n    \"y\": -40\n  }"));
 }
 
 #[test]

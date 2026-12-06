@@ -23,6 +23,8 @@ security and concurrency properties:
 - Dispatch via `ArchiveLoader::open(path) -> Arc<dyn PageSource>`: directory → `FolderSource`;
   otherwise resolve a `Kind {Zip, Rar}` by extension (`ext_kind`, no I/O), falling back to a bounded
   magic-byte sniff (`magic_kind`), else `CoreError::UnsupportedFormat`.
+
+  **Amendment ([19/45]), 2026-12-06.** Dispatch uses `ArchiveLoader::open_with_policy(path, policy)`; the policy-less entry point above was removed.
 - **Extract in memory** (`Vec<u8>` per entry), not to temp files — saves I/O and spares SSD write
   wear (to be re-evaluated in a future version).
 - Defend the archive surface:

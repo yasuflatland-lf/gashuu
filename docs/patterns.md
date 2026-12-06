@@ -82,6 +82,8 @@ adapter renames the file as `<name>.corrupt-<now_secs>` without reading or parsi
 settings repair returns immediately when `stored_text` reports that the blob is absent. Before
 quarantine was added, the startup repair could overwrite a file that failed to load with defaults.
 
+The accepted exception is a failed quarantine: startup still uses defaults, and repair or later saves may overwrite the original, including a future-schema file. See the [ADR-0005 startup amendment](ADRs/0005-settings-persistence.md#amendment-2026-12-06-startup-is-always-fail-safe-fd-05-fd-06).
+
 `Settings::normalize` stamps `SETTINGS_VERSION` on save — the `version` field is a schema label OWNED BY THE BINARY, never echoed back from disk — restoring the symmetry `Library::to_json` already had via `LibraryDocument`. `normalize ∘ normalize = normalize` still holds (an assignment is a projection). `SETTINGS_VERSION` and `LIBRARY_VERSION` both stay `1`; no migration step was added.
 
 ### Enforce read-path invariants on load, but only the ones with no valid alternative
@@ -448,6 +450,8 @@ Each `EntryMeta.seq_index` is the 0-based position in the FULL sequential header
 
 `unrar`'s `List` iterator is NON-RESUMABLE: after any per-entry error it sets `damaged` and yields `None` forever, so (unlike `ZipSource`'s random-access `by_index` skip+count of an INTERIOR entry) RAR can only drop the TRAILING remainder. The open loop therefore does `Err => { truncated = true; break; }` — the `break` stays, but the error arm sets a flag and does **not** increment `skipped`.
 
+Truncation before the first image leaves zero pages and is `EmptyBook`; see the [ADR-0009 amendment](ADRs/0009-reject-empty-books.md#amendment-2026-12-06-clean-open-means-the-container-opened-fd-01-fd-02-and-cover-time-removal-keeps-the-viewer-u-47).
+
 **The two signals are independent and must never be conflated.** `skipped_count()` counts individual entries dropped from an otherwise COMPLETE listing; `listing_truncated()` says the listing was CUT SHORT, so an unknown number of later pages are missing. Counting the truncation as "1 skipped entry" was meaningless: the listing stopped, so the true number of lost entries is unknowable — reporting `1` was a number the code could not justify. `listing_truncated` is a defaulted trait method on `PageSource` (`false`), so `FolderSource`/`ZipSource` — whose walks are resumable — are unaffected, and the contrast with `zip.rs`'s `continue`-based INTERIOR skip stands: that is genuinely a per-entry skip and must NOT gain a truncation flag.
 
 The open still SUCCEEDS (failing it would make every partially-readable archive unopenable) and `probe_page_count` semantics are unchanged. The user-visible signal is the `notice-listing-truncated` Fluent key (en + ja), rendered BEFORE the skipped-entries line — most severe first. NUANCE (still true): `unrar` emits a phantom `Ok("")` (empty filename) right before the terminal `Err` on a corrupt trailing header; it is filtered as neither a page nor a skip (empty name → `!has_image_ext`). This is an intentional, documented divergence from ZIP's interior skip+count.
@@ -480,13 +484,14 @@ There is no Rust RAR encoder, so a store-format generator emits just a container
 
 ### Background prefetch is fire-and-forget on rayon over `Arc<Mutex<LruCache>>`
 
-Cache hits clone an `Arc` without waiting for prefetch. A rayon FIFO scope queues
-the nearest missing neighbours first, with the higher index first on ties.
-Reads and decodes run outside the locks. Each decoded page enters the cache and
-counts toward the byte budget as soon as its task finishes decoding. Insertion
-keeps any page already cached by a foreground decode and promotes the window,
-leaving the current page most recently used when it remains resident. The scope
-waits for every task before the in-flight guard clears the reservations.
+Cache hits clone an `Arc` without waiting for prefetch. All running prefetches
+share a reservation limit of `radius` pages. A rayon FIFO scope queues the nearest
+missing neighbours first, with the higher index first on ties. Reads and decodes
+run outside the locks. Each task releases its reservation after inserting or
+failing. The in-flight guard clears any remaining reservations on unwind.
+Insertion keeps any page already cached by a foreground decode. Only the latest
+request promotes its window. An older request inserts at the LRU end only when
+the count and byte budgets allow it without evicting a resident page.
 The `lock().unwrap()` calls are intentional fail-fast, as documented on `Inner`.
 
 ### Lock order is `cache` → `in_flight`
@@ -512,11 +517,13 @@ read and again before decoding. If another reader has populated the cache by the
 worker inserts its result, `cache_decoded` reuses the existing `Arc`. Each successful path
 schedules neighbour prefetch.
 
-Prefetch promotes resident pages in its window before reserving uncached work and again
-after inserting decoded neighbours. Each pass promotes the farthest neighbours first,
-using ascending page index within each distance, then promotes the current page last.
-The reservation phase holds `cache` before taking `in_flight`. Reads and decodes run
-outside both locks.
+`get_cached` assigns the request generation on the calling thread, and `decode_and_cache`
+assigns it before its blocking read, so a slow foreground decode cannot outrank a newer
+request. The latest request promotes resident pages in its window before reserving
+uncached work and again after inserting decoded neighbours. Each pass promotes the
+farthest neighbours first, using ascending page index within each distance, then promotes
+the current page last. The reservation phase holds `cache` before taking `in_flight`.
+Reads and decodes run outside both locks.
 
 ### Verify trait thread-safety at compile time
 
@@ -524,7 +531,14 @@ A `#[cfg(all(test, feature="testing"))]` test asserting `fn assert_send_sync<T: 
 
 ### Test async caches deterministically by exercising the synchronous core
 
-Cache-semantics tests use `radius = 0` so rayon tasks are inert; `PrefetchWindow::neighbours` (pure), `PrefetchWindow::promote_in`, and `Inner::prefetch_blocking` (sync) are tested directly; the in-flight skip branch is tested by pre-seeding `in_flight`. Never assert on wall-clock timing — the `<50 ms` page-turn target is observed via `RUST_LOG=debug` `tracing::debug!(elapsed_ms=…)` in the UI, not asserted.
+Cache-semantics tests use `radius = 0` to disable background prefetch. Tests exercise
+`PrefetchWindow::neighbours`, `PrefetchWindow::promote_in`, and the synchronous
+`Inner::prefetch_blocking` directly. Create request generations with
+`Inner::request_prefetch` to test stale requests. Seed `in_flight` to test how
+existing reservations reduce available slots. A read hook and a one-thread rayon
+pool make overlapping requests and per-task release deterministic. Observe the
+`<50 ms` page-turn target via `RUST_LOG=debug` and the UI's
+`tracing::debug!(elapsed_ms=…)` output. Keep wall-clock timing out of assertions.
 
 ### An LRU eviction test must distinguish LRU from FIFO
 
@@ -584,7 +598,15 @@ Closing a backend session suppresses pending thumbnail deliveries, including res
 queued for the UI. Each strip start also advances the epoch. The `ui_done` callback checks
 that epoch and upgrades the weak window before converting the image and updating its row.
 
+When deletion or an empty-book rejection closes the open session without a replacement,
+`clear_closed_book_view` releases both page images, resets the page dispatch target and
+reservations, and clears the thumbnail rows while advancing the strip epoch. It clears the
+title and synchronizes the page controls from the closed state. The caller owns the Library
+status line so the deletion or empty-book notice remains visible.
+
 ### Cover generations and cache hits
+
+A carousel rebuild resolves focus against the new visible rows before dispatching covers, so the focused book is requested first.
 
 `CoverController` calls `backend.cancel_covers()` before dispatching each generation.
 Its `ui_done` callbacks also check the epoch for cover and count results. The controller
@@ -1072,10 +1094,14 @@ later re-added once its canonical form is reachable, the aggregate's exact-path 
 earlier verbatim entry, and a SECOND `Book` is inserted — a duplicate carrying its own separate
 `last_page` / `page_count` / `overrides`. On the NEXT load, `library_store::from_json` calls
 `Library::recanonicalize_and_merge()` before the pure `normalize()` pass. It canonicalizes each
-stored path, groups entries by the resolved key, and uses `merge_group` to keep the maximum resume
-page, the first `Some` page count, and the first non-empty overrides in stored-vector order; the
-first member supplies the title, and `last_opened` is repointed to the survivor. The I/O remains
-outside the aggregate's pure `normalize()` hook. Session scope still matters: a duplicate created
+stored path, groups entries by the resolved key, and uses `merge_group` to keep the progress
+pair selected by `ReadingProgress::merged` and the first non-empty overrides in stored-vector
+order; the first member supplies the title, and `last_opened` is repointed to the survivor.
+`ReadingProgress::merged` takes the known-total member with the largest clamped resume index,
+choosing the first member on ties. If all totals are unknown, it keeps the largest recorded
+index with an unknown total. See the [Library aggregate](architecture.md#library-aggregate) and
+the clamp-on-read amendment in [ADR-0006](ADRs/0006-reading-position-value-object.md#amendment-clamp-on-read-issue-1445).
+The I/O remains outside the aggregate's pure `normalize()` hook. Session scope still matters: a duplicate created
 after startup is not healed immediately; it converges on the next load. Related: the
 canonical-keying discipline below ("Key `Library` by the CANONICAL path") and the
 `add`-returns-stored-value entry (#82) above; the emptiness rule that runs at the SAME add boundary
@@ -1103,12 +1129,20 @@ NUANCE (`stage_position_write_back`): to read MULTIPLE fields from one `RefCell`
 
 ### Preserve the thumbnail filename recipe
 
-Changing the FNV-1a fold order or integer widths silently orphans existing cache files.
-`BookFingerprint` folds the path's platform-encoded bytes and the little-endian
-`i64` mtime. Both keys continue with the little-endian `u32` maximum side.
-Strip keys also fold the little-endian **`usize`** page index, including page zero.
-The filename uses 16 lowercase hex digits followed by `.qoi`.
-The golden test pins one cover and one strip filename from v1.3.0.
+`ThumbSlot::file_name` owns the FNV-1a filename recipe. Desktop names have
+the form `<path hash>-<entry hash>.qoi`, with each hash rendered as 16 lowercase
+hex digits. The path hash folds the path's platform-encoded bytes. The entry
+hash continues from the path hash with the content stamp in order: modification
+seconds (`i64`), nanoseconds (`u32`), and file length (`u64`). It then folds
+the maximum side (`u32`) and, for strips, the page index (`u64`), including page
+zero. All integer fields are little-endian. Changing the fold order or widths
+orphans existing entries.
+
+Browser covers keep the original `<entry hash>.qoi` recipe, folding the immutable
+book ID's UTF-8 bytes and the maximum side. Desktop upgrade orphans the old
+single-hash QOI names. Thumbnails regenerate on first use, and `prune` reclaims
+the untouched legacy entries as the cache exceeds its budget. `clear` removes
+them immediately.
 
 ### Durable cache writes are temp-file-then-rename for reader atomicity
 
@@ -1140,7 +1174,7 @@ key and calls `atomic_write::write_atomic`.
 
 ### `0 = unknown` for a `usize` count — keep it in STORAGE, surface it as `Option`/`NonZeroUsize`, and still beware the legit-zero-pages trap (#65)
 
-`Book` holds `progress: ReadingProgress`. Its private persistence record, `BookRecord`, contains `path`, `title`, `last_page`, `page_count: Option<NonZeroUsize>`, and `overrides`. A zero or missing count on disk means unknown. Readers use `Book::page_count_opt() -> Option<usize>`.
+`Book` holds `progress: ReadingProgress`. Its private persistence record, `BookRecord`, contains `path`, `title`, `last_page`, `page_count: Option<NonZeroUsize>`, and `overrides`. A zero or missing count on disk means unknown. Readers use `book.progress().total()` to obtain the optional nonzero count.
 
 The open and probe paths reject a source with zero image pages. A book loaded from an older library can still have an unknown total. Its progress fraction is zero until a page count becomes available. A stored `last_page` of zero is a valid resume position on the first page.
 
@@ -1195,9 +1229,9 @@ The fan-out approach proven on move-only refactors (checklist above) also works 
 
 `ReadingProgress` has no serde derive. `Book` stores it in memory and converts to and from the primitive fields in `BookRecord`. The `reading_progress_is_not_persisted` test in `library_store.rs` checks that neither `progress` nor `fraction` appears as a JSON key.
 
-### Keep the positive count in the domain and expose a plain number to readers
+### Preserve the nonzero page count in the accessor
 
-`ReadingProgress::total` stores an `Option<NonZeroUsize>`, so every known total is positive. The `total()` accessor returns `Option<usize>` for callers that display or calculate with the count.
+`ReadingProgress::total()` returns `Option<NonZeroUsize>`. Callers use `.get()` on a known count when they need a plain `usize` for display or arithmetic.
 
 ### std-widgets render light unless the build sets a dark style (#70)
 
@@ -1372,11 +1406,11 @@ A flag derived at carousel-model BUILD time (e.g. `CarouselData.bookmarked` — 
 
 **The fix:** `go_to_library` always calls `refresh_library_carousel` (the single rebuild chokepoint) before restoring focus, so the rows are derived from the CURRENT library state on every entry. Rebuilding re-derives `bookmarked` per row, re-applies cover-loading from the warm cache, and re-applies the path-keyed selection — no separate surgical row write is needed.
 
-**Companion micro-pattern — reset-then-snap double write:** `refresh_library_carousel(…, reset_focus: true)` sets `focused-index` to 0, and the immediately following `snap_carousel_focus_to_last_opened` sets it to the real target. The second write always wins. Keeping `reset_focus = true` is intentional: it documents that ENTRY owns the focus reset, not the residual viewer focus left over from the previous screen.
+**Companion micro-pattern — focus resolved before the rebuild:** `go_to_library` (and startup) pass `CarouselFocus::LastOpened`, so `refresh_library_carousel` resolves the last-read book's visible row and writes `focused-index` once, before covers are dispatched. This documents that ENTRY owns the focus, not the residual viewer focus left over from the previous screen.
 
 **General rule:** any flag or display-property derived from core state and projected into a long-lived bound model goes stale on screen re-entry. Route every entry transition through the one refresh chokepoint instead of adding Slint-side bindings or surgical per-row writes. A Slint-side binding on `Library.last_opened` would re-derive automatically but would require making `last_opened` observable from Slint — a boundary violation, and a live binding that re-evaluates for every frame.
 
-Anchor: `crates/gashuu/src/carousel_refresh.rs` `snap_carousel_focus_to_last_opened`, `entry_focus_index`; `go_to_library` (the caller) remains in `crates/gashuu/src/main.rs`.
+Anchor: `crates/gashuu/src/carousel_refresh.rs` `CarouselFocus::LastOpened`, `entry_focus_index`; `go_to_library` (the caller) remains in `crates/gashuu/src/main.rs`.
 
 ### First modifier-key arm (Cmd/Ctrl+A): verify Slint key delivery in the vendored source, don't assume (#128)
 
@@ -1431,7 +1465,12 @@ Two glass-pill components now demonstrate the two valid escapes from Slint's pre
 
 **Why `restore` and NOT `add()`.** `Library::add(path)` derives a FRESH `Book` from the path: `last_page` = 0, `page_count` = 0, `overrides` = none. A `restore` after a rolled-back add would silently reset reading progress and per-book view modes. The byte-identical `to_json` test (`restore_round_trips_to_byte_identical_json`) pins this contract.
 
-**Purge is best-effort warn-only (step 3 in `RemoveBooksUseCase::run`).** The persistent cover is keyed by `path + mtime + max_side`. An mtime drift (the file moved or was overwritten between cover-generation and removal) means the store finds zero entries and the UI logs `tracing::warn!` — a harmless orphan the startup `prune` sweep reclaims later (issue #143: orphans are never `get`-touched, so they age to the front of the eviction order). This is never surfaced to the user. The worst-case failure mode from reversing the order (purge BEFORE save) is: the library registration survives (save failed, shelf rolled back) but the cover is gone — a broken-cover placeholder for a book the user never asked to delete.
+**Purge is best-effort warn-only (step 3 in `RemoveBooksUseCase::run`).** The
+desktop store unlinks QOI files with the removed book's path-hash prefix,
+including all content stamps, sizes, and pages. Purge works even after the
+source has changed or disappeared. If no entries are removed, the UI logs
+`tracing::warn!`. Purging before a successful save could leave a restored library
+entry with its thumbnails already gone.
 
 **On `SaveFailed` the selection is PRESERVED** — `RemoveBooksUseCase::run` returns `RemoveOutcome::SaveFailed` without clearing the selection, so the user can retry without rebuilding the selection from scratch.
 

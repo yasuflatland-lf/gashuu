@@ -412,8 +412,8 @@ mod tests {
             .find(|b| b.id() == &canon(&three))
             .expect("added book present");
         assert_eq!(
-            book.page_count_opt(),
-            Some(3),
+            book.progress().total(),
+            NonZeroUsize::new(3),
             "the probed page count is recorded on add"
         );
     }
@@ -448,8 +448,8 @@ mod tests {
         assert_eq!(report.skipped, 0, "a duplicate is not a skip");
         assert_eq!(lib.books().len(), 1);
         assert_eq!(
-            lib.books()[0].page_count_opt(),
-            Some(3),
+            lib.books()[0].progress().total(),
+            NonZeroUsize::new(3),
             "the FIRST probed count wins for a repeated path"
         );
     }
@@ -487,8 +487,12 @@ mod tests {
 
         assert_eq!(report.added, vec![fresh_b.clone()], "only b is new");
         assert_eq!(report.skipped, 0, "duplicates are not skips");
-        let page_count = |id: &BookId| lib.book(id).expect("book on the shelf").page_count_opt();
-        assert_eq!(page_count(&fresh_b), Some(5), "the new book gets its count");
+        let page_count = |id: &BookId| lib.book(id).expect("book on the shelf").progress().total();
+        assert_eq!(
+            page_count(&fresh_b),
+            NonZeroUsize::new(5),
+            "the new book gets its count"
+        );
         assert_eq!(
             (page_count(&already_a), page_count(&already_c)),
             (None, None),
@@ -532,7 +536,7 @@ mod tests {
             record_page_counts(&mut library, &added, &counts);
 
             for (id, count) in expected {
-                proptest::prop_assert_eq!(library.book(&id).unwrap().page_count_opt(), count.map(NonZeroUsize::get), "{}", id);
+                proptest::prop_assert_eq!(library.book(&id).unwrap().progress().total(), count, "{}", id);
             }
         }
     }
@@ -684,5 +688,5 @@ fn imported_outcomes_preserve_metadata_and_share_batch_accounting() {
         .find(|book| book.id() == &id)
         .unwrap();
     assert_eq!(book.title(), "Worker supplied title");
-    assert_eq!(book.page_count_opt().unwrap(), 5);
+    assert_eq!(book.progress().total(), NonZeroUsize::new(5));
 }
