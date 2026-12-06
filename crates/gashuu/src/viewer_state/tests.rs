@@ -1,6 +1,5 @@
 use super::*;
 use gashuu_core::ResolvedView;
-use proptest::prelude::*;
 
 /// Build a Double-mode state (Standalone cover, Ltr) via `from_settings`,
 /// since the mode fields are private.
@@ -71,20 +70,6 @@ fn status_text_at_last_page() {
 }
 
 #[test]
-fn platform_cache_config_caps_web_capacity_and_disables_prefetch() {
-    let requested = CacheConfig::new(50, 3);
-    let web = platform_cache_config(requested, true);
-    assert_eq!(web.capacity(), 6);
-    assert_eq!(web.radius(), 0);
-    assert_eq!(web.max_bytes(), WEB_MAX_CACHE_BYTES);
-    assert_eq!(
-        platform_cache_config(CacheConfig::new(2, 5), true),
-        CacheConfig::new(6, 0).with_max_bytes(WEB_MAX_CACHE_BYTES)
-    );
-    assert_eq!(platform_cache_config(requested, false), requested);
-}
-
-#[test]
 fn platform_cache_config_caps_web_bytes_at_128_mib() {
     assert_eq!(
         platform_cache_config(CacheConfig::default(), true).max_bytes(),
@@ -99,6 +84,120 @@ fn platform_cache_config_keeps_a_smaller_web_byte_budget() {
         platform_cache_config(requested, true).max_bytes(),
         96 * 1024 * 1024
     );
+}
+
+mod props {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        /// Web caches stay within the page and byte budgets with prefetch disabled, and desktop keeps the request.
+        #[test]
+        fn prop_web_cache_config_caps_capacity_disables_prefetch_and_caps_bytes(
+            cap in 0usize..300,
+            radius in 0usize..30,
+            bytes in 0u64..=u64::MAX / 2,
+        ) {
+            let requested = CacheConfig::new(cap, radius).with_max_bytes(bytes);
+            let web = platform_cache_config(requested, true);
+            let expected = CacheConfig::new(requested.capacity().min(WEB_CACHE_CAPACITY), 0)
+                .with_max_bytes(requested.max_bytes().min(WEB_MAX_CACHE_BYTES));
+            prop_assert_eq!(web, expected);
+            // Preserve the six-page limit pinned by the example this replaces.
+            prop_assert_eq!(web.capacity(), requested.capacity().min(6));
+            prop_assert_eq!(platform_cache_config(requested, false), requested);
+        }
+    }
+
+    proptest::proptest! {
+        /// Changing reading direction preserves the current page in every spread and cover mode.
+        #[test]
+        fn prop_changing_reading_direction_preserves_the_viewer_index(total in 1usize..40) {
+            for spread_mode in [SpreadMode::Single, SpreadMode::Double, SpreadMode::Auto] {
+                for cover_mode in [CoverMode::Standalone, CoverMode::Paired] {
+                    for (direction, opposite) in [
+                        (ReadingDirection::Ltr, ReadingDirection::Rtl),
+                        (ReadingDirection::Rtl, ReadingDirection::Ltr),
+                    ] {
+                        let mut settings = Settings::default();
+                        settings.set_view_defaults(ResolvedView {
+                            reading_direction: direction,
+                            spread_mode,
+                            cover_mode,
+                            ..Default::default()
+                        });
+                        let mut viewer = ViewerState::from_settings(&settings);
+                        if spread_mode == SpreadMode::Auto {
+                            viewer.set_viewport_size(1.0, 2.0);
+                        }
+                        viewer.install_test_book(total);
+                        for page in 0..total {
+                            viewer.jump_to(page);
+                            let index = viewer.index();
+                            proptest::prop_assert!(viewer.toggle_reading_direction());
+                            proptest::prop_assert_eq!(viewer.reading_direction(), opposite);
+                            proptest::prop_assert_eq!(viewer.index(), index);
+
+                            proptest::prop_assert!(!viewer.set_reading_direction(opposite));
+                            proptest::prop_assert_eq!(viewer.reading_direction(), opposite);
+                            proptest::prop_assert_eq!(viewer.index(), index);
+
+                            proptest::prop_assert!(viewer.set_reading_direction(direction));
+                            proptest::prop_assert_eq!(viewer.reading_direction(), direction);
+                            proptest::prop_assert_eq!(viewer.index(), index);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[derive(Clone, Debug)]
+    enum ViewerOp {
+        Open(usize),
+        Close,
+        Jump(usize),
+        Navigate(NavAction),
+        ToggleSpread,
+        ToggleCover,
+        ToggleDirection,
+    }
+
+    proptest! {
+        /// The optional page count tracks the installed book through viewer operations.
+        #[test]
+        fn prop_page_count_matches_the_installed_book(
+            ops in proptest::collection::vec(
+                prop_oneof![
+                    (0usize..40).prop_map(ViewerOp::Open),
+                    Just(ViewerOp::Close),
+                    (0usize..60).prop_map(ViewerOp::Jump),
+                    Just(ViewerOp::Navigate(NavAction::Next)),
+                    Just(ViewerOp::Navigate(NavAction::Prev)),
+                    Just(ViewerOp::ToggleSpread),
+                    Just(ViewerOp::ToggleCover),
+                    Just(ViewerOp::ToggleDirection),
+                ],
+                0..=40,
+            ),
+        ) {
+            let mut viewer = ViewerState::new();
+            let mut expected = None;
+            prop_assert_eq!(viewer.page_count(), expected);
+            for op in ops {
+                match op {
+                    ViewerOp::Open(count) => { viewer.install_test_book(count); expected = PageCount::new(count); }
+                    ViewerOp::Close => { let _ = viewer.close(); expected = None; }
+                    ViewerOp::Jump(page) => { viewer.jump_to(page); }
+                    ViewerOp::Navigate(action) => { viewer.apply(action); }
+                    ViewerOp::ToggleSpread => { viewer.toggle_spread(); }
+                    ViewerOp::ToggleCover => { viewer.toggle_cover(); }
+                    ViewerOp::ToggleDirection => { viewer.toggle_reading_direction(); }
+                }
+                prop_assert_eq!(viewer.page_count(), expected);
+            }
+        }
+    }
 }
 
 #[test]
@@ -173,48 +272,6 @@ fn preview_is_double_delegates_to_the_navigation_value_object() {
 }
 
 // ---- Toggles -----------------------------------------------------------
-
-proptest::proptest! {
-    #[test]
-    fn changing_reading_direction_preserves_the_viewer_index(total in 1usize..40) {
-        for spread_mode in [SpreadMode::Single, SpreadMode::Double, SpreadMode::Auto] {
-            for cover_mode in [CoverMode::Standalone, CoverMode::Paired] {
-                for (direction, opposite) in [
-                    (ReadingDirection::Ltr, ReadingDirection::Rtl),
-                    (ReadingDirection::Rtl, ReadingDirection::Ltr),
-                ] {
-                    let mut settings = Settings::default();
-                    settings.set_view_defaults(ResolvedView {
-                        reading_direction: direction,
-                        spread_mode,
-                        cover_mode,
-                        ..Default::default()
-                    });
-                    let mut viewer = ViewerState::from_settings(&settings);
-                    if spread_mode == SpreadMode::Auto {
-                        viewer.set_viewport_size(1.0, 2.0);
-                    }
-                    viewer.install_test_book(total);
-                    for page in 0..total {
-                        viewer.jump_to(page);
-                        let index = viewer.index();
-                        proptest::prop_assert!(viewer.toggle_reading_direction());
-                        proptest::prop_assert_eq!(viewer.reading_direction(), opposite);
-                        proptest::prop_assert_eq!(viewer.index(), index);
-
-                        proptest::prop_assert!(!viewer.set_reading_direction(opposite));
-                        proptest::prop_assert_eq!(viewer.reading_direction(), opposite);
-                        proptest::prop_assert_eq!(viewer.index(), index);
-
-                        proptest::prop_assert!(viewer.set_reading_direction(direction));
-                        proptest::prop_assert_eq!(viewer.reading_direction(), direction);
-                        proptest::prop_assert_eq!(viewer.index(), index);
-                    }
-                }
-            }
-        }
-    }
-}
 
 #[test]
 fn toggles_are_noop_safe_with_no_folder() {
@@ -406,52 +463,6 @@ fn close_is_idempotent_from_boot_state() {
 }
 
 // ---- page_count() (DDD Wave 1) --------------------------------------
-
-#[derive(Clone, Debug)]
-enum ViewerOp {
-    Open(usize),
-    Close,
-    Jump(usize),
-    Navigate(NavAction),
-    ToggleSpread,
-    ToggleCover,
-    ToggleDirection,
-}
-
-proptest! {
-    #[test]
-    fn prop_page_count_matches_the_installed_book(
-        ops in proptest::collection::vec(
-            prop_oneof![
-                (0usize..40).prop_map(ViewerOp::Open),
-                Just(ViewerOp::Close),
-                (0usize..60).prop_map(ViewerOp::Jump),
-                Just(ViewerOp::Navigate(NavAction::Next)),
-                Just(ViewerOp::Navigate(NavAction::Prev)),
-                Just(ViewerOp::ToggleSpread),
-                Just(ViewerOp::ToggleCover),
-                Just(ViewerOp::ToggleDirection),
-            ],
-            0..=40,
-        ),
-    ) {
-        let mut viewer = ViewerState::new();
-        let mut expected = None;
-        prop_assert_eq!(viewer.page_count(), expected);
-        for op in ops {
-            match op {
-                ViewerOp::Open(count) => { viewer.install_test_book(count); expected = PageCount::new(count); }
-                ViewerOp::Close => { let _ = viewer.close(); expected = None; }
-                ViewerOp::Jump(page) => { viewer.jump_to(page); }
-                ViewerOp::Navigate(action) => { viewer.apply(action); }
-                ViewerOp::ToggleSpread => { viewer.toggle_spread(); }
-                ViewerOp::ToggleCover => { viewer.toggle_cover(); }
-                ViewerOp::ToggleDirection => { viewer.toggle_reading_direction(); }
-            }
-            prop_assert_eq!(viewer.page_count(), expected);
-        }
-    }
-}
 
 #[test]
 fn install_opened_returns_superseded_session() {

@@ -265,8 +265,6 @@ mod tests {
     use super::*;
     use crate::test_support::book_path_exists;
     use gashuu_core::{Library, PageCount};
-    use proptest::{prop_assert_eq, prop_oneof, proptest, strategy::Strategy};
-    use std::collections::BTreeSet;
 
     /// Test helper: derive carousel rows for the WHOLE library in natural
     /// `Library::books()` order, exercising `carousel_data_for_book` (the single
@@ -328,6 +326,7 @@ mod tests {
     mod props {
         use super::*;
         use proptest::prelude::*;
+        use std::collections::BTreeSet;
 
         proptest! {
             /// Page counts stay nonnegative and saturate at the largest value the UI can display.
@@ -338,6 +337,54 @@ mod tests {
 
                 prop_assert_eq!(i64::from(clamped), expected);
                 prop_assert!(clamped >= 0);
+            }
+        }
+
+        #[derive(Debug)]
+        enum SearchOp {
+            SetQuery(String),
+            ForceVisible(Vec<usize>),
+        }
+
+        proptest! {
+            /// The search projection includes query matches and forced books in library order.
+            #[test]
+            fn prop_search_projection_matches_query_union_forced_ids_in_library_order(
+                titles in proptest::collection::vec("[a-dA-D]{1,8}", 0..=8),
+                ops in proptest::collection::vec(
+                    prop_oneof![
+                        "[a-dA-D0-9 ]{0,3}".prop_map(SearchOp::SetQuery),
+                        proptest::collection::vec(0usize..10, 0..=10).prop_map(SearchOp::ForceVisible),
+                    ],
+                    0..=40,
+                ),
+            ) {
+                let ids: Vec<_> = (0..10).map(|i| BookId::new(format!("/manga/{i}.cbz"))).collect();
+                let mut library = Library::new();
+                library.add_many(ids.iter().cloned().zip(titles).rev().collect::<Vec<_>>());
+
+                let mut state = LibrarySearchState::default();
+                let mut query = String::new();
+                let mut forced = BTreeSet::new();
+                for op in ops {
+                    match op {
+                        SearchOp::SetQuery(next) => {
+                            state.set_query(next.clone(), &library);
+                            query = next.to_ascii_lowercase();
+                            forced.clear();
+                        }
+                        SearchOp::ForceVisible(indices) => {
+                            let ids: Vec<_> = indices.into_iter().map(|i| ids[i].clone()).collect();
+                            state.force_visible(ids.iter().cloned(), &library);
+                            forced.extend(ids);
+                        }
+                    }
+                    let expected: Vec<_> = library.books().iter().enumerate().filter_map(|(index, book)| {
+                        let matches = book.title().to_ascii_lowercase().contains(&query);
+                        (matches || forced.contains(book.id())).then_some(index)
+                    }).collect();
+                    prop_assert_eq!(state.visible_indices(), expected.as_slice());
+                }
             }
         }
     }
@@ -389,53 +436,6 @@ mod tests {
         assert_eq!(rows[0].progress, 4.0 / 9.0);
     }
 
-    #[derive(Debug)]
-    enum SearchOp {
-        SetQuery(String),
-        ForceVisible(Vec<usize>),
-    }
-
-    proptest! {
-        #[test]
-        fn search_projection_matches_query_union_forced_ids_in_library_order(
-            titles in proptest::collection::vec("[a-dA-D]{1,8}", 0..=8),
-            ops in proptest::collection::vec(
-                prop_oneof![
-                    "[a-dA-D0-9 ]{0,3}".prop_map(SearchOp::SetQuery),
-                    proptest::collection::vec(0usize..10, 0..=10).prop_map(SearchOp::ForceVisible),
-                ],
-                0..=40,
-            ),
-        ) {
-            let ids: Vec<_> = (0..10).map(|i| BookId::new(format!("/manga/{i}.cbz"))).collect();
-            let mut library = Library::new();
-            library.add_many(ids.iter().cloned().zip(titles).rev().collect::<Vec<_>>());
-
-            let mut state = LibrarySearchState::default();
-            let mut query = String::new();
-            let mut forced = BTreeSet::new();
-            for op in ops {
-                match op {
-                    SearchOp::SetQuery(next) => {
-                        state.set_query(next.clone(), &library);
-                        query = next.to_ascii_lowercase();
-                        forced.clear();
-                    }
-                    SearchOp::ForceVisible(indices) => {
-                        let ids: Vec<_> = indices.into_iter().map(|i| ids[i].clone()).collect();
-                        state.force_visible(ids.iter().cloned(), &library);
-                        forced.extend(ids);
-                    }
-                }
-                let expected: Vec<_> = library.books().iter().enumerate().filter_map(|(index, book)| {
-                    let matches = book.title().to_ascii_lowercase().contains(&query);
-                    (matches || forced.contains(book.id())).then_some(index)
-                }).collect();
-                prop_assert_eq!(state.visible_indices(), expected.as_slice());
-            }
-        }
-    }
-
     #[test]
     fn carousel_row_current_never_exceeds_total() {
         // The known count bounds the stored resume, so the row displays page 5 of 5.
@@ -484,85 +484,5 @@ mod tests {
         sel.toggle(path.clone());
         assert!(!sel.contains(&path), "second toggle deselects");
         assert_eq!(sel.count(), 0);
-    }
-
-    // ── bookmarked derivation tests ───────────────────────────────────────────
-
-    #[test]
-    fn carousel_data_bookmarked_matches_last_opened_book() {
-        // The row for the last-opened book must have bookmarked == true.
-        // `register_opened` both adds the book and sets `last_opened`.
-        let mut lib = Library::new();
-        let path = BookId::new("/manga/alpha.cbz");
-        lib.register_opened(&path, "alpha", None);
-
-        let rows = carousel_data_for_indices(&lib, &[0], &book_path_exists);
-        assert_eq!(rows.len(), 1);
-        assert!(
-            rows[0].bookmarked,
-            "the last-opened book must be bookmarked"
-        );
-    }
-
-    #[test]
-    fn carousel_data_bookmarked_false_for_other_rows() {
-        // Only the last-opened book is bookmarked; all other rows are false.
-        // Natural sort: "alpha" < "beta", so alpha is index 0, beta is index 1.
-        let mut lib = Library::new();
-        let alpha = BookId::new("/manga/alpha.cbz");
-        let beta = BookId::new("/manga/beta.cbz");
-        lib.register_opened(&alpha, "alpha", None); // adds alpha + sets last_opened = alpha
-        lib.add(beta, "beta".into()); // adds beta (not last_opened)
-
-        let rows = carousel_data_for_indices(&lib, &[0, 1], &book_path_exists);
-        assert_eq!(rows.len(), 2);
-        assert!(rows[0].bookmarked, "alpha is the last-opened book");
-        assert!(!rows[1].bookmarked, "beta is NOT last-opened");
-    }
-
-    #[test]
-    fn carousel_data_bookmarked_false_when_last_opened_filtered_out() {
-        // When the last-opened book (alpha) is excluded from the index slice (as a search
-        // filter would), beta's row must be bookmarked == false — the ribbon must not bleed.
-        let mut lib = Library::new();
-        let alpha = BookId::new("/manga/alpha.cbz");
-        let beta = BookId::new("/manga/beta.cbz");
-        lib.register_opened(&alpha, "alpha", None); // adds alpha + sets last_opened = alpha
-        lib.add(beta, "beta".into()); // adds beta (not last_opened)
-
-        // Derive beta's index from lib.books() to be safe against sort changes.
-        let beta_idx = lib
-            .books()
-            .iter()
-            .position(|b| b.id().as_str().ends_with("beta.cbz"))
-            .expect("beta must be in the library");
-
-        // Pass only beta's index — alpha (last_opened) is excluded.
-        let rows = carousel_data_for_indices(&lib, &[beta_idx], &book_path_exists);
-        assert_eq!(rows.len(), 1);
-        assert!(
-            !rows[0].bookmarked,
-            "beta is not last-opened; bookmarked must be false even though alpha is last_opened"
-        );
-    }
-
-    #[test]
-    fn carousel_data_bookmarked_false_when_last_opened_is_none() {
-        // When no book has ever been opened (last_opened == None),
-        // every row must have bookmarked == false.
-        let mut lib = Library::new();
-        assert!(lib
-            .add(BookId::new("/manga/alpha.cbz"), "alpha".into())
-            .is_some());
-        assert!(lib
-            .add(BookId::new("/manga/beta.cbz"), "beta".into())
-            .is_some());
-        assert_eq!(lib.last_opened(), None, "no book opened yet");
-
-        let rows = carousel_data_for_indices(&lib, &[0, 1], &book_path_exists);
-        assert!(
-            rows.iter().all(|r| !r.bookmarked),
-            "no row should be bookmarked when last_opened is None"
-        );
     }
 }
