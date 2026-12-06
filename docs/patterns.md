@@ -330,7 +330,7 @@ The crate-private pairing functions decide which pages form a spread in reading 
 
 ### Spread is a derived value, not stored state
 
-`SpreadNavigation` (`gashuu-core`'s `spread.rs`) keeps `index` (= current spread's leading page) + the total + the modes + the viewport aspect; the spread is recomputed each call via `spread_at` (avoids dual-source drift). `ViewerState` holds ONE `nav: SpreadNavigation` field and delegates — it stores no index and no spread of its own. Invariant: `index` is ALWAYS a valid spread-start — reset to 0 on `set_total` (which `set_source`/`close` call), mutated only via `next_/prev_leading`, and re-anchored by `normalize_leading` at the END of every mutator that can affect pairing (`jump_to`, `set_spread_mode`, `set_cover_mode`, `set_viewport_size`), so no caller can observe an un-normalised index and the mode-change-then-jump ordering bug is unwritable by construction. `reading_direction` stays on `ViewerState` and its toggles do NOT normalize (pairing is direction-agnostic). The `pub(crate)` method `SpreadNavigation::context()` assembles the `(total, layout, cover)` triple (a `SpreadContext`) and calls `.next()`/`.prev()`/`.normalize()` on it; the free functions remain the source of truth.
+`SpreadNavigation` (`gashuu-core`'s `spread.rs`) keeps `index` (= current spread's leading page) + the optional page count + the modes + the viewport aspect; the spread is recomputed each call via `spread_at` (avoids dual-source drift). `ViewerState` holds ONE `nav: SpreadNavigation` field and delegates — it stores no index and no spread of its own. Invariant: `index` is ALWAYS a valid spread-start — reset to 0 on `set_page_count` (which `set_source`/`close` call), mutated only via `next_/prev_leading`, and re-anchored by `normalize_leading` at the END of every mutator that can affect pairing (`jump_to`, `set_spread_mode`, `set_cover_mode`, `set_viewport_size`), so no caller can observe an un-normalised index and the mode-change-then-jump ordering bug is unwritable by construction. `reading_direction` stays on `ViewerState` and its toggles do NOT normalize (pairing is direction-agnostic). The `pub(crate)` method `SpreadNavigation::context()` returns `None` when there are no pages and otherwise assembles the `(total, layout, cover)` triple (a `SpreadContext`) and calls `.next()`/`.prev()`/`.normalize()` on it; the free functions remain the source of truth.
 
 ### `ViewerState::set_viewport_size(width, height) -> bool`
 
@@ -1141,7 +1141,7 @@ key and calls `atomic_write::write_atomic`.
 
 ### `0 = unknown` for a `usize` count — keep it in STORAGE, surface it as `Option`/`NonZeroUsize`, and still beware the legit-zero-pages trap (#65)
 
-`Book` holds `progress: ReadingProgress`. Its private persistence record, `BookRecord`, contains `path`, `title`, `last_page`, `page_count: Option<NonZeroUsize>`, and `overrides`. A zero or missing count on disk means unknown. Readers use `Book::page_count_opt() -> Option<usize>`.
+`Book` holds `progress: ReadingProgress`. Its private persistence record, `BookRecord`, contains `path`, `title`, `last_page`, `page_count: Option<NonZeroUsize>`, and `overrides`. A zero or missing count on disk means unknown. Readers use `book.progress().total()` to obtain the optional nonzero count.
 
 The open and probe paths reject a source with zero image pages. A book loaded from an older library can still have an unknown total. Its progress fraction is zero until a page count becomes available. A stored `last_page` of zero is a valid resume position on the first page.
 
@@ -1196,9 +1196,9 @@ The fan-out approach proven on move-only refactors (checklist above) also works 
 
 `ReadingProgress` has no serde derive. `Book` stores it in memory and converts to and from the primitive fields in `BookRecord`. The `reading_progress_is_not_persisted` test in `library_store.rs` checks that neither `progress` nor `fraction` appears as a JSON key.
 
-### Keep the positive count in the domain and expose a plain number to readers
+### Preserve the nonzero page count in the accessor
 
-`ReadingProgress::total` stores an `Option<NonZeroUsize>`, so every known total is positive. The `total()` accessor returns `Option<usize>` for callers that display or calculate with the count.
+`ReadingProgress::total()` returns `Option<NonZeroUsize>`. Callers use `.get()` on a known count when they need a plain `usize` for display or arithmetic.
 
 ### std-widgets render light unless the build sets a dark style (#70)
 

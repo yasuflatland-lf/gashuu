@@ -509,7 +509,7 @@ mod tests {
             fn write_atomic(&self, _: &str, bytes: &[u8]) -> Result<(), CoreError> {
                 BACKEND.with(|backend| assert_eq!(backend.calls(), self.expected_calls));
                 let saved = Library::from_json(std::str::from_utf8(bytes).unwrap())?;
-                assert_eq!(saved.books()[0].page_count_opt(), Some(1));
+                assert_eq!(saved.books()[0].progress().total(), NonZeroUsize::new(1));
                 self.writes.fetch_add(1, Relaxed);
                 Ok(())
             }
@@ -547,7 +547,10 @@ mod tests {
             NonZeroUsize::MIN,
         );
         controller.start(slint::Weak::default(), &library, &store, vec![]);
-        assert_eq!(library.borrow().books()[0].page_count_opt(), Some(1));
+        assert_eq!(
+            library.borrow().books()[0].progress().total(),
+            NonZeroUsize::new(1)
+        );
         assert_eq!(saves.writes.load(Relaxed), 1);
         expected_calls.push(Call::CancelCovers);
         assert_eq!(fake.calls(), expected_calls);
@@ -687,7 +690,10 @@ mod tests {
         library.add(id, "book".into()).unwrap();
         let library = RefCell::new(library);
         controller.flush_counts(&library, &Rc::new(None));
-        assert_eq!(library.borrow().books()[0].page_count_opt(), Some(7));
+        assert_eq!(
+            library.borrow().books()[0].progress().total(),
+            NonZeroUsize::new(7)
+        );
     }
 
     fn assert_empty_book_detected(
