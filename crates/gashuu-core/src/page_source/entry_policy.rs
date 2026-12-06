@@ -30,6 +30,8 @@ pub(crate) const MAX_ENTRY_BYTES: u64 = 500 * 1024 * 1024;
 /// common read still allocates once) while keeping the worst case per in-flight read
 /// three orders of magnitude below the ceiling.
 pub(crate) const INITIAL_READ_CAPACITY: usize = 1024 * 1024;
+const _: () = assert!((INITIAL_READ_CAPACITY as u64) < MAX_ENTRY_BYTES);
+const _: () = assert!(INITIAL_READ_CAPACITY == 1 << 20);
 
 /// The buffer capacity to pre-allocate for an entry whose DECLARED size is
 /// `declared`: the declared size when it is small, otherwise [`INITIAL_READ_CAPACITY`].
@@ -188,59 +190,9 @@ pub(crate) fn reject_over_actual(
 }
 
 #[cfg(test)]
-mod initial_capacity_tests {
-    use super::{initial_capacity, INITIAL_READ_CAPACITY, MAX_ENTRY_BYTES};
-
-    #[test]
-    fn small_declared_size_is_used_verbatim() {
-        assert_eq!(initial_capacity(0), 0);
-        assert_eq!(initial_capacity(1024), 1024);
-    }
-
-    #[test]
-    fn declared_size_at_the_bound_is_used_verbatim() {
-        assert_eq!(
-            initial_capacity(INITIAL_READ_CAPACITY as u64),
-            INITIAL_READ_CAPACITY
-        );
-    }
-
-    #[test]
-    fn oversized_declared_size_is_clamped_to_the_bound() {
-        assert_eq!(
-            initial_capacity(INITIAL_READ_CAPACITY as u64 + 1),
-            INITIAL_READ_CAPACITY
-        );
-        assert_eq!(initial_capacity(MAX_ENTRY_BYTES), INITIAL_READ_CAPACITY);
-        assert_eq!(initial_capacity(u64::MAX), INITIAL_READ_CAPACITY);
-    }
-
-    #[test]
-    fn bound_is_far_below_the_entry_ceiling() {
-        assert!((INITIAL_READ_CAPACITY as u64) < MAX_ENTRY_BYTES);
-    }
-}
-
-#[cfg(test)]
 mod image_ext_tests {
     use super::*;
     use std::path::Path;
-
-    #[test]
-    fn has_image_ext_recognizes_common_formats() {
-        assert!(has_image_ext(Path::new("photo.png")));
-        assert!(has_image_ext(Path::new("photo.jpg")));
-        assert!(has_image_ext(Path::new("photo.jpeg")));
-        assert!(has_image_ext(Path::new("photo.avif")));
-    }
-
-    #[test]
-    fn has_image_ext_is_case_insensitive() {
-        assert!(has_image_ext(Path::new("photo.PNG")));
-        assert!(has_image_ext(Path::new("photo.JPG")));
-        assert!(has_image_ext(Path::new("photo.Jpeg")));
-        assert!(has_image_ext(Path::new("photo.AVIF")));
-    }
 
     #[test]
     fn has_image_ext_rejects_non_images() {
@@ -286,37 +238,11 @@ mod macos_metadata_tests {
 #[cfg(all(test, feature = "rar"))]
 mod enclosed_name_tests {
     use super::enclosed_name;
-    use std::path::{Path, PathBuf};
-
-    #[test]
-    fn nested_relative_path_is_allowed() {
-        assert_eq!(
-            enclosed_name(Path::new("a/b.png")),
-            Some(PathBuf::from("a/b.png"))
-        );
-    }
-
-    #[test]
-    fn cur_dir_component_is_stripped() {
-        assert_eq!(
-            enclosed_name(Path::new("./a.png")),
-            Some(PathBuf::from("a.png"))
-        );
-    }
+    use std::path::Path;
 
     #[test]
     fn parent_dir_traversal_is_rejected() {
         assert_eq!(enclosed_name(Path::new("../evil.png")), None);
-    }
-
-    #[test]
-    fn absolute_path_is_rejected() {
-        assert_eq!(enclosed_name(Path::new("/abs/x.png")), None);
-    }
-
-    #[test]
-    fn interior_parent_dir_is_rejected() {
-        assert_eq!(enclosed_name(Path::new("a/../b.png")), None);
     }
 }
 
@@ -326,34 +252,10 @@ mod classify_entry_tests {
     use std::path::Path;
 
     #[test]
-    fn image_within_size_is_a_page() {
-        assert_eq!(
-            classify_entry(Path::new("sub/page1.jpg"), false, 1_000, MAX_ENTRY_BYTES),
-            EntryClass::Page
-        );
-    }
-
-    #[test]
     fn oversized_image_is_a_counted_skip() {
         assert_eq!(
             classify_entry(Path::new("page1.png"), false, 11, 10),
             EntryClass::Skip
-        );
-    }
-
-    #[test]
-    fn directory_is_ignored() {
-        assert_eq!(
-            classify_entry(Path::new("folder"), true, 0, MAX_ENTRY_BYTES),
-            EntryClass::Ignore
-        );
-    }
-
-    #[test]
-    fn non_image_is_ignored() {
-        assert_eq!(
-            classify_entry(Path::new("notes.txt"), false, 1, MAX_ENTRY_BYTES),
-            EntryClass::Ignore
         );
     }
 
@@ -375,16 +277,6 @@ mod classify_entry_tests {
             EntryClass::Ignore
         );
     }
-
-    #[test]
-    fn oversized_non_image_is_ignored_not_skipped() {
-        // The membership check precedes the size check, so a giant non-image is
-        // expected noise, never a user-visible skip.
-        assert_eq!(
-            classify_entry(Path::new("huge.bin"), false, u64::MAX, 10),
-            EntryClass::Ignore
-        );
-    }
 }
 
 #[cfg(test)]
@@ -393,24 +285,10 @@ mod cap_or_reject_tests {
     use crate::error::CoreError;
 
     #[test]
-    fn under_cap_returns_all_bytes() {
-        let data = b"hello".to_vec();
-        let out = cap_or_reject(data.as_slice(), "x.png", 10, 0).expect("under cap");
-        assert_eq!(out, data);
-    }
-
-    #[test]
     fn exactly_at_cap_is_accepted() {
         let data = vec![0u8; 10];
         let out = cap_or_reject(data.as_slice(), "x.png", 10, 0).expect("at cap");
         assert_eq!(out.len(), 10);
-    }
-
-    #[test]
-    fn maximum_cap_returns_all_bytes() {
-        let data = b"abc".to_vec();
-        let out = cap_or_reject(data.as_slice(), "n", u64::MAX, 0).expect("maximum cap is valid");
-        assert_eq!(out, data);
     }
 
     #[test]
@@ -433,14 +311,6 @@ mod reject_over_actual_tests {
     use crate::error::CoreError;
 
     #[test]
-    fn under_cap_returns_the_buffer_unchanged() {
-        let data = vec![7u8; 5];
-        let out = reject_over_actual(data, "x.png", 10).expect("under cap");
-        assert_eq!(out.len(), 5);
-        assert_eq!(out, vec![7u8; 5]);
-    }
-
-    #[test]
     fn exactly_at_cap_is_accepted() {
         let out = reject_over_actual(vec![0u8; 10], "x.png", 10).expect("at cap");
         assert_eq!(out.len(), 10);
@@ -457,10 +327,151 @@ mod reject_over_actual_tests {
             other => panic!("expected EntryTooLarge, got {other:?}"),
         }
     }
+}
 
-    #[test]
-    fn empty_buffer_is_accepted() {
-        let out = reject_over_actual(Vec::new(), "empty.png", 0).expect("empty at zero cap");
-        assert!(out.is_empty());
+#[cfg(test)]
+mod tests {
+    mod props {
+        use super::super::*;
+        use proptest::prelude::*;
+        use proptest::test_runner::TestCaseResult;
+
+        fn ext() -> impl Strategy<Value = String> {
+            prop_oneof![
+                "[pP][nN][gG]",
+                "[jJ][pP][eE]?[gG]",
+                "[aA][vV][iI][fF]",
+                "[jJ][pP]([gG][xX])?",
+                Just(String::new()),
+                "[a-zA-Z]{1,8}",
+            ]
+        }
+
+        fn rel_path() -> impl Strategy<Value = String> {
+            (
+                prop::collection::vec(
+                    prop_oneof![Just("__MACOSX".to_owned()), "[a-z]{1,6}"],
+                    0..=3,
+                ),
+                prop_oneof![Just("._cover".to_owned()), "[a-z]{1,8}"],
+                ext(),
+            )
+                .prop_map(|(mut dirs, stem, suffix)| {
+                    dirs.push(if suffix.is_empty() {
+                        stem
+                    } else {
+                        format!("{stem}.{suffix}")
+                    });
+                    dirs.join("/")
+                })
+        }
+
+        fn image_extension(suffix: &str) -> bool {
+            matches!(
+                suffix.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "avif"
+            )
+        }
+
+        fn buffer_and_cap() -> impl Strategy<Value = (Vec<u8>, u64)> {
+            prop::collection::vec(any::<u8>(), 0..=64).prop_flat_map(|data| {
+                let len = data.len() as u64;
+                (Just(data), prop_oneof![0u64..80, Just(len), Just(u64::MAX)])
+            })
+        }
+
+        fn check_read(
+            result: Result<Vec<u8>, CoreError>,
+            data: Vec<u8>,
+            max: u64,
+        ) -> TestCaseResult {
+            if data.len() as u64 <= max {
+                prop_assert_eq!(result.as_ref().ok(), Some(&data));
+            } else {
+                prop_assert!(
+                    matches!(&result, Err(CoreError::EntryTooLarge { name, max: cap }) if name == "page" && *cap == max),
+                    "{result:?}"
+                );
+            }
+            Ok(())
+        }
+
+        #[test]
+        fn ordinary_image_at_production_cap() {
+            let page = Path::new("page.png");
+            for (size, expected) in [
+                (MAX_ENTRY_BYTES - 1, EntryClass::Page),
+                (MAX_ENTRY_BYTES, EntryClass::Page),
+                (MAX_ENTRY_BYTES + 1, EntryClass::Skip),
+            ] {
+                assert_eq!(classify_entry(page, false, size, MAX_ENTRY_BYTES), expected);
+            }
+        }
+
+        proptest! {
+            /// Only ordinary image files count, and oversized images count as skips.
+            #[test]
+            fn prop_classify_is_a_page_iff_image_within_cap(
+                name in rel_path(), is_dir in any::<bool>(),
+                (max, size) in prop_oneof![0u64..80, Just(MAX_ENTRY_BYTES)].prop_flat_map(|max| (
+                    Just(max), prop_oneof![0u64..80, any::<u64>(), Just(max.saturating_sub(1)),
+                        Just(max), Just(max + 1)],
+                )),
+            ) {
+                let file = name.rsplit('/').next().unwrap();
+                let image = file.rsplit_once('.').is_some_and(|(_, suffix)| image_extension(suffix));
+                let metadata = file.starts_with('.') || name.split('/').any(|p| p == "__MACOSX");
+                let expected = if is_dir || !image || metadata {
+                    EntryClass::Ignore
+                } else if size > max {
+                    EntryClass::Skip
+                } else {
+                    EntryClass::Page
+                };
+                prop_assert_eq!(classify_entry(Path::new(&name), is_dir, size, max), expected);
+            }
+
+            /// An image suffix must match a supported extension exactly, in any case.
+            #[test]
+            fn prop_image_extension_is_case_insensitive_and_exact(suffix in ext()) {
+                let name = if suffix.is_empty() { "x".to_owned() } else { format!("x.{suffix}") };
+                prop_assert_eq!(has_image_ext(Path::new(&name)), image_extension(&suffix));
+            }
+
+            /// Streaming reads return the original bytes through the inclusive cap.
+            #[test]
+            fn prop_cap_or_reject_accepts_exactly_up_to_max((data, max) in buffer_and_cap()) {
+                check_read(cap_or_reject(data.as_slice(), "page", max, 0), data, max)?;
+            }
+
+            /// Preallocation follows the declared size up to one MiB.
+            #[test]
+            fn prop_initial_capacity_is_the_declared_size_up_to_one_mib(declared in prop_oneof![
+                any::<u64>(), 0..=INITIAL_READ_CAPACITY as u64, Just(INITIAL_READ_CAPACITY as u64),
+                Just(INITIAL_READ_CAPACITY as u64 + 1), Just(u64::MAX), Just(0), Just(MAX_ENTRY_BYTES)]) {
+                prop_assert_eq!(initial_capacity(declared) as u64, declared.min(INITIAL_READ_CAPACITY as u64));
+            }
+
+            /// Safe names retain ordinary components and discard dots. Roots and parent steps are rejected.
+            #[cfg(feature = "rar")]
+            #[test]
+            fn prop_enclosed_name_never_escapes(root in any::<bool>(), parts in prop::collection::vec(
+                prop_oneof![Just(".".to_owned()), Just("..".to_owned()), "[a-z]{1,8}",
+                    "[a-z]{1,8}\\.png"], 0..=6)) {
+                let name = format!("{}{}", if root { "/" } else { "" }, parts.join("/"));
+                let expected = (!root && !parts.iter().any(|p| p == "..")).then(||
+                    parts.iter().filter(|p| *p != ".").collect::<std::path::PathBuf>());
+                let actual = enclosed_name(Path::new(&name));
+                prop_assert_eq!(actual.as_deref().map(Path::as_os_str),
+                    expected.as_deref().map(Path::as_os_str));
+            }
+
+            /// Materialized RAR entries retain their bytes through the inclusive cap.
+            #[cfg(feature = "rar")]
+            #[test]
+            fn prop_reject_over_actual_accepts_exactly_up_to_max((data, max) in buffer_and_cap()) {
+                check_read(reject_over_actual(data.clone(), "page", max), data, max)?;
+            }
+        }
     }
 }

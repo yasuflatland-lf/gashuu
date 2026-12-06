@@ -315,54 +315,59 @@ mod tests {
         ResetSource,
     }
 
-    proptest! {
-        #[test]
-        fn dispatch_reservations_match_the_active_target_epoch(
-            ops in proptest::collection::vec(
-                prop_oneof![
-                    (0usize..6).prop_map(DispatchOp::Reserve),
-                    (0usize..6).prop_map(DispatchOp::Clear),
-                    (0usize..3, proptest::option::of(0usize..3))
-                        .prop_map(|(leading, trailing)| DispatchOp::SetTarget(leading, trailing)),
-                    Just(DispatchOp::ResetSource),
-                ],
-                0..=40,
-            ),
-        ) {
-            let controller = PageController::new(FakeBackend::new());
-            let mut reserved = HashSet::new();
-            let mut target = None;
-            let mut changes = 0;
-            prop_assert_eq!(controller.current_epoch().get(), 1 + changes);
-            for op in ops {
-                match op {
-                    DispatchOp::Reserve(page) => {
-                        prop_assert_eq!(controller.reserve_dispatch(page), reserved.insert(page));
-                    }
-                    DispatchOp::Clear(page) => {
-                        controller.clear_dispatched_spread(page, None);
-                        reserved.remove(&page);
-                    }
-                    DispatchOp::SetTarget(leading, trailing) => {
-                        let next = spread(leading, trailing.is_some());
-                        if target != Some(next) {
-                            changes += 1;
-                            reserved.clear();
-                            target = Some(next);
-                        }
-                        controller.set_target(next);
-                        prop_assert_eq!(controller.current_epoch().get(), 1 + changes);
-                    }
-                    DispatchOp::ResetSource => {
-                        changes += 1;
-                        target = None;
-                        reserved.clear();
-                        controller.reset_for_source();
-                        prop_assert_eq!(controller.current_epoch().get(), 1 + changes);
-                    }
-                }
+    mod props {
+        use super::*;
+
+        proptest! {
+            /// Dispatch reservations track the active target and reset when its epoch changes.
+            #[test]
+            fn prop_dispatch_reservations_match_the_active_target_epoch(
+                ops in proptest::collection::vec(
+                    prop_oneof![
+                        (0usize..6).prop_map(DispatchOp::Reserve),
+                        (0usize..6).prop_map(DispatchOp::Clear),
+                        (0usize..3, proptest::option::of(0usize..3))
+                            .prop_map(|(leading, trailing)| DispatchOp::SetTarget(leading, trailing)),
+                        Just(DispatchOp::ResetSource),
+                    ],
+                    0..=40,
+                ),
+            ) {
+                let controller = PageController::new(FakeBackend::new());
+                let mut reserved = HashSet::new();
+                let mut target = None;
+                let mut changes = 0;
                 prop_assert_eq!(controller.current_epoch().get(), 1 + changes);
-                prop_assert_eq!(&*controller.dispatched.borrow(), &reserved);
+                for op in ops {
+                    match op {
+                        DispatchOp::Reserve(page) => {
+                            prop_assert_eq!(controller.reserve_dispatch(page), reserved.insert(page));
+                        }
+                        DispatchOp::Clear(page) => {
+                            controller.clear_dispatched_spread(page, None);
+                            reserved.remove(&page);
+                        }
+                        DispatchOp::SetTarget(leading, trailing) => {
+                            let next = spread(leading, trailing.is_some());
+                            if target != Some(next) {
+                                changes += 1;
+                                reserved.clear();
+                                target = Some(next);
+                            }
+                            controller.set_target(next);
+                            prop_assert_eq!(controller.current_epoch().get(), 1 + changes);
+                        }
+                        DispatchOp::ResetSource => {
+                            changes += 1;
+                            target = None;
+                            reserved.clear();
+                            controller.reset_for_source();
+                            prop_assert_eq!(controller.current_epoch().get(), 1 + changes);
+                        }
+                    }
+                    prop_assert_eq!(controller.current_epoch().get(), 1 + changes);
+                    prop_assert_eq!(&*controller.dispatched.borrow(), &reserved);
+                }
             }
         }
     }

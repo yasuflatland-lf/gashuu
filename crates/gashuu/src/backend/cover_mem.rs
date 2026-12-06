@@ -92,50 +92,55 @@ mod tests {
         )
     }
 
-    proptest::proptest! {
-        #[test]
-        fn cover_cache_matches_byte_budget_lru(
-            budget in proptest::prop_oneof![0u64..=64, proptest::strategy::Just(u64::MAX)],
-            ops in proptest::collection::vec(
-                proptest::prop_oneof![
-                    (0usize..8, 1usize..=16).prop_map(|(key, pixels)| CacheOp::Insert(key, pixels * 4)),
-                    (0usize..8).prop_map(CacheOp::Get),
-                ],
-                0..=40,
-            ),
-        ) {
-            let mut cache = CoverMemCache::with_budget(budget);
-            let mut expected = VecDeque::<(usize, usize)>::new();
-            for op in ops {
-                match op {
-                    CacheOp::Insert(key, bytes) => {
-                        cache.insert(key.to_string(), cover_of(bytes));
-                        expected.retain(|&(old_key, _)| old_key != key);
-                        expected.push_front((key, bytes));
-                        while expected.len() > 1
-                            && expected.iter().map(|&(_, n)| n as u64).sum::<u64>() > budget
-                        {
-                            expected.pop_back();
+    mod props {
+        use super::*;
+
+        proptest::proptest! {
+            /// The cover cache evicts the least recently used covers to meet its byte budget.
+            #[test]
+            fn prop_cover_cache_matches_byte_budget_lru(
+                budget in proptest::prop_oneof![0u64..=64, proptest::strategy::Just(u64::MAX)],
+                ops in proptest::collection::vec(
+                    proptest::prop_oneof![
+                        (0usize..8, 1usize..=16).prop_map(|(key, pixels)| CacheOp::Insert(key, pixels * 4)),
+                        (0usize..8).prop_map(CacheOp::Get),
+                    ],
+                    0..=40,
+                ),
+            ) {
+                let mut cache = CoverMemCache::with_budget(budget);
+                let mut expected = VecDeque::<(usize, usize)>::new();
+                for op in ops {
+                    match op {
+                        CacheOp::Insert(key, bytes) => {
+                            cache.insert(key.to_string(), cover_of(bytes));
+                            expected.retain(|&(old_key, _)| old_key != key);
+                            expected.push_front((key, bytes));
+                            while expected.len() > 1
+                                && expected.iter().map(|&(_, n)| n as u64).sum::<u64>() > budget
+                            {
+                                expected.pop_back();
+                            }
+                        }
+                        CacheOp::Get(key) => {
+                            let hit = expected.iter().position(|&(old_key, _)| old_key == key)
+                                .map(|index| {
+                                    let entry = expected.remove(index).unwrap();
+                                    expected.push_front(entry);
+                                    entry.1
+                                });
+                            prop_assert_eq!(cache.get(&key.to_string()).map(|img| img.rgba().len()), hit);
                         }
                     }
-                    CacheOp::Get(key) => {
-                        let hit = expected.iter().position(|&(old_key, _)| old_key == key)
-                            .map(|index| {
-                                let entry = expected.remove(index).unwrap();
-                                expected.push_front(entry);
-                                entry.1
-                            });
-                        prop_assert_eq!(cache.get(&key.to_string()).map(|img| img.rgba().len()), hit);
-                    }
+                    let actual: Vec<_> = cache.lru.iter()
+                        .map(|(key, image)| (key.parse::<usize>().unwrap(), image.rgba().len()))
+                        .collect();
+                    prop_assert_eq!(actual.as_slice(), &*expected.make_contiguous());
+                    prop_assert_eq!(
+                        cache.total_bytes,
+                        expected.iter().map(|&(_, n)| n as u64).sum::<u64>()
+                    );
                 }
-                let actual: Vec<_> = cache.lru.iter()
-                    .map(|(key, image)| (key.parse::<usize>().unwrap(), image.rgba().len()))
-                    .collect();
-                prop_assert_eq!(actual.as_slice(), &*expected.make_contiguous());
-                prop_assert_eq!(
-                    cache.total_bytes,
-                    expected.iter().map(|&(_, n)| n as u64).sum::<u64>()
-                );
             }
         }
     }

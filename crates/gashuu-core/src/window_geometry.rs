@@ -281,33 +281,6 @@ mod tests {
     }
 
     #[test]
-    fn restore_on_centres_an_off_screen_window_on_the_primary_monitor() {
-        let restore = geom(1024, 768, 5000, 100)
-            .restore_on(&[frame(1920, 1080, 0, 0), frame(1280, 800, -1280, 0)]);
-        assert_eq!(
-            restore,
-            Restore {
-                width: 1024,
-                height: 768,
-                position: Some((448, 156))
-            }
-        );
-    }
-
-    #[test]
-    fn restore_on_offsets_by_monitor_origin() {
-        let restore = geom(800, 600, 5000, 0).restore_on(&[frame(1280, 1024, -1280, 100)]);
-        assert_eq!(
-            restore,
-            Restore {
-                width: 800,
-                height: 600,
-                position: Some((-1040, 312))
-            }
-        );
-    }
-
-    #[test]
     fn restore_on_clamps_to_monitor_origin() {
         let restore = geom(1024, 768, 5000, 0).restore_on(&[frame(640, 480, 10, 20)]);
         assert_eq!(
@@ -400,23 +373,53 @@ mod tests {
         use super::*;
         use proptest::prelude::*;
 
+        fn dimension(min: u32, max: u32) -> impl Strategy<Value = u32> {
+            prop_oneof![
+                0u32..40_000,
+                Just(min - 1),
+                Just(min),
+                Just(max),
+                Just(max + 1)
+            ]
+        }
+
         proptest! {
+            /// Validation discards oversized frames and floors each small axis exactly once.
             #[test]
-            fn prop_recentred_window_is_visible_on_the_next_launch(
-                mx in -4000i32..4000, my in -4000i32..4000,
-                mw in MIN_WINDOW_WIDTH..=7680u32, mh in MIN_WINDOW_HEIGHT..=4320u32,
+            fn prop_sanitized_floors_or_discards_and_is_idempotent(
+                w in dimension(MIN_WINDOW_WIDTH, MAX_WINDOW_WIDTH),
+                h in dimension(MIN_WINDOW_HEIGHT, MAX_WINDOW_HEIGHT), x in any::<i32>(), y in any::<i32>(),
+            ) {
+                let result = WindowGeometry::new(frame(w, h, x, y));
+                let expected = (w <= MAX_WINDOW_WIDTH && h <= MAX_WINDOW_HEIGHT)
+                    .then(|| frame(w.max(MIN_WINDOW_WIDTH), h.max(MIN_WINDOW_HEIGHT), x, y));
+                prop_assert_eq!(result.map(|g| g.frame()), expected);
+                prop_assert_eq!(result.and_then(|g| WindowGeometry::new(g.frame())), result);
+            }
+
+            /// Restore centres each off-screen axis within the monitor and keeps the grab point
+            /// visible on the next launch when the monitor accommodates the minimum window.
+            #[test]
+            fn prop_centered_window_starts_on_the_monitor(
+                mx in -8000i32..8000, my in -8000i32..8000, mw in 1u32..8000, mh in 1u32..8000,
                 x in -20_000i32..20_000, y in -20_000i32..20_000,
-                width in 1u32..=MAX_WINDOW_WIDTH, height in 1u32..=MAX_WINDOW_HEIGHT,
+                width in 0u32..20_000, height in 0u32..20_000,
             ) {
                 let primary = frame(mw, mh, mx, my);
-                let g = geom(width, height, x, y);
-                let restore = g.restore_on(&[primary]);
-                if let Some((rx, ry)) = restore.position {
+                let Some(g) = WindowGeometry::new(frame(width, height, x, y)) else { return Ok(()) };
+                let monitors = [primary, frame(1280, 800, 50_000, 0)];
+                let restore = g.restore_on(&monitors);
+                let (rx, ry) = restore.position.unwrap();
+                if mw >= MIN_WINDOW_WIDTH && mh >= MIN_WINDOW_HEIGHT {
                     prop_assert!(geom(restore.width, restore.height, rx, ry).is_position_visible(&[primary]));
-                    if !g.is_position_visible(&[primary]) {
-                        prop_assert!(rx >= mx && ry >= my);
-                        prop_assert!(i64::from(rx) + i64::from(restore.width) <= i64::from(mx) + i64::from(mw));
-                        prop_assert!(i64::from(ry) + i64::from(restore.height) <= i64::from(my) + i64::from(mh));
+                }
+                if !g.is_position_visible(&monitors) {
+                    for (start, origin, size, monitor, stored, min) in [
+                        (rx, mx, restore.width, mw, width, MIN_WINDOW_WIDTH),
+                        (ry, my, restore.height, mh, height, MIN_WINDOW_HEIGHT),
+                    ] {
+                        prop_assert_eq!(size, stored.min(monitor).max(min));
+                        prop_assert_eq!(start - origin, (monitor.saturating_sub(size) / 2) as i32);
                     }
                 }
             }

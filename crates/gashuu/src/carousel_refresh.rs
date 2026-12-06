@@ -871,40 +871,46 @@ mod tests {
 
     // ---- entry_focus_index (continue reading) ----------------------------
 
-    proptest::proptest! {
-        #[test]
-        fn entry_focus_is_the_bookmark_position_in_the_projection(
-            n in 0usize..=6,
-            bookmark in proptest::option::of(0usize..6),
-            visible in proptest::collection::vec(0usize..8, 0..=8),
-        ) {
-            let mut library = Library::new();
-            for index in 0..n {
-                let id = BookId::new(format!("/manga/{index}.cbz"));
-                assert!(library.add(id, format!("Book {index}")).is_some());
-            }
-            let bookmark = bookmark.filter(|&index| index < n);
-            if let Some(index) = bookmark {
-                let id = library.books()[index].id().clone();
-                library.register_opened(&id, "", None);
-            }
-            let expected = visible.iter().position(|&index| Some(index) == bookmark).unwrap_or(0);
-            proptest::prop_assert_eq!(entry_focus_index(&library, &visible), expected as i32);
-        }
+    mod props {
+        use super::*;
 
-        #[test]
-        fn clamp_focus_pins_to_projection_boundaries(
-            old in proptest::prop_oneof![proptest::num::i32::ANY, -80i32..80],
-            count in 0usize..=40,
-        ) {
-            let expected = if old < 0 || count == 0 {
-                0
-            } else if old as usize >= count {
-                (count - 1) as i32
-            } else {
-                old
-            };
-            proptest::prop_assert_eq!(clamp_focused_index(old, count), expected);
+        proptest::proptest! {
+            /// Entry focus selects the visible bookmark position or the first row.
+            #[test]
+            fn prop_entry_focus_is_the_bookmark_position_in_the_projection(
+                n in 0usize..=6,
+                bookmark in proptest::option::of(0usize..6),
+                visible in proptest::collection::vec(0usize..8, 0..=8),
+            ) {
+                let mut library = Library::new();
+                for index in 0..n {
+                    let id = BookId::new(format!("/manga/{index}.cbz"));
+                    assert!(library.add(id, format!("Book {index}")).is_some());
+                }
+                let bookmark = bookmark.filter(|&index| index < n);
+                if let Some(index) = bookmark {
+                    let id = library.books()[index].id().clone();
+                    library.register_opened(&id, "", None);
+                }
+                let expected = visible.iter().position(|&index| Some(index) == bookmark).unwrap_or(0);
+                proptest::prop_assert_eq!(entry_focus_index(&library, &visible), expected as i32);
+            }
+
+            /// Focus stays within the visible rows and falls back to zero for an empty projection.
+            #[test]
+            fn prop_clamp_focus_pins_to_projection_boundaries(
+                old in proptest::prop_oneof![proptest::num::i32::ANY, -80i32..80],
+                count in 0usize..=40,
+            ) {
+                let expected = if old < 0 || count == 0 {
+                    0
+                } else if old as usize >= count {
+                    (count - 1) as i32
+                } else {
+                    old
+                };
+                proptest::prop_assert_eq!(clamp_focused_index(old, count), expected);
+            }
         }
     }
 }

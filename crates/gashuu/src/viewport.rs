@@ -264,10 +264,12 @@ mod tests {
         }
 
         fn wheel_factor(delta: f32) -> f32 {
-            match delta.partial_cmp(&0.0) {
-                Some(std::cmp::Ordering::Greater) => ZOOM_STEP,
-                Some(std::cmp::Ordering::Less) => 1.0 / ZOOM_STEP,
-                _ => 1.0,
+            if delta > 0.0 {
+                ZOOM_STEP
+            } else if delta < 0.0 {
+                1.0 / ZOOM_STEP
+            } else {
+                1.0
             }
         }
 
@@ -276,33 +278,48 @@ mod tests {
             fn apply(&self, state: &mut ViewportState) -> f32 {
                 let zoom = state.zoom;
                 match *self {
-                    Self::Content(w, h) => state.set_content(w, h),
-                    Self::Resize(w, h) => state.resize(w, h),
+                    Self::Content(w, h) => {
+                        state.set_content(w, h);
+                        zoom
+                    }
+                    Self::Resize(w, h) => {
+                        state.resize(w, h);
+                        zoom
+                    }
                     Self::Wheel(x, y, delta) => {
                         state.zoom_at(x, y, delta);
-                        return zoom * wheel_factor(delta);
+                        zoom * wheel_factor(delta)
                     }
-                    Self::Step(inward) => {
-                        state.zoom_step(inward);
-                        return zoom * wheel_factor(if inward { 1.0 } else { -1.0 });
+                    Self::Step(zoom_in) => {
+                        state.zoom_step(zoom_in);
+                        zoom * if zoom_in { ZOOM_STEP } else { 1.0 / ZOOM_STEP }
                     }
-                    Self::Reset => state.reset(),
-                    Self::Fit(mode) => state.set_fit(mode),
-                    Self::CycleFit => state.cycle_fit(),
+                    Self::Reset => {
+                        state.reset();
+                        vp::ZOOM_MIN
+                    }
+                    Self::Fit(mode) => {
+                        state.set_fit(mode);
+                        vp::ZOOM_MIN
+                    }
+                    Self::CycleFit => {
+                        state.cycle_fit();
+                        vp::ZOOM_MIN
+                    }
                     Self::Drag(dx, dy) => {
                         state.begin_pan();
                         state.pan_to(dx, dy);
+                        zoom
                     }
-                    Self::Scroll(dx, dy) => state.pan_by(dx, dy),
+                    Self::Scroll(dx, dy) => {
+                        state.pan_by(dx, dy);
+                        zoom
+                    }
                     Self::Pinch(factor, x, y) => {
                         state.begin_pinch();
                         state.pinch_to(factor, x, y);
-                        return zoom * factor;
+                        zoom * factor
                     }
-                }
-                match self {
-                    Self::Reset | Self::Fit(_) | Self::CycleFit => vp::ZOOM_MIN,
-                    _ => zoom,
                 }
             }
         }
@@ -352,8 +369,8 @@ mod tests {
                 }
             }
 
-            /// Wheel and pinch zoom preserve the content point on each unclamped axis
-            /// when the requested zoom is inside the zoom limits.
+            /// Wheel, pinch, and keyboard zoom preserve the content point on each
+            /// unclamped axis when the requested zoom is inside the zoom limits.
             #[test]
             fn prop_anchored_zoom_keeps_the_content_point_under_the_anchor(
                 viewport in (1.0..4000.0f32, 1.0..4000.0f32),
@@ -366,7 +383,13 @@ mod tests {
                 pinch in 0.1..10.0f32,
             ) {
                 let (ax, ay) = (anchor.0 * viewport.0, anchor.1 * viewport.1);
-                for op in [Op::Wheel(ax, ay, delta), Op::Pinch(pinch, ax, ay)] {
+                let center = (viewport.0 / 2.0, viewport.1 / 2.0);
+                for (op, (ax, ay)) in [
+                    (Op::Wheel(ax, ay, delta), (ax, ay)),
+                    (Op::Pinch(pinch, ax, ay), (ax, ay)),
+                    (Op::Step(true), center),
+                    (Op::Step(false), center),
+                ] {
                     let mut state = state_with(fit);
                     state.resize(viewport.0, viewport.1);
                     state.set_content(content.0, content.1);
@@ -470,8 +493,9 @@ mod tests {
                 }
             }
 
-            /// Drag deltas remain relative to the press. Scroll deltas accumulate,
-            /// with each scroll event bounded by the current geometry.
+            /// Drag deltas remain relative to the press. Each scroll event adds
+            /// its delta and clamps the result. On each axis that never clamps,
+            /// the sequence matches a single scroll by the sum of the raw deltas.
             #[test]
             fn prop_pan_to_is_absolute_from_the_press_and_pan_by_accumulates(
                 viewport in (1..4000u16, 1..4000u16),
@@ -497,28 +521,37 @@ mod tests {
                 let mut summed_scroll = fitted();
                 let start = scroll.offset;
                 let displayed = scroll.displayed();
-                let mut expected = start;
+                let mut expected_scroll = start;
+                let (mut sum_dx, mut sum_dy) = (0.0, 0.0);
+                let (mut clamped_x, mut clamped_y) = (false, false);
                 for &(dx, dy) in &deltas {
                     let (dx, dy) = (f32::from(dx), f32::from(dy));
                     drag.pan_to(dx, dy);
-                    let expected_drag =
-                        vp::clamp_offset(displayed, drag.vp_size, start.offset_by(dx, dy));
+                    let drag_target = ViewPoint::new(start.x + dx, start.y + dy);
+                    let expected_drag = vp::clamp_offset(displayed, drag.vp_size, drag_target);
                     prop_assert_eq!(drag.offset, expected_drag);
 
                     scroll.pan_by(dx, dy);
-                    expected = vp::clamp_offset(displayed, scroll.vp_size, expected.offset_by(dx, dy));
-                    prop_assert_eq!(scroll.offset, expected);
+                    let scroll_target = ViewPoint::new(expected_scroll.x + dx, expected_scroll.y + dy);
+                    expected_scroll = vp::clamp_offset(displayed, scroll.vp_size, scroll_target);
+                    clamped_x |= expected_scroll.x != scroll_target.x;
+                    clamped_y |= expected_scroll.y != scroll_target.y;
+                    sum_dx += dx;
+                    sum_dy += dy;
+                    prop_assert_eq!(scroll.offset, expected_scroll);
                 }
 
                 let &(last_dx, last_dy) = deltas.last().expect("at least two drag deltas");
                 last_drag.pan_to(f32::from(last_dx), f32::from(last_dy));
                 prop_assert_eq!(drag.geometry(), last_drag.geometry());
 
-                // This is the raw sum if no clamp intervened. Otherwise it is
-                // the sum of the movement accepted at each step. A later reversal
-                // cannot recover motion discarded by an earlier clamp.
-                summed_scroll.pan_by(expected.x - start.x, expected.y - start.y);
-                prop_assert_eq!(scroll.geometry(), summed_scroll.geometry());
+                summed_scroll.pan_by(sum_dx, sum_dy);
+                if !clamped_x {
+                    prop_assert_eq!(scroll.offset.x, summed_scroll.offset.x);
+                }
+                if !clamped_y {
+                    prop_assert_eq!(scroll.offset.y, summed_scroll.offset.y);
+                }
             }
         }
     }
