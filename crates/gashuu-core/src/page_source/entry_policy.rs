@@ -388,8 +388,10 @@ mod tests {
             if data.len() as u64 <= max {
                 prop_assert_eq!(result.as_ref().ok(), Some(&data));
             } else {
-                let expected = matches!(result, Err(CoreError::EntryTooLarge { name, max: cap }) if name == "page" && cap == max);
-                prop_assert!(expected);
+                prop_assert!(
+                    matches!(&result, Err(CoreError::EntryTooLarge { name, max: cap }) if name == "page" && *cap == max),
+                    "{result:?}"
+                );
             }
             Ok(())
         }

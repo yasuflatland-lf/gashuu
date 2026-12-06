@@ -129,6 +129,14 @@ fn tiny_zip_bytes() -> Vec<u8> {
     buf
 }
 
+/// Raw bytes of the shared CBR fixture, for tests that write it under several names.
+fn sample_cbr_bytes() -> Vec<u8> {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD
+        .decode(SAMPLE_CBR_B64)
+        .expect("fixture base64 must decode")
+}
+
 #[test]
 fn accepted_fd02_zip_with_only_a_zip_slip_image_is_empty_book() {
     let file = tempfile::Builder::new().suffix(".cbz").tempfile().unwrap();
@@ -314,7 +322,7 @@ fn open_routes_by_extension_then_magic() {
     let dir = tempfile::tempdir().unwrap();
     let zip = tiny_zip_bytes();
     #[cfg(feature = "rar")]
-    let rar = std::fs::read(write_cbr_with_suffix(SAMPLE_CBR_B64, ".cbr").path()).unwrap();
+    let rar = sample_cbr_bytes();
     let mut eocd = [0; 22];
     eocd[..4].copy_from_slice(b"PK\x05\x06");
     for (name, bytes, expected) in [
@@ -361,7 +369,7 @@ fn open_routes_by_extension_then_magic() {
 #[test]
 fn allow_rar_false_blocks_only_rar() {
     let dir = tempfile::tempdir().unwrap();
-    let rar = std::fs::read(write_cbr_with_suffix(SAMPLE_CBR_B64, ".cbr").path()).unwrap();
+    let rar = sample_cbr_bytes();
     for name in ["a.rar", "a.cbr", "spoof.bin"] {
         std::fs::write(dir.path().join(name), &rar).unwrap();
     }
@@ -565,7 +573,7 @@ fn probe_page_count_plain_text_file_returns_unsupported_format() {
 #[cfg(feature = "rar")]
 #[test]
 fn probe_page_count_cbr_fixture_returns_real_count() {
-    // SAMPLE_CBR_B64 contains 4 image pages (verified by cbr_extension_opens_rar_source).
+    // SAMPLE_CBR_B64 contains 4 image pages (pinned by open_routes_by_extension_then_magic).
     let cbr = write_cbr_with_suffix(SAMPLE_CBR_B64, ".cbr");
     let n = ArchiveLoader::probe_page_count_with_policy(cbr.path(), ArchivePolicy::default())
         .expect("probe cbr ok");
