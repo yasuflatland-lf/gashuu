@@ -20,6 +20,7 @@ mod empty_book;
 mod enum_adapters;
 mod handlers;
 mod i18n;
+mod image_slot;
 mod keymap;
 mod library_model;
 mod lifecycle;
@@ -27,6 +28,7 @@ mod navigation;
 mod open_book;
 mod open_controller;
 mod page_count_prefetch;
+mod page_index;
 mod page_jump;
 mod page_loader;
 mod picker;
@@ -198,7 +200,12 @@ fn run_app(boot: Bootstrap) -> Result<(), slint::PlatformError> {
     // dispatch dedup for cache-miss spreads.
     let pages = Rc::new(PageController::new(backend.clone()));
 
-    let viewer = ViewerPresenter::new(state.clone(), viewport.clone(), pages, localizer.clone());
+    let viewer = ViewerPresenter::new(
+        Rc::clone(&state),
+        Rc::clone(&viewport),
+        pages,
+        Rc::clone(&localizer),
+    );
 
     // Bulk-add controller (issue 206): probes each source off the UI thread so a bulk
     // add never freezes the event loop. `start` dispatches; `add-finalize` applies.

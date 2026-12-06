@@ -4,9 +4,7 @@
 //! that the Worker resolves asynchronously.
 
 #[cfg(test)]
-use gashuu_core::PageCount;
-#[cfg(test)]
-use gashuu_core::{ArchiveLoader, ArchivePolicy, PageSource};
+use gashuu_core::{ArchiveLoader, ArchivePolicy, PageCount, PageSource};
 use gashuu_core::{BookId, CoreError};
 use std::path::{Path, PathBuf};
 #[cfg(test)]
@@ -50,7 +48,7 @@ fn identity(path: &Path) -> PathBuf {
 
 /// Resolve an ID to a desktop path or a Worker-relative OPFS path.
 pub(crate) fn locate(id: &BookId) -> PathBuf {
-    PathBuf::from(id.as_str())
+    id.location().to_path_buf()
 }
 
 /// Invert `locate` for a picked or recent path before canonicalization.

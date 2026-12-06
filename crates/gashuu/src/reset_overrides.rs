@@ -56,7 +56,7 @@ impl ResetOverridesUseCase {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use crate::{runtime_view::RuntimeView, LeavePointService};
+    use crate::LeavePointService;
     use gashuu_core::{BlobStore, FitMode, FsBlobStore, LibraryStore, Settings};
     use std::sync::{
         atomic::{AtomicUsize, Ordering},

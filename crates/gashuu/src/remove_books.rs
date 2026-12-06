@@ -264,8 +264,7 @@ mod tests {
     use super::*;
     use crate::view_sync::{LeavePointService, ViewModeRoute};
     use crate::viewport::ViewportState;
-    use gashuu_core::PageCount;
-    use gashuu_core::{CoverMode, FitMode, ReadingDirection, ResolvedView, SpreadMode};
+    use gashuu_core::{CoverMode, FitMode, PageCount, ReadingDirection, ResolvedView, SpreadMode};
 
     /// Build a real failing `CoreError` for the save-result arguments. Uses the
     /// `Io` variant (the simplest existing variant; `CoreError: From<io::Error>`),

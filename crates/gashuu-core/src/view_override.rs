@@ -77,8 +77,7 @@ impl ViewOverride {
 /// Fully resolved view preferences for one open book: every field concrete (no
 /// `Option`). Derived via `ViewOverride::resolve`. Also stores the global view
 /// defaults in `Settings`, where serde flattens it into the top-level keys.
-/// Consumed by `ViewerState::apply_resolved_view`; the `fit_mode` field is applied
-/// separately by the caller via `ViewportState::set_fit(resolved.fit_mode)`.
+/// The UI installs all four modes via `RuntimeView::apply`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ResolvedView {

@@ -1,15 +1,14 @@
 use super::{resolve_visible_or_warn, OpenFlow};
 use crate::{
     backend::{BackendError, OpenedBook},
-    book_path::{locate, request_id},
     current_book_name,
     dialog_session::{DialogScope, DialogSession},
-    i18n, open_book,
+    open_book,
     open_controller::OpenController,
     runtime_view::RuntimeView,
     screen_nav::ScreenNav,
     stores::PersistenceContext,
-    ui_marshal::with_ui,
+    ui_marshal::{with_ui, Epoch},
     viewer_presenter::ViewerPresenter,
     viewer_state::ViewerState,
     CarouselRefresh, ViewerWindow,
@@ -23,29 +22,25 @@ fn open_and_enter(
     open_ctrl: &OpenController,
     settings: &RefCell<Settings>,
     state: &RefCell<ViewerState>,
-    localizer: &i18n::Localizer,
-    path: std::path::PathBuf,
+    id: BookId,
 ) {
-    if let Err(error) = start_open(
+    start_open(
         ui.as_weak(),
         open_ctrl,
-        &path,
+        id,
         settings.borrow().archive_policy(),
         state.borrow().cache_config(),
-    ) {
-        ui.set_status_text(i18n::dynamic::open_error(localizer.loader(), &error).into());
-    }
+    );
 }
 
 fn start_open(
     weak: slint::Weak<ViewerWindow>,
     ctrl: &OpenController,
-    path: &std::path::Path,
+    id: BookId,
     policy: gashuu_core::ArchivePolicy,
     cache: gashuu_core::CacheConfig,
-) -> Result<(), BackendError> {
-    ctrl.start(weak, request_id(path)?, policy, cache);
-    Ok(())
+) {
+    ctrl.start(weak, id, policy, cache);
 }
 
 /// UI-7: a visible dialog with an active session must close before an open is applied.
@@ -114,7 +109,7 @@ pub(crate) fn wire_open_book_handlers(
         let runtime = RuntimeView::new(Rc::clone(viewer.state()), Rc::clone(viewer.viewport()));
         let carousel = carousel.clone();
         ui.on_open_finalize(move |epoch| {
-            let Some(epoch) = crate::ui_marshal::Epoch::from_slint(epoch) else {
+            let Some(epoch) = Epoch::from_slint(epoch) else {
                 return;
             };
             with_ui(&ui_weak, |ui| {
@@ -163,8 +158,7 @@ pub(crate) fn wire_open_book_handlers(
                     &open.open_ctrl,
                     &persistence.settings,
                     viewer.state(),
-                    &carousel.localizer,
-                    locate(&id),
+                    id,
                 );
             })
         });
@@ -195,8 +189,7 @@ pub(crate) fn wire_open_book_handlers(
                     &open.open_ctrl,
                     &persistence.settings,
                     viewer.state(),
-                    &carousel.localizer,
-                    locate(&id),
+                    id,
                 );
             })
         });

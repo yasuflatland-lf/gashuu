@@ -2,7 +2,6 @@
 
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::fmt::Write;
 
 /// Parse a `SHA256SUMS` file into a `filename -> lowercase-hex` map. Accepts the
 /// coreutils format `"<hex>  <name>"` and the binary-marker `"<hex> *<name>"`.
@@ -24,12 +23,7 @@ pub fn parse_sha256sums(text: &str) -> HashMap<String, String> {
 
 /// Lowercase hex SHA-256 of `bytes`.
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut s = String::with_capacity(digest.len() * 2);
-    for b in digest {
-        let _ = write!(s, "{b:02x}");
-    }
-    s
+    crate::lower_hex(&Sha256::digest(bytes))
 }
 
 /// True iff `bytes` hashes to `expected_hex` (case-insensitive).
@@ -41,6 +35,7 @@ pub fn is_verified(bytes: &[u8], expected_hex: &str) -> bool {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+    use std::fmt::Write;
 
     fn checksum_padding() -> impl Strategy<Value = &'static str> {
         prop::sample::select(&["", "\n", " \t\r\n", "\n \t\n"][..])

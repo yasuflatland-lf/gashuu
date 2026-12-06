@@ -45,7 +45,6 @@ impl PersistedDocument for Settings {
 mod tests {
     use super::*;
     use crate::window_geometry::{Rect, WindowGeometry};
-    use crate::SETTINGS_VERSION;
     use crate::{CoverMode, FitMode, Language, ReadingDirection, ResolvedView, SpreadMode};
 
     fn non_default_settings() -> Settings {

@@ -120,7 +120,7 @@ impl FsThumbStore {
 
 impl ThumbStore for FsThumbStore {
     fn fingerprint(&self, id: &BookId) -> BookFingerprint {
-        let path = Path::new(id.as_str());
+        let path = id.location();
         BookFingerprint::of_path(path, content_stamp(path))
     }
 
@@ -139,7 +139,7 @@ impl ThumbStore for FsThumbStore {
     }
 
     fn purge_book(&self, id: &BookId) -> usize {
-        let prefix = BookFingerprint::path_prefix(Path::new(id.as_str()));
+        let prefix = BookFingerprint::path_prefix(id.location());
         let mut removed = 0;
         for_each_cache_file(&self.dir, |entry, _| {
             let name = entry.file_name();

@@ -5,8 +5,7 @@ use super::{
     BackendError, CountResult, Done, ImageResult, ImportedBook, OpenedBook, SessionId, SpreadPages,
 };
 use crate::picker::UploadHandle;
-use gashuu_core::PageCount;
-use gashuu_core::{ArchivePolicy, BookId, CacheConfig, DecodedImage, DecodedLru};
+use gashuu_core::{ArchivePolicy, BookId, CacheConfig, DecodedImage, DecodedLru, PageCount};
 use gashuu_worker::protocol::{
     self, ImageMeta, ReqId, WireResult, WorkerRequest as Request, WorkerResponse as Response,
 };
@@ -155,7 +154,7 @@ impl<F> WebClient<F> {
             )
         {
             if let Request::DeleteBook { id } = &request {
-                self.queued_deletes.insert(BookId::new(id));
+                self.queued_deletes.insert(id.clone());
             }
             self.waiting_storage.push_back((request, file));
             return vec![];
@@ -211,7 +210,7 @@ impl<F> WebClient<F> {
         self.queue(Pending::Open(session, cache, done), |req| Request::Open {
             req,
             session: session.0,
-            id: id.to_string(),
+            id: id.clone(),
             allow_rar: policy.allow_rar,
         })
     }
@@ -317,7 +316,7 @@ impl<F> WebClient<F> {
             Request::Cover {
                 req,
                 gen,
-                id: id.to_string(),
+                id: id.clone(),
                 max_side,
                 want_count,
             }
@@ -352,7 +351,7 @@ impl<F> WebClient<F> {
         self.queue(Pending::Count(target, done), |req| {
             Request::ProbePageCount {
                 req,
-                id: id.to_string(),
+                id: id.clone(),
                 allow_rar: policy.allow_rar,
             }
         })
@@ -410,7 +409,6 @@ impl<F> WebClient<F> {
         now_ms: Option<f64>,
         done: Done<super::SweepReport>,
     ) -> Effects<F> {
-        let keep = keep.into_iter().map(|id| id.to_string()).collect();
         self.queue(Pending::Sweep(done), |req| Request::Sweep {
             req,
             keep,
@@ -419,11 +417,11 @@ impl<F> WebClient<F> {
     }
 
     pub(super) fn discard(&mut self, id: &BookId) -> Vec<Outgoing<F>> {
-        self.post(Request::DeleteBook { id: id.to_string() })
+        self.post(Request::DeleteBook { id: id.clone() })
     }
 
     pub(super) fn discard_stale(&mut self, id: &BookId) -> Vec<Outgoing<F>> {
-        self.send(Request::DeleteBook { id: id.to_string() }, None)
+        self.send(Request::DeleteBook { id: id.clone() }, None)
     }
 
     pub(super) fn after_delivery(&mut self) -> Vec<Outgoing<F>> {
@@ -450,7 +448,7 @@ impl<F> WebClient<F> {
             };
             if let Request::DeleteBook { id } = &request {
                 if !remaining_deletes.contains(id) {
-                    self.queued_deletes.remove(&BookId::new(id));
+                    self.queued_deletes.remove(id);
                 }
             }
             outgoing.extend(self.post_with_file(request, file));
@@ -515,7 +513,7 @@ impl<F> WebClient<F> {
                 }
                 let opened = OpenedBook {
                     session,
-                    id: BookId::new(meta.id),
+                    id: meta.id,
                     page_count: PageCount::new(meta.page_count as usize),
                     skipped: meta.skipped as usize,
                     listing_truncated: meta.listing_truncated,
@@ -581,7 +579,7 @@ impl<F> WebClient<F> {
                     removed,
                     skipped_recent,
                     skipped_locked,
-                    present: present.into_iter().map(BookId::new).collect(),
+                    present,
                 };
                 tracing::info!(
                     removed = report.removed,
@@ -597,7 +595,7 @@ impl<F> WebClient<F> {
                         PageCount::new(meta.page_count as usize).ok_or(BackendError::EmptyBook)?;
                     Ok(ImportedBook {
                         duplicate: meta.duplicate,
-                        id: BookId::new(meta.id),
+                        id: meta.id,
                         title: meta.title,
                         page_count,
                     })

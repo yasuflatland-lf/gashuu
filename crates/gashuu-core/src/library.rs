@@ -5,8 +5,7 @@
 
 use crate::reading_progress::ReadingProgress;
 use crate::view_override::ViewOverride;
-use crate::BookId;
-use crate::PageCount;
+use crate::{BookId, PageCount};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -237,6 +236,13 @@ impl Library {
         Self::default()
     }
 
+    /// Use the shelf title when present, otherwise derive one from the location.
+    pub fn title_for(&self, id: &BookId, is_dir: bool) -> String {
+        self.book(id)
+            .map(|book| book.title().to_owned())
+            .unwrap_or_else(|| id.derived_title(is_dir))
+    }
+
     /// The books in natural title (carousel) order, with raw ID tie-break.
     pub fn books(&self) -> &[Book] {
         &self.books
@@ -308,7 +314,7 @@ impl Library {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn recanonicalize_and_merge(&mut self) {
         let (books, remap) = merge_by_key(std::mem::take(&mut self.books), |book| {
-            let canonical = canonical_identity(Path::new(book.id().as_str()));
+            let canonical = canonical_identity(book.id().location());
             BookId::from_canonical_path(&canonical).unwrap_or_else(|_| book.id().clone())
         });
         self.books = books;

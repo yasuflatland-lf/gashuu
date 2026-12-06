@@ -46,13 +46,12 @@ Model the four preferences as a PER-BOOK override that falls back to the global 
 
    > Note: the library-screen dialog's seeding/restore gained a runtime SNAPSHOT (including the
    > pending "inherit global" flag) — see the Amendment at the end of this record.
-5. **Two NAMED writes, one per scope, behind ONE routing chokepoint.** `reconcile_settings` (now `apply_runtime_view_to_settings`)
-   writes runtime → GLOBAL `Settings` (only via the Library settings dialog and the no-book-open
-   exit path); `write_back_view_override` (now `stage_view_override_write_back`) writes runtime →
-   the open book's per-book override (at every leave point). Both are PRIVATE to `main.rs` (now
-   `view_sync.rs` after the Wave-1 DDD split) and reached only through `persist_view_modes` (now `LeavePointService::persist`)
-   `(route: ViewModeRoute, …)`, which routes by named leave point to the
-   correct sink (Wave-1 DDD refactor — see Implementation notes). The aggregate owns the mutation
+5. **Two named writes, one per scope.** `LeavePointService::persist(route)` in `view_sync.rs`
+   routes each leave point to the appropriate sink. `RuntimeView::store_as_global` writes the
+   runtime modes to global `Settings` on Library dialog close and on exit or dialog-free suspend
+   with no book open. `DialogSession::end` also uses it to commit a Library-scope edit before
+   restoring the book's view. The private `stage_view_override_write_back` stages the open book's
+   override on per-book leave routes. The aggregate owns the override mutation
    (`Library::set_overrides` / `overrides_for`); there is no `Book` setter.
 
 ## Alternatives considered
@@ -84,7 +83,7 @@ Model the four preferences as a PER-BOOK override that falls back to the global 
 - The merge rule lives in exactly one place (`resolve`), unit-tested with per-field ISOLATION tests
   (each field resolves to its OWN global field) that guard a field-swap copy/paste bug.
 - The core stays headless: `ViewOverride`/`ResolvedView` carry no `slint`/`tracing`; the UI consumes
-  `ResolvedView` via `apply_resolved_view` (+ `ViewportState::set_fit`).
+  `ResolvedView` via `RuntimeView::apply`.
 
 ### Costs / trade-offs accepted
 
@@ -98,7 +97,7 @@ Model the four preferences as a PER-BOOK override that falls back to the global 
 ## Implementation notes (as-built deltas)
 
 - **A shipped-then-caught clobber bug.** When a global-only setting becomes per-context, EVERY
-  runtime→global write (`reconcile_settings` (now `apply_runtime_view_to_settings`)) becomes a
+  runtime→global write (formerly `reconcile_settings`, now `RuntimeView::store_as_global`) becomes a
   potential clobber. The plan gated the EXIT reconcile on "no book open" but MISSED a second
   reconcile on the open path (inside
   `OpenBookUseCase::run`, behind the `track_recent_files` save gate): runtime modes are NOT reset on
@@ -138,16 +137,19 @@ Model the four preferences as a PER-BOOK override that falls back to the global 
 - **`DialogSession` (`crates/gashuu/src/dialog_session.rs`) is the seam Decision 4 did not name.**
   `open(scope, ...)` records `DialogScope::Library` or `Viewer`. Library scope captures
   `RuntimeSnapshot { view: ResolvedView, inherit_pending: bool }` for the open book (`None` when no
-  book is open) and THEN global-seeds the runtime; Viewer scope touches no runtime state.
+  book is open) and THEN seeds the runtime with `RuntimeView::apply_global`. Viewer scope
+  leaves the runtime untouched.
   Persistence routes by this recorded scope, not the screen at close; focus restoration still uses
   the current screen.
-- **Idempotent `end()` closes every session boundary.** It restores a Library snapshot via
-  `apply_resolved_view` and THEN the flag, then clears both scope and snapshot. It is called from
-  both `on_close_settings` branches, from `run_exit_persistence` before `AppExit` persistence, and
-  from `on_open_finalize` before `apply_probed` (four call sites total).
-- **The restore ORDER is load-bearing.** `apply_resolved_view` calls the value-changing `set_*`
-  methods, which CLEAR `inherit_pending`; restoring the flag first would be a no-op. "Reset to
-  global" (`reset_to_global`) has the same apply-then-mark order for exactly the same reason.
+- **Idempotent `end()` closes every session boundary.** It commits the Library edit via
+  `RuntimeView::store_as_global`, restores the book's view via `RuntimeView::apply`, and then
+  restores the pending reset intent before clearing the scope and snapshot. It is called from
+  both `on_close_settings` branches, from `run_exit_persistence` before `AppExit` persistence,
+  and from `on_open_finalize` before `apply_probed` (four call sites total).
+- **The restore order is load-bearing.** The original setters cleared the pending flag on mode
+  changes, so the session had to restore it after applying the view. Under the sub-amendment
+  below, the pending intent records the restored view when applicable. "Reset to global"
+  (`reset_to_global`) uses `RuntimeView::apply_global` before recording the installed view.
 - **The defect this closes.** A global edit made from the Library dialog mutated the SHARED runtime
   and cleared the OPEN BOOK's `inherit_pending`; the next leave point then wrote a FULL override
   pinning the OLD global values onto that book — the reset silently undone AND frozen stale. On the
