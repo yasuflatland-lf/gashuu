@@ -1,10 +1,10 @@
 //! Bridge worker messages to the portable dispatcher.
 
 use crate::opfs;
-use gashuu_core::{BookId, ImageCratePageDecoder, ReadAt, ThumbStore, COVER_MAX_SIDE};
+use gashuu_core::{BookId, ImageCratePageDecoder, ReadAt, ThumbStore};
 use gashuu_web_decode::NativePageDecoder;
 use gashuu_worker::{
-    cover_store::{plan_cover_prune, StagedCoverStore},
+    cover_store::StagedCoverStore,
     dispatcher::{Dispatcher, Lane, Reply},
     protocol::{self, ImportedMeta, WireResult, WorkerRequest, WorkerResponse},
     wire_error::WireError,
@@ -149,7 +149,7 @@ async fn drain(
                 }
                 // Covers are always requested at COVER_MAX_SIDE; purge that side.
                 let store = &worker.cover_store;
-                store.purge_cover(store.fingerprint(&BookId::new(&id)), &[COVER_MAX_SIDE]);
+                store.purge_book(&BookId::new(&id));
                 flush_covers(store).await;
             }
             WorkerRequest::ClearCovers => {
@@ -158,8 +158,12 @@ async fn drain(
             }
             WorkerRequest::PruneCovers { max_bytes } => match opfs::list_covers().await {
                 Ok(files) => {
-                    for name in plan_cover_prune(&files, max_bytes) {
-                        warn(opfs::remove_cover(&name).await);
+                    let mut plan = gashuu_worker::cover_store::cover_prune_plan(files, max_bytes);
+                    while let Some(victim) = plan.next_victim() {
+                        match opfs::remove_cover(&victim.name).await {
+                            Ok(()) => plan.removed(victim.size),
+                            Err(error) => warn(Err(error)),
+                        }
                     }
                 }
                 Err(error) => warn(Err(error)),

@@ -73,8 +73,8 @@ were extracted from `folder.rs` so `FolderSource`/`ZipSource`/`RarSource` recogn
 identically. `enclosed_name` is the traversal/zip-slip guard rejecting absolute /
 root-or-prefix / any `..` paths, mirroring `zip`'s protection for RAR entries; `MAX_ENTRY_BYTES`
 lives here (neutral shared 500 MB archive-entry ceiling imported by
-both `zip.rs` and `rar.rs`). Filename ordering logic (`natural_cmp` and its helpers) was
-extracted to `ordering.rs` in #82. The pre-allocation bound (`INITIAL_READ_CAPACITY`,
+both `zip.rs` and `rar.rs`). Page sources share the `natural_path_cmp` comparator in
+`ordering.rs`. The pre-allocation bound (`INITIAL_READ_CAPACITY`,
 `initial_capacity`) and the post-materialization rejection (`reject_over_actual`) live here too —
 see the two paragraphs below.
 
@@ -101,12 +101,12 @@ bounds the blast radius — it is **not** parity with Zip/Folder. The format-spe
 
 ### ordering.rs
 
-`ordering.rs`. Shared numeric-aware natural-ordering comparator: `pub(crate) natural_cmp`
-plus private helpers `take_digits`/`cmp_numeric`. Numeric-aware so `vol 1 < vol 2 < vol 10`
-(digit runs are compared by numeric value, not lexicographically). Extracted from
-`page_source::entry_policy` (#82) so the comparator is reachable from both page-source filename
-sorting (`FolderSource`/`ZipSource`/`RarSource`) and `Library` book ordering — a private submodule
-helper in `entry_policy.rs` could not be reused across the crate.
+The library orders titles with `natural_cmp`, which compares digit runs by numeric value
+(`vol 2 < vol 10`) and breaks natural ties with the raw title. Folder, ZIP, and RAR
+page sources use `natural_path_cmp`. It splits paths on either slash style and compares
+each component with `natural_cmp`, so folders that differ in padding or case stay distinct.
+A shorter component sequence sorts before its extensions. Raw paths break ties when all
+components match.
 
 ### ArchiveLoader
 
@@ -171,19 +171,23 @@ propagates read and decode errors. It returns
 ### thumbnail_cache
 
 `thumb_store.rs` defines the headless `ThumbStore` port. Its filesystem
-implementation, `FsThumbStore` in `thumbnail_cache.rs`, fingerprints the
-canonical path in a desktop book ID and the current source mtime. The resulting
-`BookFingerprint` is the FNV-1a state shared by that book's cover and page
-keys. `cache_key` and `page_cache_key` preserve the existing filename recipe.
-`NullThumbStore` fingerprints the ID's UTF-8 bytes, always misses and reports
+implementation, `FsThumbStore` in `thumbnail_cache.rs`, fingerprints the path
+in a desktop book ID and the current content stamp (mtime to the nanosecond and
+file byte length). `ThumbSlot::file_name` produces `<path hash>-<entry hash>.qoi`,
+folding the stamp, thumbnail size, and any page index into the entry hash.
+Browser covers keep the original single-hash names based on immutable IDs.
+`NullThumbStore` fingerprints an ID's UTF-8 bytes, always misses and reports
 zero removals.
 
-`FsThumbStore` stores files under the platform cache directory in `thumbnails/`.
-It writes QOI images atomically to `<key>.qoi`. A successful read refreshes the
-file's mtime. `prune(max_bytes)` evicts images in ascending (mtime, filename)
-order and reclaims legacy PNGs and stale temporary files. Both `clear` and
-`prune` report the bytes and files actually removed. The UI owns the retention
-limit of 256 MiB in `CoverCachePolicy::DEFAULT`.
+`FsThumbStore` writes QOI images atomically under the platform cache directory
+in `thumbnails/`. A successful read refreshes the cache file's mtime.
+`purge_book` unlinks every QOI with the desktop book's path-hash prefix, even
+after the source has changed or disappeared. Legacy single-hash desktop QOIs
+are orphaned once and reclaimed by `prune` or `clear`. `prune(max_bytes)` uses
+the shared `PrunePlan` to evict images in ascending (mtime, filename) order
+and reclaims legacy PNGs and stale temporary files. Both `clear` and `prune`
+report the bytes and files actually removed. The UI owns the 256 MiB
+retention limit in `CoverCachePolicy::DEFAULT`.
 
 ### cache::ImageCache
 
@@ -217,12 +221,16 @@ Intentionally not `Deserialize` (that would bypass the clamp). See
 ### spread
 
 `SpreadNavigation` is the public entry point for spread navigation. It owns
-`(total, spread_mode, cover_mode, viewport_aspect, index)` and keeps `index` at a valid leading
-page after every mutation. Jumps, next/previous, previews, and resume positions all use the
-same crate-private pairing functions (`spread_at`, `next_leading`, `prev_leading`, and
-`normalize_leading`). The crate-private `SpreadContext` bundles the page count, resolved layout,
-and cover mode for those calls. A `Spread` contains a leading page index and an optional trailing
-index in reading order. Pairing is independent of reading direction and page placement.
+`(total, spread_mode, cover_mode, viewport_aspect, anchor)` and derives `index()` as the leading
+page of the spread containing the anchor. Jumps and successful next/previous moves set the anchor
+to the destination spread's leading page. Mode and viewport changes preserve it.
+`set_page_count(Option<NonZeroUsize>)` resets the anchor to 0.
+Jumps, next/previous, previews, and resume positions all use the same crate-private pairing
+functions (`spread_at`, `next_leading`, `prev_leading`, and `normalize_leading`). The crate-private
+`SpreadContext` bundles the page count, resolved layout, and cover mode for those calls. On a
+`Spread`, `leading()` and `trailing()` return the leading and optional trailing page indices in
+reading order, `is_double()` reports whether the spread shows two pages, and `contains(page)`
+checks whether it shows that page. Pairing is independent of reading direction and page placement.
 
 `scrub_fraction_to_page(fraction, page_count, direction: ReadingDirection)` maps the on-screen
 scrub position to a raw page index. It reverses the fraction for right-to-left reading before
@@ -351,13 +359,12 @@ displayed spread contains the final page. On reopen, the stored page selects the
 the current layout. A different window aspect in Auto mode or a change to inherited view
 settings can change that spread.
 
-Construction clamps `last_viewed` to `total - 1` when the total is known and leaves it verbatim
-when the total is unknown (nothing bounds an unknown book). Its derivations are `current()`
-(1-based, `last_viewed + 1` saturating, always ≥ 1),
-and `fraction()` (position-normalized `last_viewed / (total - 1)`, clamped to `0.0..=1.0`).
-An unknown total and a one-page total both yield `fraction() == 0.0`.
+Construction stores the recorded index verbatim. `last_viewed()` reads it clamped to
+`total - 1` when the total is known. `current()` adds one to the resume index with
+saturation. For totals above one, `fraction()` divides the resume index by
+`total - 1`, so a recorded index past the final page yields `1.0`.
+An unknown total yields `0.0`, and a one-page total yields `1.0`.
 The non-zero total type makes `Some(0)` unrepresentable.
-For totals greater than one, a stale position past the final page clamps to `fraction() == 1.0`.
 
 This is the single home of the fraction guard and 1-based offset that BOTH the carousel
 (`library_model::carousel_data_for_indices` via `Book::progress()`) and the open-time resume
@@ -407,9 +414,11 @@ preserves its stored title on subsequent opens. It applies a known page count an
 book's resolved view before jumping to the returned resume position. It rejects empty sources
 before registration (see [ADR-0009](ADRs/0009-reject-empty-books.md)).
 
-`set_resume_page` and `set_page_count` report whether stored progress changed. They delegate to
-`ReadingProgress` for clamping. Identity merges construct the survivor's progress from the maximum
-resume index and the first known count in shelf order. Deserialization also clamps stale indices.
+`set_resume_page` and `set_page_count` report whether stored progress changed. Writing back the
+displayed resume page and updating the total both preserve the recorded index. Identity merges
+keep the known-total member with the largest clamped resume index, preferring the first on ties.
+If all totals are unknown, they keep the highest recorded index. Deserialization preserves the
+recorded index even when it exceeds the final page index.
 The version 1 document stores progress as `last_page` and `page_count`, with `0` as the unknown
 count. `Book::progress()` provides the in-memory value for registration and carousel projection.
 
@@ -671,7 +680,7 @@ The backend owns decoded pages throughout the session.
 
 The scrubber uses `scrub_fraction_to_page` to translate its fraction to a zero-based page
 in either reading direction. `preview_is_double` checks the effective layout without moving
-the reading position. Spread and cover changes normalize the position to a valid leading page.
+the reading position. Spread and cover changes derive the visible spread from the anchor page.
 Changing reading direction alters placement while preserving that page.
 
 ### ViewportState
@@ -730,8 +739,8 @@ data and touches no Slint; the UI tail lives in `carousel_refresh::finalize_remo
   as `Rc<RefCell<…>>` fields: `ViewerState`, `DialogSession`, `Library`, `LibrarySearchState`, and
   `LibrarySelectionState`. `run(&self) -> RemoveOutcome` (no `ui` arg — headless) executes the full
   destructive transaction in the non-negotiable order: snapshot selected IDs → mutate+save with
-  rollback (via `remove_books_with_rollback`) → fingerprint the removed IDs and purge
-  their covers and page thumbnails → clear the viewer via `ViewerState::close()` and
+  rollback (via `remove_books_with_rollback`) → purge all covers and page thumbnails
+  by each removed book's path-hash prefix on desktop → clear the viewer via `ViewerState::close()` and
   its pending intent via `DialogSession::clear_pending_inherit()` when the open book was deleted,
   recording `closed_open_book` in the outcome
   so the Slint side can blank the title bar → recompute the search projection → clear the selection
@@ -850,10 +859,10 @@ library-index projection order and skipping out-of-range indices. The indices co
 natural-order `Library::books()` projection — no independent sort here; see `Library aggregate`
 in the core section. The carousel counterpart of `thumbnail_strip`'s row mapping —
 keeps the derivation table-testable without a display backend. Each row is built from
-`Book::progress()`: 1-based `current = ReadingProgress::current()` (`last_viewed + 1`, saturating);
-`progress = ReadingProgress::fraction()` (position-normalized over `total - 1`; an unknown or
-one-page total → `0.0`, final page and overshoot clamp to `1.0`);
-`total = ReadingProgress::total() -> Option<usize>`. The free derivation no longer lives in `library_model`
+`Book::progress()`: 1-based `current = ReadingProgress::current()` (`last_viewed() + 1`, saturating)
+and `progress = ReadingProgress::fraction()` (position-normalized over `total - 1`, with `0.0`
+for an unknown total and `1.0` for a one-page total or a resume at the final page).
+`total = ReadingProgress::total() -> Option<NonZeroUsize>`. The free derivation no longer lives in `library_model`
 — it is centralised in `ReadingProgress` (see core entry below). `available` is derived by an injected predicate, keeping the availability decision outside core. `bookmarked: bool` is a pure derivation computed in
 `carousel_data_for_indices`: `Some(book.id()) == library.last_opened()` — true for at most one row
 (the last-opened book); the `BookmarkRibbon` atom in `CoverCard` shows when this is `true`.
@@ -973,8 +982,8 @@ Message-ID naming convention: [conventions.md](conventions.md), "Fluent catalog 
 `page_jump.rs`. PURE (Slint-free, table-tested) parser for the `ViewerPill` page-jump field:
 `parse_page_jump(input: &str, total: usize) -> Option<usize>` maps a 1-based string input to a
 0-based page index. Returns `None` for empty / all-whitespace / non-numeric input and for
-`total == 0`; otherwise clamps the numeric value to `[1, total]` (treating `0` as `1`) and
-subtracts 1. Replaces the removed `page_counter.rs`. The viewer wires the parsed index through
+`total == 0`; otherwise clamps the numeric value to `[1, total]` (treating `0` as `1` and a value
+too large for `usize` as past the end) and subtracts 1. Replaces the removed `page_counter.rs`. The viewer wires the parsed index through
 `ViewerState::jump_to` (same "did it move → caller refreshes" convention as the scrubber).
 
 ### handlers
@@ -1075,7 +1084,8 @@ the `UpdateError {Http, Io, Verify}` glue error.
   persistence runs BEFORE the replacement process is spawned, and only then `exit(0)`. The order is
   load-bearing (the new instance reads `settings.json` / `library.json` at startup), and `exit(0)`
   still happens even when the spawn failed.
-- **`handlers/update.rs`** — `wire_update_handlers` + `start_update_check`. Every dialog arm asks
+- **`handlers/update.rs`** — `wire_update_handlers` + `start_update_check`. A UI-thread single-flight guard
+  lets startup and Settings requests share one fetch, with manual requests taking precedence. Every dialog arm asks
   `gashuu_core::is_action_allowed(action, ui.get_update_in_progress())` first, so the in-progress
   BLOCK is a core decision, not UI-local logic; and every dismissal arm calls the local
   `restore_focus_after_dialog`, which builds a `ModalStack` from the live `show-*` flags and maps
@@ -1112,9 +1122,12 @@ winit event handler and cannot collide with the single `on_winit_window_event` s
 Everything is in physical pixels (matching `gashuu_core::WindowGeometry`). `restore_geometry(ui,
 settings)` is a no-op when nothing was saved; otherwise it arms a zero-delay single-shot timer
 (`arm_apply`) that defers the apply until the lazily-created winit window exists (winit 0.30 creates
-it only after `run()` spins), re-arming up to ~30 ticks. `apply_geometry` always applies the clamped
-size (`WindowGeometry::floored_size`) and applies the saved position only when it still lands on a
-monitor (`is_position_visible`), else centers on the primary monitor (`center_in`).
+it only after `run()` spins), re-arming up to ~30 ticks. Capture and deserialization both use
+`WindowGeometry::new` to discard oversized frames and floor undersized dimensions.
+`WindowGeometry::restore_on` keeps the saved size and position when the title-bar grab point falls
+on any monitor. Otherwise it centers the window on the primary monitor and shrinks it to fit,
+never below the minimum window size. If no monitors are known, it keeps the saved size and leaves
+placement to the OS. `apply_geometry` applies that decision.
 `capture_geometry(ui, &mut settings)` snapshots the live `size()`/`position()` into
 `settings.window` after `run()` returns, or from the relaunch bridge just before the self-update
 `exit(0)`. `monitor_rects` enumerates monitor bounds (primary first) via `with_winit_window`,
@@ -1372,8 +1385,10 @@ startup and after inventory changes; desktop does not construct this status.
 
 ### Web cover persistence
 
-The worker stores QOI covers at `covers/<cover_key>.qoi` in OPFS alongside `books/`.
+The worker stores QOI covers in the OPFS `covers/` directory alongside `books/`,
+using the filename from `ThumbSlot::Cover.file_name(..)`.
 The OPFS bridge preloads cover bytes before dispatch and applies the writes and removals
 queued by the staged `ThumbStore`. Reads and writes are best-effort. At startup, the
-worker prunes the oldest cover files to a 64 MiB budget. A `DeleteBook` request purges
+worker uses the same `PrunePlan` as desktop to prune covers to a 64 MiB budget.
+Only successful removals count toward that budget. A `DeleteBook` request purges
 the carousel cover at `COVER_MAX_SIDE`, the same size the UI requests.

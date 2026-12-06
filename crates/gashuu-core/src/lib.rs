@@ -73,7 +73,8 @@ pub use settings::{Settings, MAX_RECENT_SOURCES, SETTINGS_VERSION};
 pub use settings_store::SettingsStore;
 pub use spread::{scrub_fraction_to_page, Spread, SpreadNavigation};
 pub use thumb_store::{
-    BookFingerprint, ClearCacheReport, NullThumbStore, PruneReport, ThumbSlot, ThumbStore,
+    BookFingerprint, ClearCacheReport, ContentStamp, NullThumbStore, PruneCandidate, PrunePlan,
+    PruneReport, ThumbSlot, ThumbStore, THUMB_FILE_EXTENSION,
 };
 pub use thumbnail::{
     generate_cover, generate_one_thumbnail, PageThumbContext, COVER_MAX_SIDE,
@@ -96,7 +97,7 @@ pub use viewport::{
     anchored_zoom, centered_offset, clamp_offset, clamp_zoom, fit_scale, ViewPoint, ViewSize,
     ZOOM_MAX, ZOOM_MIN,
 };
-pub use window_geometry::{center_in, Rect, WindowGeometry, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
+pub use window_geometry::{Rect, Restore, WindowGeometry, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
 
 #[cfg(feature = "testing")]
 pub use page_source::MockPageSource;

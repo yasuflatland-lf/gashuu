@@ -527,9 +527,8 @@ pub(crate) fn wire_carousel_handlers(
         let state = Rc::clone(&state);
         ui.on_carousel_continue_reading(move || {
             with_ui(&ui_weak, |ui| {
-                // `Library::bookmark()` returns `last_opened` only when still on the shelf;
-                // a purged book yields None, counting as no bookmark (notice below).
-                let id = library.borrow().bookmark().cloned();
+                // When present, last_opened always names a shelved book.
+                let id = library.borrow().last_opened().cloned();
                 let Some(id) = id else {
                     // No registered bookmark — answer the click with a notice so
                     // the always-enabled capsule still gives feedback.

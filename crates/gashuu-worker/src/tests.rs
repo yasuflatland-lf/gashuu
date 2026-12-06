@@ -920,17 +920,7 @@ fn quota_preflight_accounts_for_usage_and_unknown_estimates() {
 
 mod props {
     use super::*;
-    use crate::cover_store::plan_cover_prune;
     use proptest::prelude::*;
-
-    fn cover_mtime() -> impl Strategy<Value = f64> {
-        prop_oneof![
-            prop::sample::select(&[-0.0, 0.0, 1.0, 2.0, f64::NAN][..]),
-            any::<u64>()
-                .prop_map(f64::from_bits)
-                .prop_filter("finite mtime", |t| t.is_finite()),
-        ]
-    }
 
     proptest! {
         /// Quota checks always return, and if an upload fits, any smaller upload fits under the same estimates.
@@ -945,38 +935,6 @@ mod props {
             let smaller_fits = fits_in_quota(smaller, usage, quota);
 
             prop_assert!(!fits || smaller_fits);
-        }
-
-        #[test]
-        fn cover_prune_removes_minimal_oldest_first_prefix(
-            entries in prop::collection::vec(
-                (prop_oneof![4 => 0u64..100, 1 => Just(u64::MAX)], cover_mtime()),
-                0..=12,
-            ),
-            max_bytes in prop_oneof![0u64..400, Just(0), Just(u64::MAX)],
-        ) {
-            // Descending names make equal mtimes exercise the name tiebreaker.
-            let files: Vec<_> = entries.into_iter().zip((0..12).rev())
-                .map(|((size, mtime), index)| (format!("cover-{index:02}"), size, mtime))
-                .collect();
-            let removed = plan_cover_prune(&files, max_bytes);
-
-            let mut oldest_first: Vec<_> = files.iter().collect();
-            oldest_first.sort_by(|(name_a, _, time_a), (name_b, _, time_b)| {
-                time_a.total_cmp(time_b).then_with(|| name_a.cmp(name_b))
-            });
-            let names: Vec<_> = oldest_first.iter().map(|(name, _, _)| name.clone()).collect();
-            prop_assert!(names.starts_with(&removed), "expected a prefix of {names:?}, got {removed:?}");
-
-            let remaining: u128 = oldest_first[removed.len()..].iter()
-                .map(|(_, size, _)| u128::from(*size))
-                .sum();
-            let budget = u128::from(max_bytes);
-            prop_assert!(remaining <= budget);
-            if !removed.is_empty() {
-                let last_removed_size = u128::from(oldest_first[removed.len() - 1].1);
-                prop_assert!(remaining + last_removed_size > budget);
-            }
         }
     }
 }
@@ -1026,12 +984,27 @@ fn import_rejects_a_rar_renamed_as_cbz() {
 }
 
 #[test]
+fn cover_prune_plan_orders_by_total_cmp() {
+    let files = [("n", f64::NAN), ("z", -0.0), ("p", 0.0), ("q", 1.0)]
+        .into_iter()
+        .map(|(name, time)| (name.to_owned(), 1, time))
+        .collect();
+    let mut plan = crate::cover_store::cover_prune_plan(files, 0);
+    let mut names = Vec::new();
+    while let Some(victim) = plan.next_victim() {
+        names.push(victim.name);
+        plan.removed(victim.size);
+    }
+    assert_eq!(names, ["z", "p", "q", "n"]);
+}
+
+#[test]
 fn cover_prune_and_staged_store_contract() {
-    use crate::cover_store::{cover_file_name, StagedCoverStore};
+    use crate::cover_store::StagedCoverStore;
     use gashuu_core::{BookFingerprint, BookId, ThumbSlot, ThumbStore};
     let fp = BookFingerprint::of_id(&BookId::new(ID));
-    let name = cover_file_name(fp, 512);
-    assert_eq!(name, format!("{}.qoi", fp.cover_key(512)));
+    let name = ThumbSlot::Cover.file_name(fp, 512);
+    assert_eq!(name, "899a0b6c28a6d072.qoi");
     let store = StagedCoverStore::default();
     let image = DecodedImage::new(vec![1, 2, 3, 255], 1, 1).unwrap();
     assert!(store.get(fp, ThumbSlot::Cover, 512).is_none());
@@ -1043,7 +1016,7 @@ fn cover_prune_and_staged_store_contract() {
         store.get(fp, ThumbSlot::Cover, 512).unwrap().rgba(),
         image.rgba()
     );
-    assert_eq!(store.purge_cover(fp, &[512]), 1);
+    assert_eq!(store.purge_book(&BookId::new(ID)), 1);
     assert_eq!(store.take_removals(), vec![name]);
     store.clear();
     assert!(store.take_clear());
@@ -1068,20 +1041,24 @@ fn cover_store_hit_skips_decode_and_still_counts() {
 
 #[test]
 fn staged_purge_only_removes_selected_book_and_bad_data_misses() {
-    use crate::cover_store::{cover_file_name, StagedCoverStore};
+    use crate::cover_store::StagedCoverStore;
     use gashuu_core::{BookId, ThumbSlot, ThumbStore};
     let store = StagedCoverStore::default();
-    let first = store.fingerprint(&BookId::new("first"));
+    let first_id = BookId::new("first");
+    let first = store.fingerprint(&first_id);
     let second = store.fingerprint(&BookId::new("second"));
     let image = fake_image();
     store.put(first, ThumbSlot::Cover, 512, &image).unwrap();
     store.put(second, ThumbSlot::Cover, 512, &image).unwrap();
-    assert_eq!(store.purge_cover(first, &[512]), 1);
-    assert_eq!(store.take_removals(), [cover_file_name(first, 512)]);
+    assert_eq!(store.purge_book(&first_id), 1);
+    assert_eq!(
+        store.take_removals(),
+        [ThumbSlot::Cover.file_name(first, 512)]
+    );
     let writes = store.take_writes();
     assert_eq!(writes.len(), 1);
-    assert_eq!(writes[0].0, cover_file_name(second, 512));
-    store.preload(cover_file_name(first, 512), vec![0, 1, 2]);
+    assert_eq!(writes[0].0, ThumbSlot::Cover.file_name(second, 512));
+    store.preload(ThumbSlot::Cover.file_name(first, 512), vec![0, 1, 2]);
     assert!(store.get(first, ThumbSlot::Cover, 512).is_none());
 }
 
@@ -1107,10 +1084,7 @@ fn failed_cover_write_does_not_prevent_reply() {
         ) -> Result<(), CoreError> {
             Err(CoreError::Io(io::Error::other("storage failure")))
         }
-        fn purge_cover(&self, _: BookFingerprint, _: &[u32]) -> usize {
-            0
-        }
-        fn purge_pages(&self, _: BookFingerprint, _: &[u32], _: usize) -> usize {
+        fn purge_book(&self, _: &BookId) -> usize {
             0
         }
         fn clear(&self) -> ClearCacheReport {

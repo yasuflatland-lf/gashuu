@@ -2,7 +2,10 @@
 
 use crate::blob_store::project_dirs;
 use crate::image_ops::{encode_qoi, DecodedImage};
-use crate::thumb_store::{BookFingerprint, ClearCacheReport, PruneReport, ThumbSlot, ThumbStore};
+use crate::thumb_store::{
+    BookFingerprint, ClearCacheReport, ContentStamp, PruneCandidate, PrunePlan, PruneReport,
+    ThumbSlot, ThumbStore, THUMB_FILE_EXTENSION,
+};
 use crate::{BookId, CoreError};
 use std::path::{Path, PathBuf};
 
@@ -13,16 +16,26 @@ fn fs_clock_now() -> std::time::SystemTime {
     std::time::SystemTime::now()
 }
 
-/// Filesystem mtime of `path` as whole seconds since the Unix epoch, or `0`
-/// when the file is missing / has no readable mtime. The ONLY implementation
-/// of the key-ingredient recipe — generation and purge must both use it.
-pub(crate) fn source_mtime_secs(path: &Path) -> i64 {
-    std::fs::metadata(path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+/// Read the source file's content stamp (mtime split into whole seconds and
+/// sub-second nanos since the Unix epoch, plus byte length). A missing file, an
+/// unreadable mtime, or a pre-epoch mtime yields [`ContentStamp::UNKNOWN`].
+/// This is the ONLY implementation of the key-ingredient recipe.
+pub(crate) fn content_stamp(path: &Path) -> ContentStamp {
+    let read = || {
+        let metadata = std::fs::metadata(path).ok()?;
+        let since_epoch = metadata
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?;
+        let secs = i64::try_from(since_epoch.as_secs()).ok()?;
+        Some(ContentStamp::new(
+            secs,
+            since_epoch.subsec_nanos(),
+            metadata.len(),
+        ))
+    };
+    read().unwrap_or(ContentStamp::UNKNOWN)
 }
 
 /// Age past which a `write_atomic` temp file (`.tmpXXXXXX`) is a crash leftover,
@@ -59,8 +72,8 @@ impl FsThumbStore {
         Self { dir }
     }
 
-    fn entry_path(&self, key: &str) -> PathBuf {
-        self.dir.join(format!("{key}.qoi"))
+    fn entry_path(&self, file_name: &str) -> PathBuf {
+        self.dir.join(file_name)
     }
 
     /// Look up a thumbnail in the cache, WRITING a hit's file mtime as a side
@@ -78,8 +91,8 @@ impl FsThumbStore {
     /// aging. The touch runs only AFTER a successful decode (corrupt files must
     /// age out) and is best-effort — a failure (entry pruned mid-read, read-only
     /// fs) costs nothing but eviction-order precision.
-    fn get_by_key(&self, key: &str) -> Option<DecodedImage> {
-        let path = self.entry_path(key);
+    fn get_by_file_name(&self, file_name: &str) -> Option<DecodedImage> {
+        let path = self.entry_path(file_name);
         let bytes = std::fs::read(&path).ok()?;
         let img = crate::image_ops::decode(&bytes).ok()?;
         let _ = std::fs::File::options()
@@ -98,9 +111,9 @@ impl FsThumbStore {
     /// `sync_all` + rename). The atomic rename keeps a concurrent reader from
     /// seeing a torn file, and the random temp name means concurrent `put`s of
     /// the same key never collide on a fixed temp path.
-    fn put_by_key(&self, key: &str, img: &DecodedImage) -> Result<(), CoreError> {
+    fn put_by_file_name(&self, file_name: &str, img: &DecodedImage) -> Result<(), CoreError> {
         let qoi_bytes = encode_qoi(img)?;
-        let target = self.entry_path(key);
+        let target = self.entry_path(file_name);
         crate::atomic_write::write_atomic(&target, &qoi_bytes)?;
         Ok(())
     }
@@ -109,11 +122,11 @@ impl FsThumbStore {
 impl ThumbStore for FsThumbStore {
     fn fingerprint(&self, id: &BookId) -> BookFingerprint {
         let path = Path::new(id.as_str());
-        BookFingerprint::of_path_and_mtime(path, source_mtime_secs(path))
+        BookFingerprint::of_path(path, content_stamp(path))
     }
 
     fn get(&self, fp: BookFingerprint, slot: ThumbSlot, max_side: u32) -> Option<DecodedImage> {
-        self.get_by_key(&slot.key(fp, max_side))
+        self.get_by_file_name(&slot.file_name(fp, max_side))
     }
 
     fn put(
@@ -123,31 +136,22 @@ impl ThumbStore for FsThumbStore {
         max_side: u32,
         img: &DecodedImage,
     ) -> Result<(), CoreError> {
-        self.put_by_key(&slot.key(fp, max_side), img)
+        self.put_by_file_name(&slot.file_name(fp, max_side), img)
     }
 
-    fn purge_cover(&self, fp: BookFingerprint, max_sides: &[u32]) -> usize {
-        max_sides
-            .iter()
-            .filter(|&&max_side| {
-                let key = fp.cover_key(max_side);
-                let target = self.entry_path(&key);
-                std::fs::remove_file(&target).is_ok()
-            })
-            .count()
-    }
-
-    fn purge_pages(&self, fp: BookFingerprint, max_sides: &[u32], page_count: usize) -> usize {
+    fn purge_book(&self, id: &BookId) -> usize {
+        let prefix = BookFingerprint::path_prefix(Path::new(id.as_str()));
         let mut removed = 0;
-        for &max_side in max_sides {
-            for i in 0..page_count {
-                let key = fp.page_key(max_side, i);
-                let target = self.entry_path(&key);
-                if std::fs::remove_file(&target).is_ok() {
-                    removed += 1;
-                }
+        for_each_cache_file(&self.dir, |entry, _| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with(&prefix)
+                && has_thumbnail_extension(&name)
+                && std::fs::remove_file(entry.path()).is_ok()
+            {
+                removed += 1;
             }
-        }
+        });
         removed
     }
 
@@ -176,7 +180,7 @@ impl ThumbStore for FsThumbStore {
     /// Sweep the cache directory down to `max_bytes` of stored `*.qoi` payload,
     /// evicting in ascending `(mtime, file name)` order — oldest first, the name
     /// as a deterministic tie-break. `get` refreshes a hit's mtime, so this order
-    /// is near-LRU: a key-orphaned cover (its source's mtime drifted) is never
+    /// is near-LRU: a key-orphaned cover (its source's content stamp changed) is never
     /// read again, ages to the front, and is reclaimed once the cap is hit.
     ///
     /// Legacy `*.png` entries from a prior build are never read (a clean miss
@@ -184,7 +188,7 @@ impl ThumbStore for FsThumbStore {
     /// as a one-time migration reclaim — counted in the removed totals but not in
     /// the `.qoi` size cap.
     ///
-    /// Best-effort like [`purge_cover`](Self::purge_cover): a missing directory is a
+    /// Best-effort like [`purge_book`](Self::purge_book): a missing directory is a
     /// zero report (first launch), unreadable entries are skipped, a failed
     /// unlink is skipped (not counted) and the sweep continues. Files the cache
     /// does not own (neither `*.qoi`/legacy `*.png` nor its tmp shape) are NEVER
@@ -192,17 +196,8 @@ impl ThumbStore for FsThumbStore {
     fn prune(&self, max_bytes: u64) -> PruneReport {
         let mut report = PruneReport::default();
 
-        // One stored thumbnail, as the eviction pass needs it: unlink target,
-        // size for the running total, and the (mtime, name) sort key.
-        struct CacheEntry {
-            path: PathBuf,
-            size: u64,
-            mtime: std::time::SystemTime,
-            name: std::ffi::OsString,
-        }
-
         let now = fs_clock_now();
-        let mut entries: Vec<CacheEntry> = Vec::new();
+        let mut candidates = Vec::new();
         for_each_cache_file(&self.dir, |entry, meta| {
             let name = entry.file_name();
             let lossy = name.to_string_lossy();
@@ -230,47 +225,45 @@ impl ThumbStore for FsThumbStore {
                 }
                 return;
             }
-            if lossy.ends_with(".qoi") {
-                entries.push(CacheEntry {
-                    path: entry.path(),
+            if has_thumbnail_extension(&lossy) {
+                candidates.push(PruneCandidate {
                     size: meta.len(),
                     // An unreadable mtime sorts as the epoch — evicted first,
                     // which is the safe end for an entry we know nothing about.
-                    mtime: meta.modified().unwrap_or(std::time::UNIX_EPOCH),
+                    modified: meta.modified().unwrap_or(std::time::UNIX_EPOCH),
                     name,
                 });
             }
         });
 
-        let mut total: u64 = entries.iter().map(|e| e.size).sum();
-        entries.sort_by(|a, b| a.mtime.cmp(&b.mtime).then_with(|| a.name.cmp(&b.name)));
-        let mut victims = entries.into_iter();
-        while total > max_bytes {
-            let Some(entry) = victims.next() else {
-                // Every remaining unlink failed; the leftover bytes stay counted.
-                break;
-            };
-            if std::fs::remove_file(&entry.path).is_ok() {
+        let mut plan = PrunePlan::new(candidates, max_bytes);
+        while let Some(victim) = plan.next_victim() {
+            if std::fs::remove_file(self.dir.join(&victim.name)).is_ok() {
                 report.removed_files += 1;
-                report.removed_bytes += entry.size;
-                total -= entry.size;
+                report.removed_bytes += victim.size;
+                plan.removed(victim.size);
             }
         }
-        report.retained_bytes = total;
+        report.retained_bytes = plan.retained_bytes();
         report
     }
+}
+
+fn has_thumbnail_extension(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, ext)| ext == THUMB_FILE_EXTENSION)
 }
 
 // Names this cache owns and may reclaim: `.qoi` thumbnails, legacy `.png` (reclaim-only,
 // never read after the codec switch), and `.tmpXXXXXX` `write_atomic` temps.
 fn is_owned_cache_file_name(name: &std::ffi::OsStr) -> bool {
     let lossy = name.to_string_lossy();
-    lossy.ends_with(".qoi") || lossy.ends_with(".png") || lossy.starts_with(TMP_NAME_PREFIX)
+    has_thumbnail_extension(&lossy) || lossy.ends_with(".png") || lossy.starts_with(TMP_NAME_PREFIX)
 }
 
-/// The shared scaffold of the directory sweeps ([`FsThumbStore::clear`] /
-/// [`FsThumbStore::prune`]): visit each TOP-LEVEL regular file in `dir`, calling
-/// `visit(&entry, &meta)` with the entry and its non-following (symlink) metadata.
+/// The shared scaffold of the directory sweeps (`purge_book`, `clear`, `prune`): visit each
+/// TOP-LEVEL regular file in `dir`, calling `visit(&entry, &meta)` with the entry and its
+/// non-following (symlink) metadata.
 /// A missing or unreadable directory yields nothing (best-effort, never an error —
 /// e.g. first launch); the walk never recurses and skips anything that is not a
 /// regular file. Each sweep supplies its own per-entry policy (owned-name filter,

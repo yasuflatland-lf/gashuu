@@ -463,7 +463,186 @@ fn spread_context_is_copy_and_eq() {
     assert_eq!(ctx, ctx2);
 }
 
+#[test]
+fn spread_accessors_report_the_pairing() {
+    let ctx = SpreadContext::new(5, SpreadLayout::Double, CoverMode::Paired);
+    let pair = ctx.spread_at(2);
+    assert_eq!(pair.leading(), 2);
+    assert_eq!(pair.trailing(), Some(3));
+    assert!(pair.is_double());
+    assert!(pair.contains(3));
+    assert!(!pair.contains(4));
+
+    let last = ctx.spread_at(4);
+    assert_eq!(last.trailing(), None);
+    assert!(!last.is_double());
+    assert!(last.contains(4));
+
+    let ctx = SpreadContext::new(2, SpreadLayout::Double, CoverMode::Standalone);
+    let cover = ctx.spread_at(0);
+    assert_eq!(cover.trailing(), None);
+    assert!(cover.contains(0));
+    assert!(!cover.contains(1));
+}
+
+mod props {
+    use super::*;
+    use proptest::prelude::*;
+
+    #[derive(Debug, Clone, Copy)]
+    enum ModeOp {
+        SetSpread(SpreadMode),
+        SetCover(CoverMode),
+        SetModes(SpreadMode, CoverMode),
+        Resize(bool),
+    }
+
+    impl ModeOp {
+        fn apply(self, nav: &mut SpreadNavigation) {
+            match self {
+                Self::SetSpread(mode) => nav.set_spread_mode(mode),
+                Self::SetCover(mode) => nav.set_cover_mode(mode),
+                Self::SetModes(spread, cover) => nav.set_modes(spread, cover),
+                Self::Resize(true) => nav.set_viewport_size(900.0, 1600.0),
+                Self::Resize(false) => nav.set_viewport_size(1600.0, 900.0),
+            };
+        }
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    enum NavigationOp {
+        Mode(ModeOp),
+        Next,
+        Prev,
+        Jump(usize),
+    }
+
+    fn spread_mode() -> impl Strategy<Value = SpreadMode> {
+        prop_oneof![
+            Just(SpreadMode::Single),
+            Just(SpreadMode::Double),
+            Just(SpreadMode::Auto),
+        ]
+    }
+
+    fn cover_mode() -> impl Strategy<Value = CoverMode> {
+        prop_oneof![Just(CoverMode::Standalone), Just(CoverMode::Paired)]
+    }
+
+    fn mode_op() -> impl Strategy<Value = ModeOp> {
+        prop_oneof![
+            spread_mode().prop_map(ModeOp::SetSpread),
+            cover_mode().prop_map(ModeOp::SetCover),
+            (spread_mode(), cover_mode())
+                .prop_map(|(spread, cover)| ModeOp::SetModes(spread, cover)),
+            any::<bool>().prop_map(ModeOp::Resize),
+        ]
+    }
+
+    fn navigation_op() -> impl Strategy<Value = NavigationOp> {
+        prop_oneof![
+            mode_op().prop_map(NavigationOp::Mode),
+            Just(NavigationOp::Next),
+            Just(NavigationOp::Prev),
+            (0usize..40).prop_map(NavigationOp::Jump),
+        ]
+    }
+
+    proptest! {
+        /// Returning to the starting spread mode, cover mode, and viewport
+        /// restores the spread the reader was on.
+        #[test]
+        fn prop_mode_round_trip_restores_the_spread(
+            total in 1usize..=40,
+            spread in spread_mode(),
+            cover in cover_mode(),
+            portrait in any::<bool>(),
+            page in 0usize..40,
+            ops in proptest::collection::vec(mode_op(), 0..=8),
+        ) {
+            let mut nav = navigation_with(total, spread, cover);
+            ModeOp::Resize(portrait).apply(&mut nav);
+            nav.jump_to(page);
+            let initial_index = nav.index();
+
+            for op in ops {
+                op.apply(&mut nav);
+            }
+            nav.set_modes(spread, cover);
+            ModeOp::Resize(portrait).apply(&mut nav);
+
+            prop_assert_eq!(nav.index(), initial_index);
+        }
+
+        /// After each navigation or mode change, the visible spread contains
+        /// the anchor page and `index()` is a valid leading page.
+        #[test]
+        fn prop_anchor_stays_on_screen(
+            total in 1usize..=40,
+            spread in spread_mode(),
+            cover in cover_mode(),
+            portrait in any::<bool>(),
+            page in 0usize..40,
+            ops in proptest::collection::vec(navigation_op(), 0..=8),
+        ) {
+            let mut nav = navigation_with(total, spread, cover);
+            ModeOp::Resize(portrait).apply(&mut nav);
+            nav.jump_to(page);
+
+            for op in ops {
+                match op {
+                    NavigationOp::Mode(mode) => mode.apply(&mut nav),
+                    NavigationOp::Next => { nav.next(); }
+                    NavigationOp::Prev => { nav.prev(); }
+                    NavigationOp::Jump(page) => { nav.jump_to(page); }
+                }
+                prop_assert!(nav.spread().unwrap().contains(nav.anchor));
+                prop_assert_eq!(nav.index(), nav.context().unwrap().normalize(nav.index()));
+            }
+        }
+    }
+
+    #[test]
+    fn prop_every_spread_keeps_its_partner_invariant() {
+        for total in 1usize..=64 {
+            for layout in [SpreadLayout::Single, SpreadLayout::Double] {
+                for cover in [CoverMode::Standalone, CoverMode::Paired] {
+                    let ctx = SpreadContext::new(total, layout, cover);
+                    for page in 0usize..80 {
+                        let spread = ctx.spread_at(ctx.normalize(page));
+                        assert!(spread
+                            .trailing()
+                            .is_none_or(|t| t == spread.leading() + 1 && t < total));
+                        assert!(spread.leading() < total);
+                        assert!(spread.contains(page.min(total - 1)));
+                    }
+                }
+            }
+        }
+    }
+}
+
 // ---- SpreadNavigation -------------------------------------------------
+
+#[test]
+fn set_page_count_none_is_the_empty_book() {
+    let mut nav = SpreadNavigation::new(SpreadMode::Double, CoverMode::Paired);
+    nav.set_page_count(NonZeroUsize::new(5));
+    assert!(nav.jump_to(3));
+    assert_eq!(nav.index(), 2);
+
+    nav.set_page_count(None);
+
+    assert_eq!(nav.total(), 0);
+    assert_eq!(nav.total_nonzero(), None);
+    assert_eq!(nav.index(), 0);
+    assert_eq!(nav.spread(), None);
+    assert_eq!(nav.preview_spread(0), None);
+    assert!(!nav.jump_to(3));
+    assert!(!nav.next());
+    assert!(!nav.prev());
+    assert_eq!(nav.resume_index_to_persist(), 0);
+}
 
 #[test]
 fn index_is_always_a_valid_leading() {
@@ -475,30 +654,30 @@ fn index_is_always_a_valid_leading() {
                 let label = format!("total={total}, {spread_mode:?}/{cover_mode:?}");
                 let mut nav = SpreadNavigation::new(spread_mode, cover_mode);
 
-                nav.set_total(total);
-                if nav.context().normalize(nav.index()) != nav.index() {
-                    failures.push(format!("set_total left an invalid index: {label}"));
+                nav.set_page_count(NonZeroUsize::new(total));
+                if nav.context().unwrap().normalize(nav.index()) != nav.index() {
+                    failures.push(format!("set_page_count left an invalid index: {label}"));
                 }
 
                 nav.jump_to(total - 1);
-                if nav.context().normalize(nav.index()) != nav.index() {
+                if nav.context().unwrap().normalize(nav.index()) != nav.index() {
                     failures.push(format!("jump_to left an invalid index: {label}"));
                 }
 
                 nav.next();
-                if nav.context().normalize(nav.index()) != nav.index() {
+                if nav.context().unwrap().normalize(nav.index()) != nav.index() {
                     failures.push(format!("next left an invalid index: {label}"));
                 }
 
                 nav.prev();
-                if nav.context().normalize(nav.index()) != nav.index() {
+                if nav.context().unwrap().normalize(nav.index()) != nav.index() {
                     failures.push(format!("prev left an invalid index: {label}"));
                 }
 
                 nav.set_spread_mode(SpreadMode::Single);
                 nav.jump_to(total - 1);
                 nav.set_spread_mode(SpreadMode::Double);
-                if nav.context().normalize(nav.index()) != nav.index() {
+                if nav.context().unwrap().normalize(nav.index()) != nav.index() {
                     failures.push(format!("set_spread_mode left an invalid index: {label}"));
                 }
 
@@ -508,7 +687,7 @@ fn index_is_always_a_valid_leading() {
                 });
                 nav.jump_to(total - 1);
                 nav.set_cover_mode(cover_mode);
-                if nav.context().normalize(nav.index()) != nav.index() {
+                if nav.context().unwrap().normalize(nav.index()) != nav.index() {
                     failures.push(format!("set_cover_mode left an invalid index: {label}"));
                 }
 
@@ -516,7 +695,7 @@ fn index_is_always_a_valid_leading() {
                 nav.set_viewport_size(1600.0, 900.0);
                 nav.jump_to(total - 1);
                 nav.set_viewport_size(900.0, 1200.0);
-                if nav.context().normalize(nav.index()) != nav.index() {
+                if nav.context().unwrap().normalize(nav.index()) != nav.index() {
                     failures.push(format!("set_viewport_size left an invalid index: {label}"));
                 }
             }
@@ -606,7 +785,7 @@ fn mode_change_then_jump_lands_on_the_containing_spread() {
 
     for (before_spread, before_cover, book_spread, book_cover, total, resume, expected) in cases {
         let mut nav = SpreadNavigation::new(before_spread, before_cover);
-        nav.set_total(total);
+        nav.set_page_count(NonZeroUsize::new(total));
         nav.set_spread_mode(book_spread);
         nav.set_cover_mode(book_cover);
         nav.jump_to(resume);
@@ -678,12 +857,12 @@ fn set_viewport_size_returns_true_only_when_the_effective_layout_flips() {
 }
 
 #[test]
-fn set_total_resets_the_index() {
+fn set_page_count_resets_the_index() {
     let mut nav = SpreadNavigation::new(SpreadMode::Single, CoverMode::Standalone);
-    nav.set_total(5);
+    nav.set_page_count(NonZeroUsize::new(5));
     assert!(nav.jump_to(3));
 
-    nav.set_total(7);
+    nav.set_page_count(NonZeroUsize::new(7));
 
     assert_eq!(nav.total(), 7);
     assert_eq!(nav.index(), 0);
@@ -705,7 +884,7 @@ fn navigation_with(
     cover_mode: CoverMode,
 ) -> SpreadNavigation {
     let mut nav = SpreadNavigation::new(spread_mode, cover_mode);
-    nav.set_total(total);
+    nav.set_page_count(NonZeroUsize::new(total));
     nav
 }
 
@@ -731,6 +910,16 @@ fn navigation_resume_index_to_persist_cases() {
     assert!(paired_mid.jump_to(2));
     assert_eq!(paired_mid.index(), 2);
     assert_eq!(paired_mid.resume_index_to_persist(), 2);
+
+    let mut standalone_mid = navigation_with(10, SpreadMode::Single, CoverMode::Standalone);
+    assert!(standalone_mid.jump_to(4));
+    assert!(standalone_mid.set_spread_mode(SpreadMode::Double));
+    assert_eq!(standalone_mid.index(), 3);
+    assert_eq!(standalone_mid.resume_index_to_persist(), 3);
+
+    let standalone_cover = navigation_with(2, SpreadMode::Double, CoverMode::Standalone);
+    assert_eq!(standalone_cover.index(), 0);
+    assert_eq!(standalone_cover.resume_index_to_persist(), 0);
 }
 
 #[test]
@@ -867,7 +1056,7 @@ fn navigation_preview_is_double_cases() {
 }
 
 #[test]
-fn navigation_mode_setters_are_idempotent_and_renormalize() {
+fn navigation_mode_setters_are_idempotent_and_follow_the_anchor() {
     let mut spread = navigation_with(6, SpreadMode::Single, CoverMode::Standalone);
     assert!(spread.jump_to(2));
     assert!(!spread.set_spread_mode(SpreadMode::Single));
@@ -882,7 +1071,95 @@ fn navigation_mode_setters_are_idempotent_and_renormalize() {
     assert!(cover.set_cover_mode(CoverMode::Paired));
     assert_eq!(cover.index(), 4);
     assert!(cover.set_cover_mode(CoverMode::Standalone));
-    assert_eq!(cover.index(), 3);
+    assert_eq!(cover.index(), 5);
+}
+
+#[test]
+fn cover_toggle_twice_returns_to_the_same_spread() {
+    let mut nav = navigation_with(8, SpreadMode::Double, CoverMode::Paired);
+    assert!(nav.jump_to(6));
+
+    assert!(nav.set_cover_mode(CoverMode::Standalone));
+    assert_eq!(nav.index(), 5);
+    assert_eq!(nav.spread(), Some(sp(5, Some(6))));
+
+    assert!(nav.set_cover_mode(CoverMode::Paired));
+    assert_eq!(nav.index(), 6);
+}
+
+#[test]
+fn set_modes_keeps_the_anchor_page_on_screen() {
+    let mut nav = navigation_with(10, SpreadMode::Single, CoverMode::Standalone);
+    assert!(nav.jump_to(4));
+    assert!(nav.set_modes(SpreadMode::Double, CoverMode::Paired));
+    assert_eq!(nav.index(), 4);
+    assert_eq!(nav.spread(), Some(sp(4, Some(5))));
+    assert!(!nav.set_modes(SpreadMode::Double, CoverMode::Paired));
+
+    let mut sequential = navigation_with(10, SpreadMode::Single, CoverMode::Standalone);
+    assert!(sequential.jump_to(4));
+    assert!(sequential.set_spread_mode(SpreadMode::Double));
+    assert!(sequential.set_cover_mode(CoverMode::Paired));
+    assert_eq!(sequential.index(), 4);
+}
+
+#[test]
+fn auto_resize_round_trip_keeps_the_position() {
+    let mut nav = navigation_with(10, SpreadMode::Auto, CoverMode::Standalone);
+    nav.set_viewport_size(1600.0, 900.0);
+    assert!(nav.jump_to(4));
+
+    assert!(nav.set_viewport_size(900.0, 1600.0));
+    assert_eq!(nav.index(), 3);
+    assert!(nav.spread().unwrap().contains(4));
+
+    assert!(nav.set_viewport_size(1600.0, 900.0));
+    assert_eq!(nav.index(), 4);
+}
+
+#[test]
+fn navigation_moves_the_anchor() {
+    let mut nav = navigation_with(10, SpreadMode::Double, CoverMode::Standalone);
+    assert!(nav.next());
+    assert!(nav.next());
+    assert_eq!(nav.index(), 3);
+
+    assert!(nav.set_spread_mode(SpreadMode::Single));
+    assert_eq!(nav.index(), 3);
+    assert!(nav.next());
+    assert_eq!(nav.index(), 4);
+
+    assert!(nav.set_spread_mode(SpreadMode::Double));
+    assert_eq!(nav.index(), 3);
+    assert_eq!(nav.spread(), Some(sp(3, Some(4))));
+
+    assert!(nav.set_spread_mode(SpreadMode::Single));
+    assert_eq!(nav.index(), 4);
+}
+
+#[test]
+fn jump_to_a_visible_page_re_anchors() {
+    let mut nav = navigation_with(10, SpreadMode::Single, CoverMode::Standalone);
+    assert!(nav.jump_to(6));
+    assert!(nav.set_spread_mode(SpreadMode::Double));
+    assert_eq!(nav.index(), 5);
+
+    assert!(!nav.jump_to(5));
+    assert!(nav.set_spread_mode(SpreadMode::Single));
+    assert_eq!(nav.index(), 5);
+}
+
+#[test]
+fn no_op_next_at_the_end_keeps_the_anchor() {
+    let mut nav = navigation_with(4, SpreadMode::Single, CoverMode::Paired);
+    assert!(nav.jump_to(3));
+    assert!(nav.set_spread_mode(SpreadMode::Double));
+    assert_eq!(nav.index(), 2);
+    assert_eq!(nav.spread(), Some(sp(2, Some(3))));
+
+    assert!(!nav.next());
+    assert!(nav.set_spread_mode(SpreadMode::Single));
+    assert_eq!(nav.index(), 3);
 }
 
 #[test]

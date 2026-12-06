@@ -6,8 +6,7 @@ use std::sync::Mutex;
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Call {
-    PurgeCover(BookFingerprint, Vec<u32>),
-    PurgePages(BookFingerprint, Vec<u32>, usize),
+    PurgeBook(BookId),
     Clear,
 }
 
@@ -53,13 +52,8 @@ impl ThumbStore for RecordingThumbStore {
         unreachable!()
     }
 
-    fn purge_cover(&self, fp: BookFingerprint, sides: &[u32]) -> usize {
-        self.record(Call::PurgeCover(fp, sides.to_vec()));
-        0
-    }
-
-    fn purge_pages(&self, fp: BookFingerprint, sides: &[u32], count: usize) -> usize {
-        self.record(Call::PurgePages(fp, sides.to_vec(), count));
+    fn purge_book(&self, id: &BookId) -> usize {
+        self.record(Call::PurgeBook(id.clone()));
         0
     }
 
