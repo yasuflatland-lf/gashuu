@@ -643,10 +643,10 @@ fn resume_is_normalised_under_the_opened_books_own_modes() {
 
         let state = state.borrow();
         assert_eq!(
-                state.index(),
-                expected,
-                "resume {resume} of {total}: {before_spread:?}/{before_cover:?} -> {book_spread:?}/{book_cover:?}"
-            );
+            state.index(),
+            expected,
+            "resume {resume} of {total}: {before_spread:?}/{before_cover:?} -> {book_spread:?}/{book_cover:?}"
+        );
         let spread = state
             .preview_spread(resume)
             .expect("stored resume must have a spread");

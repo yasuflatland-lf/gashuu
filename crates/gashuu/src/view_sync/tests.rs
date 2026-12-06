@@ -342,7 +342,7 @@ fn leaving_a_book_at_the_global_defaults_writes_no_override() {
     assert!(
         staged.is_empty(),
         "leaving without changing the global-seeded runtime must keep every field inherited; \
-             got {staged:?}"
+         got {staged:?}"
     );
     let json = library.borrow().to_json().expect("serialize library");
     assert!(
