@@ -21,6 +21,8 @@ use i18n_embed::fluent::FluentLanguageLoader;
 use slint::ComponentHandle;
 use std::{cell::RefCell, rc::Rc};
 
+/// Toggles the book at the visible index, flips only that row's `selected` flag,
+/// and refreshes the toolbar strings. Logs a warning and leaves selection unchanged on desync.
 fn toggle_selection_at(
     ui: &ViewerWindow,
     carousel: &CarouselRefresh,
@@ -36,6 +38,9 @@ fn toggle_selection_at(
     push_selection_toolbar_state(ui, carousel);
 }
 
+/// Builds the localized confirmation title, body lines, info text, and warning.
+/// The body lists book titles first, then any overflow and outside-search lines.
+/// The warning is empty unless the selection includes the open book.
 fn confirm_delete_text(
     loader: &FluentLanguageLoader,
     model: &ConfirmDeleteModel,
@@ -286,5 +291,21 @@ mod tests {
         assert_eq!(lines[11], dynamic::confirm_delete_outside_search(loader, 1));
         assert_eq!(info, dynamic::confirm_delete_keep_files(loader));
         assert_eq!(warning, dynamic::confirm_delete_open_book(loader));
+    }
+
+    #[test]
+    fn confirm_delete_text_has_only_titles_and_no_warning_without_extras() {
+        let localizer = Localizer::new(Language::En);
+        let model = ConfirmDeleteModel {
+            count: 2,
+            titles: vec!["Book B".into(), "Book A".into()],
+            more: 0,
+            outside_search: 0,
+            includes_open_book: false,
+        };
+
+        let (_, lines, _, warning) = confirm_delete_text(localizer.loader(), &model);
+        assert_eq!(lines, model.titles);
+        assert!(warning.is_empty());
     }
 }
