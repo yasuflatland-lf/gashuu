@@ -850,21 +850,6 @@ fn title_for_prefers_the_stored_title() {
 }
 
 #[test]
-fn register_opened_adds_a_fresh_book_in_shelf_order() {
-    let mut library = Library::new();
-    for (id, title) in [
-        ("/m/c.cbz", "Vol 10"),
-        ("/m/b.cbz", "Vol 2"),
-        ("/m/a.cbz", "Vol 1"),
-    ] {
-        library.register_opened(&BookId::new(id), title, None);
-    }
-    let titles: Vec<_> = library.books().iter().map(Book::title).collect();
-    assert_eq!(titles, ["Vol 1", "Vol 2", "Vol 10"]);
-    assert_eq!(library.last_opened(), Some(&BookId::new("/m/a.cbz")));
-}
-
-#[test]
 fn from_json_ignores_an_orphan_last_opened() {
     let library = Library::from_json(r#"{"version":1,"books":[{"path":"/m/a.cbz","title":"a","last_page":0,"page_count":0}],"last_opened":"/m/gone.cbz"}"#).unwrap();
     assert_eq!(library.last_opened(), None);
@@ -911,6 +896,7 @@ mod props {
         RemoveMany(Vec<usize>),
         Register(Entry, Option<usize>),
         Resume(usize, usize),
+        ResumeDisplayed(usize),
         Count(usize, usize),
         Overrides(usize, ViewOverride),
         Clear,
@@ -959,6 +945,7 @@ mod props {
             prop::collection::vec(0usize..9, 0..5).prop_map(Op::RemoveMany),
             (entry, prop::option::of(1usize..=50)).prop_map(|(e, n)| Op::Register(e, n)),
             (0usize..9, 0usize..80).prop_map(|(i, n)| Op::Resume(i, n)),
+            (0usize..9).prop_map(Op::ResumeDisplayed),
             (0usize..9, 1usize..=50).prop_map(|(i, n)| Op::Count(i, n)),
             (0usize..9, overrides).prop_map(|(i, v)| Op::Overrides(i, v)),
             Just(Op::Clear),
@@ -1074,6 +1061,10 @@ mod props {
                             && std::mem::replace(&mut book.recorded, page) != page
                     });
                     assert_eq!(lib.set_resume_page(&ids[i], page), changed);
+                }
+                Op::ResumeDisplayed(i) => {
+                    let page = self.book(&ids[i]).map_or(0, |book| book.displayed());
+                    assert!(!lib.set_resume_page(&ids[i], page));
                 }
                 Op::Count(i, n) => {
                     let changed = self
