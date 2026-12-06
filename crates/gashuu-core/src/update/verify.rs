@@ -34,33 +34,38 @@ pub fn is_verified(bytes: &[u8], expected_hex: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use proptest::prelude::*;
-    use std::fmt::Write;
 
-    fn checksum_padding() -> impl Strategy<Value = &'static str> {
-        prop::sample::select(&["", "\n", " \t\r\n", "\n \t\n"][..])
-    }
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
+        use std::fmt::Write;
 
-    proptest! {
-        #[test]
-        fn parse_sha256sums_round_trips_entries(
-            entries in prop::collection::btree_map(
-                "[A-Za-z0-9._-]{1,24}",
-                ("[0-9a-fA-F]{64}", any::<bool>(), checksum_padding()),
-                0..=12,
-            ),
-            trailing_padding in checksum_padding(),
-        ) {
-            let mut text = String::new();
-            let mut expected = HashMap::new();
-            for (name, (hex, binary, padding)) in entries {
-                let separator = if binary { " *" } else { "  " };
-                writeln!(text, "{padding}{hex}{separator}{name}").unwrap();
-                expected.insert(name, hex.to_ascii_lowercase());
+        fn checksum_padding() -> impl Strategy<Value = &'static str> {
+            prop::sample::select(&["", "\n", " \t\r\n", "\n \t\n"][..])
+        }
+
+        proptest! {
+            /// Checksum entries round-trip with lowercase hashes across supported separators and padding.
+            #[test]
+            fn prop_parse_sha256sums_round_trips_entries(
+                entries in prop::collection::btree_map(
+                    "[A-Za-z0-9._-]{1,24}",
+                    ("[0-9a-fA-F]{64}", any::<bool>(), checksum_padding()),
+                    0..=12,
+                ),
+                trailing_padding in checksum_padding(),
+            ) {
+                let mut text = String::new();
+                let mut expected = HashMap::new();
+                for (name, (hex, binary, padding)) in entries {
+                    let separator = if binary { " *" } else { "  " };
+                    writeln!(text, "{padding}{hex}{separator}{name}").unwrap();
+                    expected.insert(name, hex.to_ascii_lowercase());
+                }
+                text.push_str(trailing_padding);
+
+                prop_assert_eq!(parse_sha256sums(&text), expected);
             }
-            text.push_str(trailing_padding);
-
-            prop_assert_eq!(parse_sha256sums(&text), expected);
         }
     }
 
