@@ -186,7 +186,7 @@ pub(crate) fn apply_selection_flags<F>(
 /// cached cover or generates one — both off the UI thread.
 ///
 /// `needs_count` is set for a book whose page count is still unknown
-/// (`Book::page_count_opt() == None` — never opened, no persisted total). The
+/// (`book.progress().total() == None` — never opened, no persisted total). The
 /// cover controller resolves the real total for those rows in the background so
 /// the carousel shows "1 / 200" instead of "1 / 0"; a book already carrying a
 /// count (opened before, or back-filled on a prior run) leaves it `false` and is
@@ -203,7 +203,7 @@ pub(crate) fn cover_requests(
             row,
             id: book.id().clone(),
             path: locate(book.id()),
-            needs_count: book.page_count_opt().is_none(),
+            needs_count: book.progress().total().is_none(),
         })
         .collect()
 }
@@ -478,7 +478,7 @@ mod tests {
                 proptest::prop_assert_eq!(request.row, row);
                 proptest::prop_assert_eq!(&request.id, book.id());
                 proptest::prop_assert_eq!(&request.path, &locate(book.id()));
-                proptest::prop_assert_eq!(request.needs_count, book.page_count_opt().is_none());
+                proptest::prop_assert_eq!(request.needs_count, book.progress().total().is_none());
             }
         }
     }
