@@ -42,6 +42,8 @@ mod screen_nav;
 mod selection_projection;
 mod slint_image;
 mod stores;
+#[cfg(test)]
+mod test_support;
 mod thumbnail_strip;
 mod ui_marshal;
 #[cfg(not(target_arch = "wasm32"))]

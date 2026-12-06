@@ -116,7 +116,7 @@ pub(crate) fn image_row_done<T: SlotRow>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cover_loader::test_window;
+    use crate::test_support::headless_window;
     use crate::ui_marshal::EpochCounter;
     use slint::{ComponentHandle, SharedPixelBuffer};
 
@@ -218,7 +218,7 @@ mod tests {
     }
 
     fn window_with_thumbnails() -> ViewerWindow {
-        let ui = test_window();
+        let ui = headless_window();
         ui.set_thumbnails(thumbnail_rows(2));
         ui
     }

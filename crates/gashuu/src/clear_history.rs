@@ -239,7 +239,7 @@ mod tests {
         use crate::picker::UploadHandle;
         use gashuu_core::{ArchivePolicy, PageCount};
 
-        let ui = crate::cover_loader::test_window();
+        let ui = crate::test_support::headless_window();
         let importer = FakeBackend::new();
         let adder = Rc::new(AddController::new(importer.clone()));
         let library = Rc::new(RefCell::new(Library::new()));
