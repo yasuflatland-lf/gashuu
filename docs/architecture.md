@@ -164,9 +164,12 @@ requested strip page. A hit for
 `ThumbSlot::Page(page_index)` skips the source read and decode. On a miss, core
 decodes the page and returns the image even if storing it fails. The strip uses
 `DEFAULT_THUMB_MAX_SIDE` (160 px). The backend checks that the session is still
-open before delivering the result. `generate_cover` downsizes page zero and
-propagates read and decode errors. It returns
-`IndexOutOfRange { index: 0, len: 0 }` for an empty source.
+open before delivering the result.
+
+For covers, `CoverContext` resolves the book fingerprint once and uses it with
+`ThumbSlot::Cover` and the requested size for file naming, lookup, and best-effort
+storage. Desktop calls `generate_cover` with an `OpenedSource`, which guarantees
+page zero exists. The function reads and downsizes that page and propagates errors.
 
 ### thumbnail_cache
 
@@ -1266,8 +1269,8 @@ library borrow before dispatch so pending counts can be applied. Counts are also
 on desktop shutdown and on web suspend. Resolved counts update their rows immediately
 and enter a queue for persistence.
 
-On a worker, the desktop backend checks decoded memory and then reads through
-`ThumbStore` for the current fingerprint and `ThumbSlot::Cover`. On a miss it opens
+On a worker, the desktop backend checks decoded memory using `CoverContext::file_name`,
+then asks the same context for the stored cover. On a miss it opens
 the archive once for the cover and count. On a hit it queues the cover before opening
 the archive for a requested count. Cover size is part of the cache key and is
 independent of the strip's 160 px thumbnail size. The web backend serializes page-zero
@@ -1387,9 +1390,12 @@ startup and after inventory changes; desktop does not construct this status.
 ### Web cover persistence
 
 The worker stores QOI covers in the OPFS `covers/` directory alongside `books/`,
-using the filename from `ThumbSlot::Cover.file_name(..)`.
+using the file name from `CoverContext::file_name`. On a miss, the worker uses
+the same asynchronous page decoder as strip thumbnails to decode page zero and
+passes the resulting cover to `CoverContext::store`.
 The OPFS bridge preloads cover bytes before dispatch and applies the writes and removals
-queued by the staged `ThumbStore`. Reads and writes are best-effort. At startup, the
+queued by the staged `ThumbStore`. A staged purge reports zero files removed
+because the OPFS bridge performs the deletion later. Reads and writes are best-effort. At startup, the
 worker uses the same `PrunePlan` as desktop to prune covers to a 64 MiB budget.
 Only successful removals count toward that budget. A `DeleteBook` request purges
 the carousel cover at `COVER_MAX_SIDE`, the same size the UI requests.
