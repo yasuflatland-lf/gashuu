@@ -97,231 +97,74 @@ mod tests {
     use super::*;
     use gashuu_core::ReadingDirection;
 
-    // --- Arrow keys: direction-dependent ---
+    use KeyCommand::*;
+    use NavAction::{Next, Prev};
+
+    const BINDINGS: &[(&str, Option<KeyCommand>, Option<KeyCommand>)] = &[
+        ("right", Some(Turn(Next)), Some(Turn(Prev))),
+        ("left", Some(Turn(Prev)), Some(Turn(Next))),
+        ("space", Some(Turn(Next)), Some(Turn(Next))),
+        ("backspace", Some(Turn(Prev)), Some(Turn(Prev))),
+        ("d", Some(ToggleSpread), Some(ToggleSpread)),
+        (
+            "r",
+            Some(ToggleReadingDirection),
+            Some(ToggleReadingDirection),
+        ),
+        ("c", Some(ToggleCover), Some(ToggleCover)),
+        ("t", Some(ToggleThumbnails), Some(ToggleThumbnails)),
+        ("+", Some(ZoomIn), Some(ZoomIn)),
+        ("=", Some(ZoomIn), Some(ZoomIn)),
+        ("-", Some(ZoomOut), Some(ZoomOut)),
+        ("0", Some(ResetView), Some(ResetView)),
+        ("1", Some(FitActual), Some(FitActual)),
+        ("f", Some(CycleFit), Some(CycleFit)),
+        ("up", Some(GoToLibrary), Some(GoToLibrary)),
+        ("escape", Some(GoToLibrary), Some(GoToLibrary)),
+        ("enter", None, None),
+        ("", None, None),
+    ];
 
     #[test]
-    fn right_arrow_ltr_maps_to_next() {
-        assert_eq!(
-            map_key("right", ReadingDirection::Ltr),
-            Some(KeyCommand::Turn(NavAction::Next))
-        );
+    fn every_key_token_maps_to_its_command_in_both_directions() {
+        for &(token, ltr, rtl) in BINDINGS {
+            assert_eq!(map_key(token, ReadingDirection::Ltr), ltr, "{token:?} LTR");
+            assert_eq!(map_key(token, ReadingDirection::Rtl), rtl, "{token:?} RTL");
+        }
     }
 
-    #[test]
-    fn left_arrow_ltr_maps_to_prev() {
-        assert_eq!(
-            map_key("left", ReadingDirection::Ltr),
-            Some(KeyCommand::Turn(NavAction::Prev))
-        );
-    }
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
 
-    #[test]
-    fn right_arrow_rtl_maps_to_prev() {
-        assert_eq!(
-            map_key("right", ReadingDirection::Rtl),
-            Some(KeyCommand::Turn(NavAction::Prev))
-        );
-    }
+        fn vocabulary() -> impl Iterator<Item = &'static str> {
+            BINDINGS
+                .iter()
+                .filter(|(_, ltr, _)| ltr.is_some())
+                .map(|row| row.0)
+        }
 
-    #[test]
-    fn left_arrow_rtl_maps_to_next() {
-        assert_eq!(
-            map_key("left", ReadingDirection::Rtl),
-            Some(KeyCommand::Turn(NavAction::Next))
-        );
-    }
+        proptest! {
+            /// Unbound tokens have no effect in either reading direction.
+            #[test]
+            fn prop_tokens_outside_the_vocabulary_map_to_none(token in ".{0,12}") {
+                prop_assume!(!vocabulary().any(|bound| bound == token));
+                prop_assert_eq!(map_key(&token, ReadingDirection::Ltr), None);
+                prop_assert_eq!(map_key(&token, ReadingDirection::Rtl), None);
+            }
 
-    // --- Space/Backspace: reading-order regardless of direction ---
-
-    #[test]
-    fn space_maps_to_next_ltr() {
-        assert_eq!(
-            map_key("space", ReadingDirection::Ltr),
-            Some(KeyCommand::Turn(NavAction::Next))
-        );
-    }
-
-    #[test]
-    fn space_maps_to_next_rtl() {
-        assert_eq!(
-            map_key("space", ReadingDirection::Rtl),
-            Some(KeyCommand::Turn(NavAction::Next))
-        );
-    }
-
-    #[test]
-    fn backspace_maps_to_prev_ltr() {
-        assert_eq!(
-            map_key("backspace", ReadingDirection::Ltr),
-            Some(KeyCommand::Turn(NavAction::Prev))
-        );
-    }
-
-    #[test]
-    fn backspace_maps_to_prev_rtl() {
-        assert_eq!(
-            map_key("backspace", ReadingDirection::Rtl),
-            Some(KeyCommand::Turn(NavAction::Prev))
-        );
-    }
-
-    // --- Mode-toggle keys ---
-
-    #[test]
-    fn d_maps_to_toggle_spread() {
-        assert_eq!(
-            map_key("d", ReadingDirection::Ltr),
-            Some(KeyCommand::ToggleSpread)
-        );
-        assert_eq!(
-            map_key("d", ReadingDirection::Rtl),
-            Some(KeyCommand::ToggleSpread)
-        );
-    }
-
-    #[test]
-    fn r_maps_to_toggle_reading_direction() {
-        assert_eq!(
-            map_key("r", ReadingDirection::Ltr),
-            Some(KeyCommand::ToggleReadingDirection)
-        );
-        assert_eq!(
-            map_key("r", ReadingDirection::Rtl),
-            Some(KeyCommand::ToggleReadingDirection)
-        );
-    }
-
-    #[test]
-    fn c_maps_to_toggle_cover() {
-        assert_eq!(
-            map_key("c", ReadingDirection::Ltr),
-            Some(KeyCommand::ToggleCover)
-        );
-        assert_eq!(
-            map_key("c", ReadingDirection::Rtl),
-            Some(KeyCommand::ToggleCover)
-        );
-    }
-
-    #[test]
-    fn t_maps_to_toggle_thumbnails() {
-        assert_eq!(
-            map_key("t", ReadingDirection::Ltr),
-            Some(KeyCommand::ToggleThumbnails)
-        );
-        assert_eq!(
-            map_key("t", ReadingDirection::Rtl),
-            Some(KeyCommand::ToggleThumbnails)
-        );
-    }
-
-    // --- Zoom / fit keys: direction-independent ---
-
-    #[test]
-    fn plus_maps_to_zoom_in() {
-        assert_eq!(
-            map_key("+", ReadingDirection::Ltr),
-            Some(KeyCommand::ZoomIn)
-        );
-        assert_eq!(
-            map_key("+", ReadingDirection::Rtl),
-            Some(KeyCommand::ZoomIn)
-        );
-    }
-
-    #[test]
-    fn equals_maps_to_zoom_in() {
-        assert_eq!(
-            map_key("=", ReadingDirection::Ltr),
-            Some(KeyCommand::ZoomIn)
-        );
-        assert_eq!(
-            map_key("=", ReadingDirection::Rtl),
-            Some(KeyCommand::ZoomIn)
-        );
-    }
-
-    #[test]
-    fn minus_maps_to_zoom_out() {
-        assert_eq!(
-            map_key("-", ReadingDirection::Ltr),
-            Some(KeyCommand::ZoomOut)
-        );
-        assert_eq!(
-            map_key("-", ReadingDirection::Rtl),
-            Some(KeyCommand::ZoomOut)
-        );
-    }
-
-    #[test]
-    fn zero_maps_to_reset_view() {
-        assert_eq!(
-            map_key("0", ReadingDirection::Ltr),
-            Some(KeyCommand::ResetView)
-        );
-        assert_eq!(
-            map_key("0", ReadingDirection::Rtl),
-            Some(KeyCommand::ResetView)
-        );
-    }
-
-    #[test]
-    fn one_maps_to_fit_actual() {
-        assert_eq!(
-            map_key("1", ReadingDirection::Ltr),
-            Some(KeyCommand::FitActual)
-        );
-        assert_eq!(
-            map_key("1", ReadingDirection::Rtl),
-            Some(KeyCommand::FitActual)
-        );
-    }
-
-    #[test]
-    fn f_maps_to_cycle_fit() {
-        assert_eq!(
-            map_key("f", ReadingDirection::Ltr),
-            Some(KeyCommand::CycleFit)
-        );
-        assert_eq!(
-            map_key("f", ReadingDirection::Rtl),
-            Some(KeyCommand::CycleFit)
-        );
-    }
-
-    // --- Screen navigation keys: direction-independent ---
-
-    #[test]
-    fn up_maps_to_go_to_library() {
-        assert_eq!(
-            map_key("up", ReadingDirection::Ltr),
-            Some(KeyCommand::GoToLibrary)
-        );
-        assert_eq!(
-            map_key("up", ReadingDirection::Rtl),
-            Some(KeyCommand::GoToLibrary)
-        );
-    }
-
-    #[test]
-    fn escape_maps_to_go_to_library() {
-        assert_eq!(
-            map_key("escape", ReadingDirection::Ltr),
-            Some(KeyCommand::GoToLibrary)
-        );
-        assert_eq!(
-            map_key("escape", ReadingDirection::Rtl),
-            Some(KeyCommand::GoToLibrary)
-        );
-    }
-
-    // --- Unknown tokens ---
-
-    #[test]
-    fn unknown_keys_map_to_none() {
-        assert_eq!(map_key("enter", ReadingDirection::Ltr), None);
-        assert_eq!(map_key("enter", ReadingDirection::Rtl), None);
-        assert_eq!(map_key("", ReadingDirection::Ltr), None);
-        assert_eq!(map_key("", ReadingDirection::Rtl), None);
+            /// Reversing reading direction reverses arrow turns and preserves all other commands.
+            #[test]
+            fn prop_direction_mirrors_only_the_arrow_keys(token in proptest::sample::select(vocabulary().collect::<Vec<_>>())) {
+                let ltr = map_key(token, ReadingDirection::Ltr);
+                let expected = match (token, ltr) {
+                    ("right" | "left", Some(Turn(Next))) => Some(Turn(Prev)),
+                    ("right" | "left", Some(Turn(Prev))) => Some(Turn(Next)),
+                    ("right" | "left", _) => return Err(TestCaseError::fail("arrows must turn pages")),
+                    _ => ltr,
+                };
+                prop_assert_eq!(map_key(token, ReadingDirection::Rtl), expected);
+            }
+        }
     }
 }
