@@ -986,7 +986,7 @@ All four share a private `visible_paths(search, library)` join and are headlessl
 
 ### carousel
 
-`carousel.rs`. UI-thread adapter layer between `library_model` and Slint: `to_carousel_item` (private) maps a `CarouselData` row to a `CarouselItem` (placeholder `slint::Image::default()` cover); `build_carousel_model(library: &Library, indices: &[usize], is_available: &dyn Fn(&Book) -> bool)` (pub(crate)) is a HEADLESS builder — no `ViewerWindow` arg — returning the `Rc<VecModel<CarouselItem>>`; a separate `bind_carousel_model(ui, model)` performs the Slint bind (the build/bind split enables unit tests over visible-index order); `cover_requests(library: &Library, indices: &[usize])` (pub(crate)) derives the per-book `CoverRequest` list with an ID for library updates and a location from `book_path::locate` for source and cache access, re-basing each request's `row` to the enumerated position in the filtered `indices` slice (not the library index), so cover targets stay aligned with the filtered carousel model; `thumb_state_at` (pub(crate)) re-fetches a row's thumbnail state for the scrubber preview.
+`carousel.rs`. UI-thread adapter layer between `library_model` and Slint: `to_carousel_item` (private) maps a `CarouselData` row to a `CarouselItem` (placeholder `slint::Image::default()` cover); `build_carousel_model(library: &Library, indices: &[usize], is_available: &dyn Fn(&Book) -> bool)` (pub(crate)) is a HEADLESS builder — no `ViewerWindow` arg — returning the `Rc<VecModel<CarouselItem>>`; a separate `bind_carousel_model(ui, model)` performs the Slint bind (the build/bind split enables unit tests over visible-index order); `cover_requests(library: &Library, indices: &[usize])` (pub(crate)) derives the per-book `CoverRequest` list with an ID for library updates and a location from `book_path::locate` for source and cache access, re-basing each request's `row` to the enumerated position in the filtered `indices` slice (not the library index), so cover targets stay aligned with the filtered carousel model.
 
 ### carousel refresh / projection (`carousel_refresh.rs`)
 
@@ -1305,11 +1305,17 @@ UI completions. `Epoch` fits in a positive Slint `int`, so open and add can pass
 through their finalize callbacks. Finalize handlers reject nonpositive values and
 drain only a started, current generation.
 
+**`image_slot.rs`** represents loading, loaded and failed images as `ImageSlot` and maps
+that state to the Slint fields of thumbnail and carousel rows. `patch_row` and
+`patch_vec_row` update rows by position. `image_row_done` uses `ui_done` to guard the
+completion before converting decoded pixels and patching the current model on the UI thread.
+
 **`thumbnail_strip.rs`** owns the strip model on desktop and web. On open it creates one
 placeholder per page and requests the first 16 pages (or the whole book if shorter) via
 `BookBackend::thumbnail`.
 Scrolling or resizing requests fresh pages in the viewport and its three-page margin on either side.
-Each UI-thread completion updates its row to loaded or failed. Closing the session suppresses
+Each UI-thread completion updates its row to loaded or failed. The scrubber preview reads
+the same state from the strip through `thumbnail_slot_at`. Closing the session suppresses
 pending deliveries, and the strip epoch guards against updates to a replacement model.
 Starting without a session clears the strip. On web, the Worker processes thumbnail requests
 in its background lane.
