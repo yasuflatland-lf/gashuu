@@ -28,18 +28,10 @@ mod desktop {
     use std::sync::{mpsc, Arc, OnceLock};
     use std::thread;
 
+    #[derive(Default)]
     pub(crate) struct DesktopAvailability {
         cache: RefCell<HashMap<BookId, bool>>,
         checks: EpochCounter,
-    }
-
-    impl Default for DesktopAvailability {
-        fn default() -> Self {
-            Self {
-                cache: RefCell::default(),
-                checks: EpochCounter::new(),
-            }
-        }
     }
 
     impl DesktopAvailability {

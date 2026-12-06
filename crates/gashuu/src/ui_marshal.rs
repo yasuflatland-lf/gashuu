@@ -78,6 +78,12 @@ impl EpochCounter {
     }
 }
 
+impl Default for EpochCounter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// An epoch and the counter that issued it, shareable with a worker.
 #[derive(Debug, Clone)]
 pub(crate) struct EpochGuard {
