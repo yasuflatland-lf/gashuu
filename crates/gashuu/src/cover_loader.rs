@@ -5,22 +5,17 @@
 //! Empty books trigger the library removal handler.
 
 use crate::backend::{BackendError, BookBackend};
-use crate::carousel::update_carousel_row;
+use crate::image_slot::{image_row_done, ImageSlot};
 use crate::page_count_prefetch::PageCountPrefetch;
-use crate::slint_image::to_slint_image;
 use crate::stores::LibraryStoreHandle;
 use crate::ui_marshal::{ui_done, EpochCounter, EpochGuard};
-use crate::{CarouselItem, ViewerWindow};
-use gashuu_core::{
-    ArchivePolicy, BookId, DecodedImage, Library, Settings, ThumbStore, COVER_MAX_SIDE,
-};
-use slint::{Model, VecModel};
+use crate::ViewerWindow;
+use gashuu_core::{ArchivePolicy, BookId, Library, Settings, ThumbStore, COVER_MAX_SIDE};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 #[cfg(test)]
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use std::sync::Arc;
 
 /// Cover size for generation and desktop startup cache budget for pruning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,47 +96,6 @@ pub(crate) fn purge_thumbnails(thumbs: &dyn ThumbStore, id: &BookId) {
     }
 }
 
-/// Apply a freshly loaded `cover` image to carousel row `row`, on the UI thread.
-/// Re-fetches the `!Send` `VecModel` through `ui` (never moved across threads),
-/// reads the existing row, sets its `cover` AND flips `cover_loaded` to `true`
-/// (hence "loaded", not just a cover swap), and writes it back. A row-count bound
-/// check tolerates a model that shrank since the request was built (e.g. a book
-/// removed between scheduling and delivery).
-fn apply_loaded_cover(ui: &ViewerWindow, row: usize, img: slint::Image) {
-    update_carousel_row(ui, row, |item| {
-        item.cover = img;
-        item.cover_loaded = true;
-    });
-}
-
-/// Mark carousel row `row`'s cover load as FAILED in `vm` (issue 144): swaps
-/// only the row's `cover_failed` flag so the card renders the shared failed
-/// treatment instead of the indistinguishable-from-loading placeholder. The
-/// headless model core of [`set_cover_failed`] (split out so the bounds
-/// tolerance and the single-field swap are unit-testable without a window —
-/// see docs/quality-gates.md "A function returning ModelRc<T>"); the same
-/// row-bounds check as `apply_loaded_cover` tolerates a model that shrank since
-/// the request was dispatched.
-fn mark_cover_failed(vm: &VecModel<CarouselItem>, row: usize) {
-    if row < vm.row_count() {
-        let mut item = vm.row_data(row).expect("row < row_count checked above");
-        item.cover_failed = true;
-        vm.set_row_data(row, item);
-    }
-}
-
-/// Set the `cover_failed` flag of carousel row `row`, on the UI thread. The
-/// failed-state counterpart of `apply_loaded_cover`: same `!Send`-`VecModel`-via-`ui`
-/// re-fetch (never moved across threads), then the headless
-/// [`mark_cover_failed`] does the bounds-checked single-field swap.
-fn set_cover_failed(ui: &ViewerWindow, row: usize) {
-    let model = ui.get_carousel_items();
-    let Some(vm) = model.as_any().downcast_ref::<VecModel<CarouselItem>>() else {
-        return;
-    };
-    mark_cover_failed(vm, row);
-}
-
 impl CoverController {
     pub fn new(backend: Rc<dyn BookBackend>, settings: Rc<RefCell<Settings>>) -> Self {
         Self {
@@ -178,19 +132,23 @@ impl CoverController {
     ) {
         let row = req.row;
         let id = req.id.clone();
-        let on_cover = ui_done(
+        let on_cover = image_row_done(
             weak.clone(),
             guard.clone(),
-            move |ui, result: Result<Arc<DecodedImage>, BackendError>| match result {
-                Ok(image) => apply_loaded_cover(ui, row, to_slint_image(&image)),
-                Err(BackendError::EmptyBook) => ui.invoke_empty_book_detected(id.as_str().into()),
-                Err(error @ BackendError::FormatDisabled { .. }) => {
-                    tracing::debug!(book = %id, path = %req.path.display(), %error, "cover: load failed");
-                    set_cover_failed(ui, row);
+            row,
+            ViewerWindow::get_carousel_items,
+            move |ui, error| match error {
+                BackendError::EmptyBook => {
+                    ui.invoke_empty_book_detected(id.as_str().into());
+                    None
                 }
-                Err(error) => {
+                error @ BackendError::FormatDisabled { .. } => {
+                    tracing::debug!(book = %id, path = %req.path.display(), %error, "cover: load failed");
+                    Some(ImageSlot::Failed)
+                }
+                error => {
                     tracing::warn!(book = %id, path = %req.path.display(), %error, "cover: load failed");
-                    set_cover_failed(ui, row);
+                    Some(ImageSlot::Failed)
                 }
             },
         );
@@ -282,9 +240,12 @@ pub(crate) fn test_window() -> ViewerWindow {
 mod tests {
     use super::*;
     use crate::backend::fake::{Call, FakeBackend};
-    use gashuu_core::CoreError;
-    use gashuu_core::PageCount;
-    use slint::{ComponentHandle, SharedString};
+    use crate::image_slot::{patch_vec_row, SlotRow};
+    use crate::slint_image::to_slint_image;
+    use crate::CarouselItem;
+    use gashuu_core::{CoreError, DecodedImage, PageCount};
+    use slint::{ComponentHandle, Model, SharedString, VecModel};
+    use std::sync::Arc;
 
     /// The cover-cache policy values are load-bearing for on-disk compatibility:
     /// `max_side` (512) is a cover-key ingredient, so the
@@ -314,8 +275,6 @@ mod tests {
         assert_eq!(a, b);
     }
 
-    /// A fully-populated row with every flag SET (except `cover_failed`), so the
-    /// preserve-other-fields assertion below cannot pass vacuously on defaults.
     fn carousel_item(title: &str) -> CarouselItem {
         CarouselItem {
             cover: slint::Image::default(),
@@ -331,34 +290,10 @@ mod tests {
         }
     }
 
-    /// Marking a row failed flips ONLY `cover_failed`; every other field (title,
-    /// counters, selection, bookmark) survives the read-modify-write untouched,
-    /// and sibling rows are not touched at all.
     #[test]
-    fn mark_cover_failed_sets_only_the_flag() {
-        let vm = VecModel::from(vec![carousel_item("alpha"), carousel_item("beta")]);
-        mark_cover_failed(&vm, 1);
-        assert!(
-            !vm.row_data(0).expect("row 0").cover_failed,
-            "sibling row must stay un-failed"
-        );
-        let failed = vm.row_data(1).expect("row 1");
-        assert!(failed.cover_failed, "marked row must read failed");
-        assert_eq!(failed.title, "beta");
-        assert_eq!(failed.current, 3);
-        assert_eq!(failed.total, 10);
-        assert!(failed.available);
-        assert!(failed.selected);
-        assert!(failed.bookmarked);
-    }
-
-    /// A row beyond the model (shrunk since the request was scheduled, e.g. a
-    /// book removed between dispatch and delivery) is a no-op — the same
-    /// tolerance as `apply_loaded_cover`'s bounds check; no panic, no write.
-    #[test]
-    fn mark_cover_failed_out_of_range_is_noop() {
+    fn patching_a_failed_cover_out_of_range_is_noop() {
         let vm = VecModel::from(vec![carousel_item("alpha")]);
-        mark_cover_failed(&vm, 5);
+        patch_vec_row(&vm, 5, |row| row.set_slot(ImageSlot::Failed));
         assert!(!vm.row_data(0).expect("row 0").cover_failed);
     }
 

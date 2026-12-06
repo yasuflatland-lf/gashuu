@@ -7,8 +7,9 @@
 
 use crate::book_path::locate;
 use crate::cover_loader;
+use crate::image_slot::{patch_row, patch_vec_row, ImageSlot, SlotRow};
 use crate::library_model::{carousel_data_for_indices, CarouselData};
-use crate::{CarouselItem, ThumbnailItem, ViewerWindow};
+use crate::{CarouselItem, ViewerWindow};
 use gashuu_core::BookId;
 use gashuu_core::{Book, Library};
 use slint::{ModelRc, VecModel};
@@ -20,8 +21,11 @@ use std::rc::Rc;
 /// it in asynchronously via `invoke_from_event_loop` (hit and miss both stream
 /// in from background workers — a cache hit just arrives sooner).
 fn to_carousel_item(data: &CarouselData) -> CarouselItem {
+    let (cover, cover_loaded, cover_failed) = ImageSlot::Loading.into_parts();
     CarouselItem {
-        cover: slint::Image::default(),
+        cover,
+        cover_loaded,
+        cover_failed,
         title: data.title.as_str().into(),
         current: data.current,
         total: data.total,
@@ -33,12 +37,6 @@ fn to_carousel_item(data: &CarouselData) -> CarouselItem {
         // Continue-reading: propagated from CarouselData (pure derivation in
         // `carousel_data_for_indices`; drives the BookmarkRibbon overlay).
         bookmarked: data.bookmarked,
-        // Cover loading starts (or restarts on rebuild) un-failed: the row shows the neutral
-        // loading placeholder until CoverController streams a cover or marks it failed (issue 144).
-        cover_failed: false,
-        // Starts false so the neutral loading placeholder shows (not the black default image)
-        // while the async worker is in flight; apply_loaded_cover() flips it true once a real image arrives.
-        cover_loaded: false,
     }
 }
 
@@ -78,11 +76,9 @@ pub(crate) fn bind_carousel_model(
 /// other field stay as they are.
 pub(crate) fn release_covers(model: &VecModel<CarouselItem>) {
     use slint::Model;
-    for (index, mut row) in model.iter().enumerate() {
-        if row.cover_loaded {
-            row.cover = slint::Image::default();
-            row.cover_loaded = false;
-            model.set_row_data(index, row);
+    for (index, row) in model.iter().enumerate() {
+        if matches!(row.slot(), ImageSlot::Loaded(_)) {
+            patch_vec_row(model, index, |item| item.set_slot(ImageSlot::Loading));
         }
     }
 }
@@ -112,47 +108,16 @@ pub(crate) fn patch_availability(
         .collect();
     for (row, id) in row_ids.iter().take(model.row_count()).enumerate() {
         if let Some(&available) = changed.get(id) {
-            let mut item = model.row_data(row).expect("row < row_count checked above");
-            item.available = available;
-            model.set_row_data(row, item);
+            patch_vec_row(model, row, |item| item.available = available);
         }
     }
 }
 
-/// Read-modify-write a single carousel row on the UI thread: re-fetch the `!Send`
-/// `VecModel` through `ui` (never moved across threads), bounds-check `row`
-/// against the CURRENT row count (tolerating a model that shrank since the
-/// request was built — e.g. a book removed between scheduling and delivery),
-/// clone the row, apply `f` to mutate exactly one field, and write it back.
-/// Single-homes the fetch + downcast + bounds-check + read-modify-write that the
-/// per-field carousel writers (`apply_loaded_cover`, `set_carousel_total`,
-/// `set_carousel_selected`) each repeated. A model whose downcast fails or whose
-/// `row` is out of range is a silent no-op, matching the previous per-site guards.
-pub(crate) fn update_carousel_row(
-    ui: &ViewerWindow,
-    row: usize,
-    f: impl FnOnce(&mut CarouselItem),
-) {
-    use slint::Model;
-    let model = ui.get_carousel_items();
-    let Some(vm) = model.as_any().downcast_ref::<VecModel<CarouselItem>>() else {
-        return;
-    };
-    if row < vm.row_count() {
-        let mut item = vm.row_data(row).expect("row < row_count checked above");
-        f(&mut item);
-        vm.set_row_data(row, item);
-    }
-}
-
-/// Set the `selected` flag of carousel row `row`, on the UI thread. The
-/// bulk-selection counterpart of `cover_loader::apply_loaded_cover` — same `!Send`
-/// `VecModel`-via-`ui` re-fetch and row-bounds check (tolerating a model that
-/// shrank since the click was scheduled), swapping ONLY the row's `selected` so
-/// the accent check badge appears/disappears without rebuilding the model or
-/// restarting the cover stream.
+/// Update the selection badge on the UI thread without rebuilding the carousel.
 pub(crate) fn set_carousel_selected(ui: &ViewerWindow, row: usize, selected: bool) {
-    update_carousel_row(ui, row, |item| item.selected = selected);
+    patch_row(&ui.get_carousel_items(), row, |item| {
+        item.selected = selected
+    });
 }
 
 /// Re-apply the bulk-selection flags over the CURRENTLY VISIBLE carousel rows:
@@ -208,77 +173,10 @@ pub(crate) fn cover_requests(
         .collect()
 }
 
-/// The mutually-constrained visual state of a thumbnail cell, as returned by
-/// [`thumb_state_at`], mirroring the three states `ThumbnailCell` renders:
-///   - loaded — `image` holds the decoded thumbnail; `failed` is always false.
-///   - loading — blank `image`, `failed` false (still decoding).
-///   - failed — blank `image`, `failed` true (decode failed).
-///
-/// `loaded` and `failed` are mutually exclusive: the constructors never produce
-/// `loaded == true && failed == true` (the strip model enforces the same
-/// invariant through its single `ThumbnailItem` constructor, `thumbnail_item`,
-/// which all strip writes go through).
-pub(crate) struct ThumbState {
-    pub(crate) image: slint::Image,
-    pub(crate) loaded: bool,
-    pub(crate) failed: bool,
-}
-
-impl ThumbState {
-    pub(crate) fn loaded(image: slint::Image) -> Self {
-        Self {
-            image,
-            loaded: true,
-            failed: false,
-        }
-    }
-
-    pub(crate) fn loading() -> Self {
-        Self {
-            image: slint::Image::default(),
-            loaded: false,
-            failed: false,
-        }
-    }
-
-    pub(crate) fn failed() -> Self {
-        Self {
-            image: slint::Image::default(),
-            loaded: false,
-            failed: true,
-        }
-    }
-}
-
-/// Returns the [`ThumbState`] for `page` from the strip model (image + the
-/// loaded/failed flags `ThumbnailCell` renders). No decode happens here — it
-/// only reflects the flags the strip already carries.
-pub(crate) fn thumb_state_at(model: &slint::ModelRc<ThumbnailItem>, page: usize) -> ThumbState {
-    use slint::Model;
-    match model.row_data(page) {
-        // `loaded` wins over `failed`: a loaded item shows its real image. The
-        // model never sets both, so dropping `item.failed` here is safe.
-        Some(item) if item.loaded => ThumbState::loaded(item.image),
-        Some(item) if item.failed => ThumbState::failed(),
-        Some(_) => ThumbState::loading(),
-        None => {
-            // `page` is outside the thumbnail model (strip/page_count desync): fall back to
-            // the neutral loading placeholder, but log so the desync is diagnosable.
-            tracing::warn!(
-                page,
-                row_count = model.row_count(),
-                "thumb_state_at: page outside thumbnail model (strip/page_count desync)"
-            );
-            ThumbState::loading()
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use gashuu_core::PageCount;
-    use slint::{ModelRc, VecModel};
 
     fn cover_rows() -> VecModel<CarouselItem> {
         // A real image also gives the unloaded rows a comparable image identity.
@@ -352,19 +250,6 @@ mod tests {
         let before: Vec<_> = model.iter().skip(1).collect();
         release_covers(&model);
         assert_eq!(model.iter().skip(1).collect::<Vec<_>>(), before);
-    }
-
-    fn item(page: i32, loaded: bool, failed: bool) -> ThumbnailItem {
-        ThumbnailItem {
-            image: slint::Image::default(),
-            page,
-            loaded,
-            failed,
-        }
-    }
-
-    fn model(items: Vec<ThumbnailItem>) -> ModelRc<ThumbnailItem> {
-        ModelRc::new(VecModel::from(items))
     }
 
     #[test]
@@ -599,24 +484,5 @@ mod tests {
             !row.cover_loaded,
             "fresh rows must start un-loaded so the placeholder is shown, not the black default image"
         );
-    }
-
-    #[test]
-    fn thumb_state_at_covers_all_flag_combinations_and_missing_rows() {
-        let pixels = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(1, 1);
-        let image = slint::Image::from_rgba8(pixels);
-        let blank = slint::Image::default();
-        for (page, loaded, failed, expected) in [
-            (0, false, false, (false, false, &blank)),
-            (0, false, true, (false, true, &blank)),
-            (0, true, false, (true, false, &image)),
-            (0, true, true, (true, false, &image)),
-            (5, true, false, (false, false, &blank)),
-        ] {
-            let mut thumbnail = item(0, loaded, failed);
-            thumbnail.image = image.clone();
-            let state = thumb_state_at(&model(vec![thumbnail]), page);
-            assert_eq!((state.loaded, state.failed, &state.image), expected);
-        }
     }
 }
