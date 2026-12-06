@@ -174,14 +174,14 @@ propagates read and decode errors. It returns
 implementation, `FsThumbStore` in `thumbnail_cache.rs`, fingerprints the
 canonical path in a desktop book ID and the current source mtime. The resulting
 `BookFingerprint` is the FNV-1a state shared by that book's cover and page
-keys. `cache_key` and `page_cache_key` preserve the existing filename recipe.
+keys. `ThumbSlot::file_name` produces the persistent filename for both slots.
 `NullThumbStore` fingerprints the ID's UTF-8 bytes, always misses and reports
 zero removals.
 
 `FsThumbStore` stores files under the platform cache directory in `thumbnails/`.
 It writes QOI images atomically to `<key>.qoi`. A successful read refreshes the
-file's mtime. `prune(max_bytes)` evicts images in ascending (mtime, filename)
-order and reclaims legacy PNGs and stale temporary files. Both `clear` and
+file's mtime. `prune(max_bytes)` uses the shared `PrunePlan` to evict images in
+ascending (mtime, filename) order and reclaims legacy PNGs and stale temporary files. Both `clear` and
 `prune` report the bytes and files actually removed. The UI owns the retention
 limit of 256 MiB in `CoverCachePolicy::DEFAULT`.
 
@@ -1374,8 +1374,10 @@ startup and after inventory changes; desktop does not construct this status.
 
 ### Web cover persistence
 
-The worker stores QOI covers at `covers/<cover_key>.qoi` in OPFS alongside `books/`.
+The worker stores QOI covers in the OPFS `covers/` directory alongside `books/`,
+using the filename from `ThumbSlot::Cover.file_name(..)`.
 The OPFS bridge preloads cover bytes before dispatch and applies the writes and removals
 queued by the staged `ThumbStore`. Reads and writes are best-effort. At startup, the
-worker prunes the oldest cover files to a 64 MiB budget. A `DeleteBook` request purges
+worker uses the same `PrunePlan` as desktop to prune covers to a 64 MiB budget.
+Only successful removals count toward that budget. A `DeleteBook` request purges
 the carousel cover at `COVER_MAX_SIDE`, the same size the UI requests.
