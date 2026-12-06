@@ -47,8 +47,7 @@ impl ClearReadingHistoryUseCase {
         self.persistence
             .settings
             .borrow_mut()
-            .recent_sources
-            .clear();
+            .clear_recent_sources();
         let library_save = self.persistence.save_library(&self.library.borrow());
         let settings_save = self.persistence.save_settings();
         if let Err(error) = &library_save {
@@ -185,12 +184,11 @@ mod tests {
             .set_query("First".into(), &clear.library.borrow());
         assert_eq!(clear.search.borrow().visible_indices().len(), 1);
         clear.selection.borrow_mut().toggle(BookId::new("First"));
-        clear
-            .persistence
-            .settings
-            .borrow_mut()
-            .recent_sources
-            .push("a".into());
+        {
+            let mut settings = clear.persistence.settings.borrow_mut();
+            settings.set_track_recent_sources(true);
+            settings.push_recent("a".into());
+        }
 
         assert_eq!(
             clear.run(Box::new(|| {})),
@@ -206,7 +204,7 @@ mod tests {
             .persistence
             .settings
             .borrow()
-            .recent_sources
+            .recent_sources()
             .is_empty());
         assert_eq!(clear.selection.borrow().count(), 0);
         assert!(clear.search.borrow().visible_indices().is_empty());

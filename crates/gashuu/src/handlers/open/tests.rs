@@ -72,13 +72,14 @@ fn closing_a_library_dialog_before_an_open_commits_globals_only() {
     let second = make_book_dir(root.path(), "second", 3);
     let (first_id, first_title) = crate::book_path::identify(&first, true).unwrap();
     let (second_id, second_title) = crate::book_path::identify(&second, true).unwrap();
-    let settings = Rc::new(RefCell::new(Settings {
+    let mut settings = Settings::default();
+    settings.set_view_defaults(ResolvedView {
         reading_direction: ReadingDirection::Rtl,
         spread_mode: SpreadMode::Double,
         cover_mode: CoverMode::Paired,
         fit_mode: FitMode::Actual,
-        ..Settings::default()
-    }));
+    });
+    let settings = Rc::new(RefCell::new(settings));
     let book_view = ResolvedView {
         reading_direction: ReadingDirection::Ltr,
         spread_mode: SpreadMode::Single,
@@ -196,13 +197,14 @@ fn open_finalize_with_a_library_dialog_open_persists_the_outgoing_books_own_mode
     let second = make_book_dir(root.path(), "second", 3);
 
     // Globals (G) and the outgoing book's own modes (B) differ in all four axes.
-    let settings = Rc::new(RefCell::new(Settings {
+    let mut settings = Settings::default();
+    settings.set_view_defaults(ResolvedView {
         reading_direction: ReadingDirection::Rtl,
         spread_mode: SpreadMode::Double,
         cover_mode: CoverMode::Paired,
         fit_mode: FitMode::Actual,
-        ..Settings::default()
-    }));
+    });
+    let settings = Rc::new(RefCell::new(settings));
     let state = Rc::new(RefCell::new(ViewerState::new()));
     state.borrow_mut().open_path(&first).expect("open first");
     let canonical = state
@@ -291,13 +293,14 @@ fn open_finalize_during_a_library_dialog_keeps_the_global_edit() {
 
     // G, G', and B differ wherever the enum cardinality permits; B and G'
     // differ in all four axes so reconcile/restore order cannot pass by chance.
-    let settings = Rc::new(RefCell::new(Settings {
+    let mut settings = Settings::default();
+    settings.set_view_defaults(ResolvedView {
         reading_direction: ReadingDirection::Rtl,
         spread_mode: SpreadMode::Double,
         cover_mode: CoverMode::Paired,
         fit_mode: FitMode::Actual,
-        ..Settings::default()
-    }));
+    });
+    let settings = Rc::new(RefCell::new(settings));
     let book_view = ResolvedView {
         reading_direction: ReadingDirection::Ltr,
         spread_mode: SpreadMode::Single,
@@ -394,8 +397,17 @@ fn open_finalize_during_a_library_dialog_keeps_the_global_edit() {
         "the incoming book resolves its own override"
     );
     let settings = settings.borrow();
-    assert_eq!(settings.reading_direction, edited_global.reading_direction);
-    assert_eq!(settings.spread_mode, edited_global.spread_mode);
-    assert_eq!(settings.cover_mode, edited_global.cover_mode);
-    assert_eq!(settings.fit_mode, edited_global.fit_mode);
+    assert_eq!(
+        settings.view_defaults().reading_direction,
+        edited_global.reading_direction
+    );
+    assert_eq!(
+        settings.view_defaults().spread_mode,
+        edited_global.spread_mode
+    );
+    assert_eq!(
+        settings.view_defaults().cover_mode,
+        edited_global.cover_mode
+    );
+    assert_eq!(settings.view_defaults().fit_mode, edited_global.fit_mode);
 }

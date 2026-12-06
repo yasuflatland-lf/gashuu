@@ -78,7 +78,8 @@ impl ViewOverride {
 /// `Option`). Derived via `ViewOverride::resolve`; transient (never persisted).
 /// Consumed by `ViewerState::apply_resolved_view`; the `fit_mode` field is applied
 /// separately by the caller via `ViewportState::set_fit(resolved.fit_mode)`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ResolvedView {
     pub reading_direction: ReadingDirection,
     pub spread_mode: SpreadMode,

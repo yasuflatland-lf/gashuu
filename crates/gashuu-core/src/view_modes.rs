@@ -1,6 +1,5 @@
 //! View-mode vocabulary: the ubiquitous-language enums for how pages are
-//! displayed — reading direction, spread mode/layout, cover pairing, fit, UI
-//! language — plus the `KeyBindings` value object and `SpreadMode::resolve`.
+//! displayed — reading direction, spread mode/layout, cover pairing, and fit — plus the `KeyBindings` value object and `SpreadMode::resolve`.
 //!
 //! Extracted from `settings.rs` so the vocabulary is single-owned here and the
 //! pure modules that consume it (`spread`, `viewport`, `view_override`) no longer
@@ -84,18 +83,6 @@ pub enum FitMode {
     Whole,
     Width,
     Actual,
-}
-
-/// UI display language. Global-only (never per-book overridden, so it is NOT
-/// part of `ViewOverride`). The snake_case serde tags double as IETF language
-/// tags ("en" / "ja"), so the persisted value maps 1:1 onto the locale names
-/// the presentation layer's Fluent localizer (`langid_for`) consumes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Language {
-    #[default]
-    En,
-    Ja,
 }
 
 /// Key tokens (matching the `.slint` FocusScope tokens) bound to each navigation

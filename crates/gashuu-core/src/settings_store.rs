@@ -44,40 +44,38 @@ impl PersistedDocument for Settings {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use crate::view_modes::{
-        CoverMode, FitMode, KeyBindings, Language, ReadingDirection, SpreadMode,
-    };
     use crate::window_geometry::{Rect, WindowGeometry};
     use crate::SETTINGS_VERSION;
+    use crate::{CoverMode, FitMode, Language, ReadingDirection, ResolvedView, SpreadMode};
 
     fn non_default_settings() -> Settings {
-        Settings {
-            version: SETTINGS_VERSION,
+        let mut settings =
+            Settings::from_json(r#"{"version":1,"key_bindings":{"next":["down"],"prev":["up"]}}"#)
+                .unwrap();
+        settings.set_view_defaults(ResolvedView {
             reading_direction: ReadingDirection::Ltr,
             spread_mode: SpreadMode::Double,
             cover_mode: CoverMode::Paired,
             fit_mode: FitMode::Whole,
-            cache_capacity: 99,
-            prefetch_radius: 4,
-            key_bindings: KeyBindings {
-                next: vec!["down".into()],
-                prev: vec!["up".into()],
-            },
-            track_recent_sources: true,
-            recent_sources: vec![PathBuf::from("/a"), PathBuf::from("/b")],
-            language: Language::Ja,
-            allow_rar_archives: false,
-            window: WindowGeometry::new(Rect {
-                width: 1024,
-                height: 768,
-                x: 120,
-                y: -40,
-            }),
-            auto_update_check: false,
-            skipped_version: Some("v9.9.9".to_string()),
-            last_update_check: Some(1_700_000_000),
-            web_guidance_dismissed: ["evicted".to_owned()].into_iter().collect(),
-        }
+        });
+        settings.set_prefetch_radius(4);
+        settings.set_cache_capacity(99);
+        settings.set_track_recent_sources(true);
+        settings.push_recent("/b".into());
+        settings.push_recent("/a".into());
+        settings.set_language(Language::Ja);
+        settings.set_allow_rar_archives(false);
+        settings.set_window(WindowGeometry::new(Rect {
+            width: 1024,
+            height: 768,
+            x: 120,
+            y: -40,
+        }));
+        settings.set_auto_update_check(false);
+        settings.skip_version("v9.9.9".into());
+        settings.record_update_check(1_700_000_000);
+        settings.set_web_guidance_dismissed(["evicted".to_owned()].into_iter().collect());
+        settings
     }
 
     #[test]
@@ -158,7 +156,11 @@ mod tests {
 
         let s = SettingsStore::new(path).load().unwrap();
 
-        assert_eq!(s.cache_capacity, 2);
-        assert_eq!(s.prefetch_radius, 0, "preload_pages=0 must NOT be clamped");
+        assert_eq!(s.cache_config().capacity(), 2);
+        assert_eq!(
+            s.cache_config().radius(),
+            0,
+            "preload_pages=0 must NOT be clamped"
+        );
     }
 }

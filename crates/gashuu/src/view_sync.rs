@@ -498,13 +498,11 @@ mod tests {
 
         // NON-mirrored fields set to NON-default via struct-update (dodges
         // clippy::field_reassign_with_default) to prove reconcile touches only the four.
-        let mut settings = Settings {
-            cache_capacity: 99,
-            prefetch_radius: 7,
-            track_recent_sources: true,
-            allow_rar_archives: false,
-            ..Settings::default()
-        };
+        let mut settings = Settings::default();
+        settings.set_prefetch_radius(4);
+        settings.set_cache_capacity(99);
+        settings.set_track_recent_sources(true);
+        settings.set_allow_rar_archives(false);
         let runtime = RuntimeView::new(
             Rc::new(RefCell::new(state)),
             Rc::new(RefCell::new(viewport)),
@@ -513,15 +511,18 @@ mod tests {
 
         // The four mirrored fields now match the runtime; defaults (Rtl/Auto/Standalone/
         // Width) all differ from the values set above, so this can't pass vacuously.
-        assert_eq!(settings.reading_direction, ReadingDirection::Ltr);
-        assert_eq!(settings.spread_mode, SpreadMode::Double);
-        assert_eq!(settings.cover_mode, CoverMode::Paired);
-        assert_eq!(settings.fit_mode, FitMode::Actual);
+        assert_eq!(
+            settings.view_defaults().reading_direction,
+            ReadingDirection::Ltr
+        );
+        assert_eq!(settings.view_defaults().spread_mode, SpreadMode::Double);
+        assert_eq!(settings.view_defaults().cover_mode, CoverMode::Paired);
+        assert_eq!(settings.view_defaults().fit_mode, FitMode::Actual);
         // ...and the unrelated persisted fields are left untouched.
-        assert_eq!(settings.cache_capacity, 99);
-        assert_eq!(settings.prefetch_radius, 7);
-        assert!(settings.track_recent_sources);
-        assert!(!settings.allow_rar_archives);
+        assert_eq!(settings.cache_config().capacity(), 99);
+        assert_eq!(settings.cache_config().radius(), 4);
+        assert!(settings.track_recent_sources());
+        assert!(!settings.archive_policy().allow_rar);
     }
 
     // ---- current_book_name (#71 title-bar) -------------------------------
@@ -595,11 +596,12 @@ mod tests {
             std::fs::write(book.join(format!("{page}.png")), []).expect("write page");
         }
 
-        let settings = Settings {
+        let mut settings = Settings::default();
+        settings.set_view_defaults(ResolvedView {
             spread_mode: SpreadMode::Double,
             cover_mode: CoverMode::Paired,
-            ..Settings::default()
-        };
+            ..Default::default()
+        });
         let mut runtime = ViewerState::from_settings(&settings);
         runtime.open_path(&book).expect("open test book");
         assert!(runtime.jump_to(8));
@@ -636,13 +638,13 @@ mod tests {
         let book = root.path().join("book");
         std::fs::create_dir(&book).expect("create book");
 
-        let global = Settings {
+        let mut global = Settings::default();
+        global.set_view_defaults(ResolvedView {
             reading_direction: ReadingDirection::Ltr,
             spread_mode: SpreadMode::Double,
             cover_mode: CoverMode::Paired,
             fit_mode: FitMode::Actual,
-            ..Settings::default()
-        };
+        });
         let mut runtime = ViewerState::from_settings(&global);
         runtime.open_path(&book).expect("open test book");
         let canonical = runtime
@@ -683,13 +685,13 @@ mod tests {
         let book = root.path().join("book");
         std::fs::create_dir(&book).expect("create book");
 
-        let initial_global = Settings {
+        let mut initial_global = Settings::default();
+        initial_global.set_view_defaults(ResolvedView {
             reading_direction: ReadingDirection::Rtl,
             spread_mode: SpreadMode::Double,
             cover_mode: CoverMode::Paired,
             fit_mode: FitMode::Actual,
-            ..Settings::default()
-        };
+        });
         let mut runtime = ViewerState::from_settings(&initial_global);
         runtime.open_path(&book).expect("open test book");
         let canonical = runtime
@@ -712,12 +714,15 @@ mod tests {
             .expect("persist leave point");
         assert!(library.borrow().overrides_for(&canonical).is_empty());
 
-        *settings.borrow_mut() = Settings {
-            reading_direction: ReadingDirection::Ltr,
-            spread_mode: SpreadMode::Single,
-            cover_mode: CoverMode::Standalone,
-            fit_mode: FitMode::Whole,
-            ..Settings::default()
+        *settings.borrow_mut() = {
+            let mut settings = Settings::default();
+            settings.set_view_defaults(ResolvedView {
+                reading_direction: ReadingDirection::Ltr,
+                spread_mode: SpreadMode::Single,
+                cover_mode: CoverMode::Standalone,
+                fit_mode: FitMode::Whole,
+            });
+            settings
         };
         // Opening a book resolves its stored override against the settings in
         // force at that time; exercise that same reopen boundary directly.
@@ -743,13 +748,13 @@ mod tests {
         let book = root.path().join("book");
         std::fs::create_dir(&book).expect("create book");
 
-        let initial_global = Settings {
+        let mut initial_global = Settings::default();
+        initial_global.set_view_defaults(ResolvedView {
             reading_direction: ReadingDirection::Rtl,
             spread_mode: SpreadMode::Double,
             cover_mode: CoverMode::Paired,
             fit_mode: FitMode::Actual,
-            ..Settings::default()
-        };
+        });
         let mut runtime = ViewerState::from_settings(&initial_global);
         runtime.set_spread_mode(SpreadMode::Single);
         runtime.open_path(&book).expect("open test book");
@@ -781,12 +786,15 @@ mod tests {
             }
         );
 
-        *settings.borrow_mut() = Settings {
-            reading_direction: ReadingDirection::Ltr,
-            spread_mode: SpreadMode::Auto,
-            cover_mode: CoverMode::Standalone,
-            fit_mode: FitMode::Whole,
-            ..Settings::default()
+        *settings.borrow_mut() = {
+            let mut settings = Settings::default();
+            settings.set_view_defaults(ResolvedView {
+                reading_direction: ReadingDirection::Ltr,
+                spread_mode: SpreadMode::Auto,
+                cover_mode: CoverMode::Standalone,
+                fit_mode: FitMode::Whole,
+            });
+            settings
         };
         let reopened = library
             .borrow()
@@ -863,13 +871,13 @@ mod tests {
         // so the write-back on dialog close must keep the override EMPTY (inherit),
         // even though every current runtime mode differs from global.
         let path = BookId::new("/manga/book.cbz");
-        let global = Settings {
+        let mut global = Settings::default();
+        global.set_view_defaults(ResolvedView {
             reading_direction: ReadingDirection::Ltr,
             spread_mode: SpreadMode::Single,
             cover_mode: CoverMode::Standalone,
             fit_mode: FitMode::Whole,
-            ..Settings::default()
-        };
+        });
         let view = ResolvedView {
             reading_direction: ReadingDirection::Rtl,
             spread_mode: SpreadMode::Double,
@@ -901,13 +909,13 @@ mod tests {
         // inherit_pending; the write-back must then re-create the differing field
         // (the guard does not block re-selection).
         let path = BookId::new("/manga/book.cbz");
-        let global = Settings {
+        let mut global = Settings::default();
+        global.set_view_defaults(ResolvedView {
             reading_direction: ReadingDirection::Rtl,
             spread_mode: SpreadMode::Single,
             cover_mode: CoverMode::Standalone,
             fit_mode: FitMode::Whole,
-            ..Settings::default()
-        };
+        });
         let (_, ov) = view_override_to_write_back(
             Some(&path),
             ResolvedView {
@@ -933,13 +941,14 @@ mod tests {
         let book = root.path().join("book");
         std::fs::create_dir(&book).expect("create book");
 
-        let settings = Rc::new(RefCell::new(Settings {
+        let mut settings = Settings::default();
+        settings.set_view_defaults(ResolvedView {
             reading_direction: ReadingDirection::Rtl,
             spread_mode: SpreadMode::Double,
             cover_mode: CoverMode::Paired,
             fit_mode: FitMode::Actual,
-            ..Settings::default()
-        }));
+        });
+        let settings = Rc::new(RefCell::new(settings));
         let state = Rc::new(RefCell::new(ViewerState::new()));
         state.borrow_mut().open_path(&book).expect("open test book");
         let canonical = state
@@ -985,13 +994,14 @@ mod tests {
         let book = root.path().join("book");
         std::fs::create_dir(&book).expect("create book");
 
-        let settings = Rc::new(RefCell::new(Settings {
+        let mut settings = Settings::default();
+        settings.set_view_defaults(ResolvedView {
             reading_direction: ReadingDirection::Rtl,
             spread_mode: SpreadMode::Double,
             cover_mode: CoverMode::Paired,
             fit_mode: FitMode::Actual,
-            ..Settings::default()
-        }));
+        });
+        let settings = Rc::new(RefCell::new(settings));
         let state = Rc::new(RefCell::new(ViewerState::new()));
         state.borrow_mut().open_path(&book).expect("open test book");
         let canonical = state
@@ -1034,13 +1044,14 @@ mod tests {
         let book = root.path().join("book");
         std::fs::create_dir(&book).expect("create book");
 
-        let settings = Rc::new(RefCell::new(Settings {
+        let mut settings = Settings::default();
+        settings.set_view_defaults(ResolvedView {
             reading_direction: ReadingDirection::Rtl,
             spread_mode: SpreadMode::Double,
             cover_mode: CoverMode::Paired,
             fit_mode: FitMode::Actual,
-            ..Settings::default()
-        }));
+        });
+        let settings = Rc::new(RefCell::new(settings));
         let state = Rc::new(RefCell::new(ViewerState::new()));
         state.borrow_mut().open_path(&book).expect("open test book");
         let canonical = state
@@ -1082,13 +1093,14 @@ mod tests {
         let root = tempfile::tempdir().expect("tempdir");
         let book = root.path().join("book");
         std::fs::create_dir(&book).expect("create book");
-        let settings = Rc::new(RefCell::new(Settings {
+        let mut settings = Settings::default();
+        settings.set_view_defaults(ResolvedView {
             reading_direction: ReadingDirection::Rtl,
             spread_mode: SpreadMode::Double,
             cover_mode: CoverMode::Paired,
             fit_mode: FitMode::Actual,
-            ..Settings::default()
-        }));
+        });
+        let settings = Rc::new(RefCell::new(settings));
         let book_view = ResolvedView {
             reading_direction: ReadingDirection::Ltr,
             spread_mode: SpreadMode::Single,
@@ -1128,10 +1140,19 @@ mod tests {
         dialog_session.borrow_mut().end(&runtime, &settings);
 
         let settings = settings.borrow();
-        assert_eq!(settings.reading_direction, edited_global.reading_direction);
-        assert_eq!(settings.spread_mode, edited_global.spread_mode);
-        assert_eq!(settings.cover_mode, edited_global.cover_mode);
-        assert_eq!(settings.fit_mode, edited_global.fit_mode);
+        assert_eq!(
+            settings.view_defaults().reading_direction,
+            edited_global.reading_direction
+        );
+        assert_eq!(
+            settings.view_defaults().spread_mode,
+            edited_global.spread_mode
+        );
+        assert_eq!(
+            settings.view_defaults().cover_mode,
+            edited_global.cover_mode
+        );
+        assert_eq!(settings.view_defaults().fit_mode, edited_global.fit_mode);
         assert_eq!(runtime.current(), book_view);
     }
 
@@ -1141,13 +1162,14 @@ mod tests {
         let book = root.path().join("book");
         std::fs::create_dir(&book).expect("create book");
 
-        let settings = Rc::new(RefCell::new(Settings {
+        let mut settings = Settings::default();
+        settings.set_view_defaults(ResolvedView {
             reading_direction: ReadingDirection::Rtl,
             spread_mode: SpreadMode::Double,
             cover_mode: CoverMode::Paired,
             fit_mode: FitMode::Actual,
-            ..Settings::default()
-        }));
+        });
+        let settings = Rc::new(RefCell::new(settings));
         let state = Rc::new(RefCell::new(ViewerState::new()));
         state.borrow_mut().open_path(&book).expect("open test book");
         let canonical = state
@@ -1230,13 +1252,13 @@ mod tests {
                 runtime.set_spread_mode(SpreadMode::Single);
                 runtime.set_cover_mode(CoverMode::Standalone);
 
-                let initial_settings = Settings {
+                let mut initial_settings = Settings::default();
+                initial_settings.set_view_defaults(ResolvedView {
                     reading_direction: ReadingDirection::Rtl,
                     spread_mode: SpreadMode::Double,
                     cover_mode: CoverMode::Paired,
                     fit_mode: FitMode::Actual,
-                    ..Settings::default()
-                };
+                });
                 let state = Rc::new(RefCell::new(runtime));
                 let settings = Rc::new(RefCell::new(initial_settings));
                 let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
@@ -1266,7 +1288,7 @@ mod tests {
                     || matches!(route, ViewModeRoute::AppExit) && !book_open;
                 let settings = settings.borrow();
                 assert_eq!(
-                    settings.reading_direction,
+                    settings.view_defaults().reading_direction,
                     if writes_global {
                         ReadingDirection::Ltr
                     } else {
@@ -1275,7 +1297,7 @@ mod tests {
                     "{route:?}, book_open={book_open}: global direction"
                 );
                 assert_eq!(
-                    settings.spread_mode,
+                    settings.view_defaults().spread_mode,
                     if writes_global {
                         SpreadMode::Single
                     } else {
@@ -1284,7 +1306,7 @@ mod tests {
                     "{route:?}, book_open={book_open}: global spread"
                 );
                 assert_eq!(
-                    settings.cover_mode,
+                    settings.view_defaults().cover_mode,
                     if writes_global {
                         CoverMode::Standalone
                     } else {
@@ -1293,7 +1315,7 @@ mod tests {
                     "{route:?}, book_open={book_open}: global cover"
                 );
                 assert_eq!(
-                    settings.fit_mode,
+                    settings.view_defaults().fit_mode,
                     if writes_global {
                         FitMode::Whole
                     } else {

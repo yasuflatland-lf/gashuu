@@ -63,13 +63,14 @@ fn exit_state_with_a_library_dialog_open_persists_the_books_own_modes() {
     std::fs::create_dir(&book).expect("create book");
 
     // Globals (G) and the book's own modes (B) differ in all four axes.
-    let settings = Rc::new(RefCell::new(Settings {
+    let mut settings = Settings::default();
+    settings.set_view_defaults(ResolvedView {
         reading_direction: ReadingDirection::Rtl,
         spread_mode: SpreadMode::Double,
         cover_mode: CoverMode::Paired,
         fit_mode: FitMode::Actual,
-        ..Settings::default()
-    }));
+    });
+    let settings = Rc::new(RefCell::new(settings));
     let state = Rc::new(RefCell::new(ViewerState::new()));
     state.borrow_mut().open_path(&book).expect("open test book");
     let canonical = state
@@ -152,13 +153,14 @@ fn exit_state_with_a_library_dialog_open_commits_the_global_edit() {
     std::fs::create_dir(&book).expect("create book");
 
     // Globals (G) and the book's own modes (B) differ in all four axes.
-    let settings = Rc::new(RefCell::new(Settings {
+    let mut settings = Settings::default();
+    settings.set_view_defaults(ResolvedView {
         reading_direction: ReadingDirection::Rtl,
         spread_mode: SpreadMode::Double,
         cover_mode: CoverMode::Paired,
         fit_mode: FitMode::Actual,
-        ..Settings::default()
-    }));
+    });
+    let settings = Rc::new(RefCell::new(settings));
     let state = Rc::new(RefCell::new(ViewerState::new()));
     state.borrow_mut().open_path(&book).expect("open test book");
     let canonical = state

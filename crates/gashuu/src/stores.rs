@@ -124,10 +124,8 @@ mod tests {
         assert!(library_value.add(stored.clone(), title).is_some());
         // `track_recent_sources` is off by default and untouched by `normalize`,
         // so it survives the round trip iff the save actually happened.
-        let settings_value = Settings {
-            track_recent_sources: true,
-            ..Settings::default()
-        };
+        let mut settings_value = Settings::default();
+        settings_value.set_track_recent_sources(true);
 
         save_library(&library_store, &library_value).expect("save via a resolved library handle");
         save_settings(&settings_store, &settings_value)
@@ -157,7 +155,7 @@ mod tests {
             "the resolved handle must persist the library it was handed"
         );
         assert!(
-            reloaded_settings.track_recent_sources,
+            reloaded_settings.track_recent_sources(),
             "the resolved handle must persist the settings it was handed"
         );
     }

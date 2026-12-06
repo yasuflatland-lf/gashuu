@@ -124,9 +124,9 @@ pub(crate) fn start_update_check(
     let (enabled, last, skipped) = {
         let s = settings.borrow();
         (
-            s.auto_update_check,
-            s.last_update_check,
-            s.skipped_version.clone(),
+            s.auto_update_check(),
+            s.last_update_check(),
+            s.skipped_version().map(str::to_owned),
         )
     };
     if request == CheckRequest::Automatic
@@ -144,7 +144,7 @@ pub(crate) fn start_update_check(
     // never capture the !Send Rc<RefCell<Settings>>.
     {
         let mut s = settings.borrow_mut();
-        s.last_update_check = Some(now);
+        s.record_update_check(now);
         if let Err(e) = save_settings(settings_store, &s) {
             tracing::warn!(error = %e, "failed to persist last update check timestamp");
         }
@@ -211,7 +211,7 @@ pub(crate) fn wire_update_handlers(
     settings_store: &SettingsStoreHandle,
 ) {
     ui.set_settings_app_version(CURRENT_VERSION.into());
-    ui.set_settings_auto_update_check(settings.borrow().auto_update_check);
+    ui.set_settings_auto_update_check(settings.borrow().auto_update_check());
 
     // Release notes → open the release page in the browser. No settings
     // capture needed; runs entirely on the UI thread.
@@ -251,7 +251,7 @@ pub(crate) fn wire_update_handlers(
             }
             if let Some(info) = latest_release() {
                 let mut s = settings.borrow_mut();
-                s.skipped_version = Some(info.version);
+                s.skip_version(info.version);
                 if let Err(e) = save_settings(&settings_store, &s) {
                     tracing::warn!(error = %e, "failed to persist skipped update version");
                 }
@@ -304,7 +304,7 @@ pub(crate) fn wire_update_handlers(
         let settings_store = Rc::clone(settings_store);
         ui.on_settings_set_auto_update_check(move |v| {
             let mut s = settings.borrow_mut();
-            s.auto_update_check = v;
+            s.set_auto_update_check(v);
             if let Err(e) = save_settings(&settings_store, &s) {
                 tracing::warn!(error = %e, "failed to persist auto-update toggle");
             }
