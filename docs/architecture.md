@@ -97,8 +97,7 @@ over the size ceiling is a counted `Skip`, and an image within the ceiling is a 
 size cap (`take(max + 1)` + length check → `EntryTooLarge`) shared by `FolderSource` and
 `ZipSource`. Its `capacity_hint` is a BOUNDED growth hint, never the defense: `ZipSource` derives it
 via `initial_capacity(entry.size())`, which clamps the declared size to `INITIAL_READ_CAPACITY`
-(1 MiB), and `FolderSource` still passes `0`. Compile-time assertions pin the bound to 1 MiB and
-require it to stay below `MAX_ENTRY_BYTES`. A hint must NEVER be derived from an entry's DECLARED
+(1 MiB), and `FolderSource` still passes `0`. A hint must NEVER be derived from an entry's DECLARED
 size, because that value is attacker-controlled: a hostile CBZ of a few KB can claim
 `MAX_ENTRY_BYTES` per entry, and under rayon prefetch (radius ≤ `MAX_PREFETCH_RADIUS` = 5 ⇒ up to 11
 concurrent reads) that turned into GiBs of transient allocation.
@@ -276,8 +275,6 @@ existing top-level keys immediately after `version`.
 slint/tracing). `Settings::to_json` and `Settings::from_json` call the shared codec in `persist`.
 The settings implementation of `PersistedDocument` calls the crate-private `Settings::normalize`
 after deserialization to restore domain invariants.
-During deserialization, the window field is validated by `WindowGeometry::new`, which floors
-undersized frames and discards oversized ones.
 In `bootstrap.rs`, both documents use `load_or_default` for startup recovery. After a failed load, the
 helper supplies the current timestamp to the repository's `quarantine` method, records a notice,
 and returns the default value. On desktop, a successful quarantine preserves the original file
