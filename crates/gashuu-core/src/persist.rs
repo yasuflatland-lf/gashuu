@@ -1,26 +1,77 @@
 //! Versioned JSON document persistence through the `BlobStore` port.
 //!
-//! `Settings::from_json` and `Library::from_json` both load a `{ "version": N, … }`
-//! document: reject a non-object root, resolve the schema `version`, and run a
-//! module-specific `migrate` only when the stored version is older than the
-//! current one, while reporting a future version without deserializing it. That
-//! guard is correctness-critical — a missed non-object check panics in `migrate`,
-//! a truncating `as u32` cast would silently re-migrate a crafted huge version,
-//! and deserializing a future document would drop unknown fields — so it lives
-//! here once rather than in two aggregates that can drift. Each caller keeps its
-//! own `from_value` mapping, error variant, and post-deserialize step; only the
-//! shared prefix is single-homed.
+//! Each document declares its schema and storage policy in `PersistedDocument`.
+//! The shared decoder checks the root and version before migration or
+//! deserialization. The repository handles blob I/O for both documents.
 
-use crate::{BlobStore, CoreError};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::FsBlobStore;
+use crate::{BlobStore, CoreError, Library, Settings};
+use serde_json::Value;
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
 use std::{fmt, io, marker::PhantomData, sync::Arc};
 
-pub(crate) trait JsonDocument: Sized {
-    fn absent() -> Self;
-    fn to_json(&self) -> Result<String, CoreError>;
-    fn from_json(json: &str) -> Result<Self, CoreError>;
+mod sealed {
+    pub trait Sealed {}
 }
 
-pub(crate) struct DocumentStore<D> {
+impl sealed::Sealed for Settings {}
+impl sealed::Sealed for Library {}
+
+/// A versioned JSON document stored under one blob key.
+pub trait PersistedDocument: sealed::Sealed + Sized {
+    const KEY: &'static str;
+    const WHAT: &'static str;
+    const VERSION: u32;
+    /// `MIGRATIONS[v]` upgrades a version-v document to v + 1.
+    /// The table has exactly `VERSION` entries.
+    const MIGRATIONS: &'static [fn(&mut Value)];
+
+    /// The value an absent blob loads as.
+    fn absent() -> Self;
+    /// Wrap a JSON error with the document's error variant.
+    fn json_error(error: serde_json::Error) -> CoreError;
+    /// Build from a current-version value and restore invariants.
+    fn from_current(value: Value) -> Result<Self, serde_json::Error>;
+    /// Serialize pretty JSON in the on-disk shape.
+    fn to_pretty_json(&self) -> Result<String, serde_json::Error>;
+    /// Desktop directory of the blob store holding this document.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn default_dir() -> Result<PathBuf, CoreError>;
+}
+
+pub(crate) fn decode<D: PersistedDocument>(json: &str) -> Result<D, CoreError> {
+    let parsed = parse_versioned_object(json, D::VERSION, |value, from| {
+        run_migrations(value, from, D::MIGRATIONS)
+    })
+    .map_err(D::json_error)?;
+
+    match parsed {
+        VersionedDocument::Ready(value) => D::from_current(value).map_err(D::json_error),
+        VersionedDocument::FromFuture { found } => Err(CoreError::FutureSchema {
+            what: D::WHAT,
+            found,
+            supported: D::VERSION,
+        }),
+    }
+}
+
+pub(crate) fn encode<D: PersistedDocument>(doc: &D) -> Result<String, CoreError> {
+    doc.to_pretty_json().map_err(D::json_error)
+}
+
+/// Apply each outstanding migration and stamp the resulting schema version.
+fn run_migrations(mut value: Value, from: u32, steps: &[fn(&mut Value)]) -> Value {
+    for step in &steps[from as usize..] {
+        step(&mut value);
+    }
+    value["version"] = serde_json::json!(steps.len());
+    value
+}
+
+/// Repository for one versioned JSON document stored as a blob.
+pub struct DocumentStore<D> {
     blobs: Arc<dyn BlobStore>,
     key: String,
     _doc: PhantomData<fn() -> D>,
@@ -34,16 +85,39 @@ impl<D> fmt::Debug for DocumentStore<D> {
     }
 }
 
-impl<D: JsonDocument> DocumentStore<D> {
-    pub(crate) fn new(blobs: Arc<dyn BlobStore>, key: impl Into<String>) -> Self {
+impl<D: PersistedDocument> DocumentStore<D> {
+    /// Use the document's key in the supplied blob store.
+    pub fn with_blob_store(blobs: Arc<dyn BlobStore>) -> Self {
         Self {
             blobs,
-            key: key.into(),
+            key: D::KEY.to_owned(),
             _doc: PhantomData,
         }
     }
 
-    pub(crate) fn read_text(&self) -> Result<Option<String>, CoreError> {
+    /// Test-support constructor for a store at an explicit path.
+    ///
+    /// # Panics
+    ///
+    /// The path must end in a UTF-8 file name.
+    #[cfg(all(any(test, feature = "testing"), not(target_arch = "wasm32")))]
+    pub fn new(path: PathBuf) -> Self {
+        let (blobs, key) = FsBlobStore::for_file(&path);
+        Self {
+            blobs: Arc::new(blobs),
+            key,
+            _doc: PhantomData,
+        }
+    }
+
+    /// Resolve the document's OS directory without creating it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn default_location() -> Result<Self, CoreError> {
+        let blobs = FsBlobStore::new(D::default_dir()?);
+        Ok(Self::with_blob_store(Arc::new(blobs)))
+    }
+
+    fn read_text(&self) -> Result<Option<String>, CoreError> {
         let Some(bytes) = self.blobs.read(&self.key)? else {
             return Ok(None);
         };
@@ -56,49 +130,55 @@ impl<D: JsonDocument> DocumentStore<D> {
         Ok(Some(text))
     }
 
-    pub(crate) fn load(&self) -> Result<D, CoreError> {
+    /// Load the document or its default value if the blob is absent.
+    pub fn load(&self) -> Result<D, CoreError> {
         match self.read_text()? {
-            Some(json) => D::from_json(&json),
+            Some(json) => decode(&json),
             None => Ok(D::absent()),
         }
     }
 
-    pub(crate) fn save(&self, doc: &D) -> Result<(), CoreError> {
-        self.blobs
-            .write_atomic(&self.key, doc.to_json()?.as_bytes())
+    /// Atomically replace the stored document.
+    pub fn save(&self, doc: &D) -> Result<(), CoreError> {
+        self.blobs.write_atomic(&self.key, encode(doc)?.as_bytes())
     }
 
-    pub(crate) fn quarantine(&self, now_secs: u64) -> Result<Option<String>, CoreError> {
+    /// Move the blob aside and return its destination label if present.
+    pub fn quarantine(&self, now_secs: u64) -> Result<Option<String>, CoreError> {
         self.blobs.quarantine(&self.key, now_secs)
     }
 }
 
+impl DocumentStore<Settings> {
+    /// Raw stored text for startup repair. An absent blob returns `Ok(None)`.
+    /// Invalid UTF-8 returns an I/O error of kind `InvalidData`.
+    pub fn stored_text(&self) -> Result<Option<String>, CoreError> {
+        self.read_text()
+    }
+}
+
 /// Outcome of parsing a versioned-object document.
-pub(crate) enum VersionedDocument {
+enum VersionedDocument {
     /// Stored version <= current: ready to deserialize (already migrated if older).
-    Ready(serde_json::Value),
-    /// Stored version > current: written by a NEWER build. This binary must not
-    /// deserialize it (unknown fields would be dropped) nor save over it (the file
-    /// would be downgraded while keeping its future label, permanently skipping
-    /// every later migration — see F-C6). The caller turns this into its own
-    /// `CoreError::FutureSchema`.
+    Ready(Value),
+    /// Stored version > current. Decode reports a schema error before
+    /// deserialization, which would drop fields this build cannot read.
     FromFuture { found: u32 },
 }
 
 /// Parse a versioned-object JSON document: reject a non-object root, resolve the
 /// schema `version` (truncating-cast-safe), migrate an older document, and report
 /// a document from a future version without deserializing it.
-pub(crate) fn parse_versioned_object(
+fn parse_versioned_object(
     json: &str,
     current: u32,
-    migrate: impl Fn(serde_json::Value, u32) -> serde_json::Value,
+    migrate: impl Fn(Value, u32) -> Value,
 ) -> Result<VersionedDocument, serde_json::Error> {
-    let value: serde_json::Value = serde_json::from_str(json)?;
+    let value: Value = serde_json::from_str(json)?;
     if !value.is_object() {
         // Reject non-object roots (`5`, `[]`, `"x"`, …) that would panic `migrate`. Deserialize
         // into a Map (not `from_value::<T>`, whose `#[serde(default)]` fields would mask it).
-        let err = serde_json::from_value::<serde_json::Map<String, serde_json::Value>>(value)
-            .unwrap_err();
+        let err = serde_json::from_value::<serde_json::Map<String, Value>>(value).unwrap_err();
         return Err(err);
     }
     // Checked conversion, not a truncating `as u32`: a crafted `> u32::MAX` version is
@@ -116,15 +196,66 @@ pub(crate) fn parse_versioned_object(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use crate::{Library, MemoryBlobStore, Settings, LIBRARY_KEY, SETTINGS_KEY};
+    use crate::{MemoryBlobStore, LIBRARY_VERSION, SETTINGS_KEY, SETTINGS_VERSION};
+    use serde_json::json;
+
+    pub(crate) fn migrate_document<D: PersistedDocument>(value: Value, from: u32) -> Value {
+        run_migrations(value, from, D::MIGRATIONS)
+    }
+
+    #[test]
+    fn decode_maps_a_future_version_for_both_documents() {
+        assert!(matches!(
+            decode::<Settings>(r#"{"version":2}"#),
+            Err(CoreError::FutureSchema {
+                what: "settings",
+                found: 2,
+                supported: 1,
+            })
+        ));
+        assert!(matches!(
+            decode::<Library>(r#"{"version":2,"books":[]}"#),
+            Err(CoreError::FutureSchema {
+                what: "library",
+                found: 2,
+                supported: 1,
+            })
+        ));
+    }
+
+    #[test]
+    fn run_migrations_runs_steps_from_the_stored_version() {
+        fn append_a(value: &mut Value) {
+            value["trail"].as_array_mut().unwrap().push(json!("a"));
+        }
+
+        fn append_b(value: &mut Value) {
+            value["trail"].as_array_mut().unwrap().push(json!("b"));
+        }
+
+        let steps: &[fn(&mut Value)] = &[append_a, append_b];
+        let from_zero = run_migrations(json!({"version": 0, "trail": []}), 0, steps);
+        assert_eq!(from_zero["trail"], json!(["a", "b"]));
+        assert_eq!(from_zero["version"], json!(2));
+
+        let from_one = run_migrations(json!({"version": 1, "trail": []}), 1, steps);
+        assert_eq!(from_one["trail"], json!(["b"]));
+        assert_eq!(from_one["version"], json!(2));
+    }
+
+    #[test]
+    fn migration_tables_cover_every_version() {
+        assert_eq!(Settings::MIGRATIONS.len(), SETTINGS_VERSION as usize);
+        assert_eq!(Library::MIGRATIONS.len(), LIBRARY_VERSION as usize);
+    }
 
     #[test]
     fn document_store_absent_blob_loads_the_absent_document() {
         let blobs = Arc::new(MemoryBlobStore::new());
-        let library = DocumentStore::<Library>::new(blobs.clone(), LIBRARY_KEY);
-        let settings = DocumentStore::<Settings>::new(blobs, SETTINGS_KEY);
+        let library = DocumentStore::<Library>::with_blob_store(blobs.clone());
+        let settings = DocumentStore::<Settings>::with_blob_store(blobs);
 
         assert_eq!(
             library.load().unwrap().to_json().unwrap(),
@@ -137,7 +268,7 @@ mod tests {
     fn document_store_invalid_utf8_is_invalid_data() {
         let blobs = Arc::new(MemoryBlobStore::new());
         blobs.write_atomic(SETTINGS_KEY, &[0xff]).unwrap();
-        let store = DocumentStore::<Settings>::new(blobs, SETTINGS_KEY);
+        let store = DocumentStore::<Settings>::with_blob_store(blobs);
 
         assert!(matches!(
             store.load(),
@@ -148,7 +279,6 @@ mod tests {
     mod props {
         use super::*;
         use proptest::prelude::*;
-        use serde_json::{json, Value};
         use std::cell::Cell;
 
         fn version_input() -> impl Strategy<Value = (u32, Option<Value>)> {

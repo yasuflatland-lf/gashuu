@@ -1,79 +1,43 @@
 //! Persistent settings storage.
 
-use crate::persist::{DocumentStore, JsonDocument};
+use crate::settings::migrate_v0_to_v1;
+use crate::{
+    CoreError, DocumentStore, PersistedDocument, Settings, SETTINGS_KEY, SETTINGS_VERSION,
+};
+use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::FsBlobStore;
-use crate::{BlobStore, CoreError, Settings, SETTINGS_KEY};
-#[cfg(all(any(test, feature = "testing"), not(target_arch = "wasm32")))]
 use std::path::PathBuf;
-use std::sync::Arc;
 
 /// Repository for a settings document stored as a JSON blob.
-#[derive(Debug)]
-pub struct SettingsStore {
-    inner: DocumentStore<Settings>,
-}
+pub type SettingsStore = DocumentStore<Settings>;
 
-impl SettingsStore {
-    /// Use the settings key in the supplied blob store.
-    pub fn with_blob_store(blobs: Arc<dyn BlobStore>) -> Self {
-        Self {
-            inner: DocumentStore::new(blobs, SETTINGS_KEY),
-        }
-    }
+impl PersistedDocument for Settings {
+    const KEY: &'static str = SETTINGS_KEY;
+    const WHAT: &'static str = "settings";
+    const VERSION: u32 = SETTINGS_VERSION;
+    const MIGRATIONS: &'static [fn(&mut Value)] = &[migrate_v0_to_v1];
 
-    /// Test-support constructor for a store at an explicit path.
-    ///
-    /// # Panics
-    ///
-    /// The path must end in a UTF-8 file name.
-    #[cfg(all(any(test, feature = "testing"), not(target_arch = "wasm32")))]
-    pub fn new(path: PathBuf) -> Self {
-        let (blobs, key) = FsBlobStore::for_file(&path);
-        Self {
-            inner: DocumentStore::new(Arc::new(blobs), key),
-        }
-    }
-
-    /// Resolve `settings.json` in the OS config dir (creates nothing).
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn default_location() -> Result<Self, CoreError> {
-        Ok(Self::with_blob_store(Arc::new(FsBlobStore::config_dir()?)))
-    }
-
-    /// Load settings. An absent blob returns defaults.
-    pub fn load(&self) -> Result<Settings, CoreError> {
-        self.inner.load()
-    }
-
-    /// Atomically write the settings document.
-    pub fn save(&self, settings: &Settings) -> Result<(), CoreError> {
-        self.inner.save(settings)
-    }
-
-    /// Move the settings blob aside and return its destination label if present.
-    pub fn quarantine(&self, now_secs: u64) -> Result<Option<String>, CoreError> {
-        self.inner.quarantine(now_secs)
-    }
-
-    /// Raw stored text for startup repair. An absent blob returns `Ok(None)`.
-    /// Invalid UTF-8 returns an I/O error of kind `InvalidData`.
-    pub fn stored_text(&self) -> Result<Option<String>, CoreError> {
-        self.inner.read_text()
-    }
-}
-
-impl JsonDocument for Settings {
     fn absent() -> Self {
         Self::default()
     }
 
-    fn to_json(&self) -> Result<String, CoreError> {
-        Settings::to_json(self)
+    fn json_error(error: serde_json::Error) -> CoreError {
+        CoreError::Settings(error)
     }
 
-    fn from_json(json: &str) -> Result<Self, CoreError> {
-        Settings::from_json(json)
+    fn from_current(value: Value) -> Result<Self, serde_json::Error> {
+        let mut settings: Self = serde_json::from_value(value)?;
+        settings.normalize();
+        Ok(settings)
+    }
+
+    fn to_pretty_json(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string_pretty(self)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn default_dir() -> Result<PathBuf, CoreError> {
+        crate::platform_dirs::config_dir()
     }
 }
 
@@ -84,7 +48,6 @@ mod tests {
         CoverMode, FitMode, KeyBindings, Language, ReadingDirection, SpreadMode,
     };
     use crate::window_geometry::{Rect, WindowGeometry};
-    use crate::SETTINGS_VERSION;
 
     fn non_default_settings() -> Settings {
         Settings {
