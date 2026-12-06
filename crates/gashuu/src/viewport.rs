@@ -369,8 +369,8 @@ mod tests {
                 }
             }
 
-            /// Wheel and pinch zoom preserve the content point on each unclamped axis
-            /// when the requested zoom is inside the zoom limits.
+            /// Wheel, pinch, and keyboard zoom preserve the content point on each
+            /// unclamped axis when the requested zoom is inside the zoom limits.
             #[test]
             fn prop_anchored_zoom_keeps_the_content_point_under_the_anchor(
                 viewport in (1.0..4000.0f32, 1.0..4000.0f32),
@@ -383,7 +383,13 @@ mod tests {
                 pinch in 0.1..10.0f32,
             ) {
                 let (ax, ay) = (anchor.0 * viewport.0, anchor.1 * viewport.1);
-                for op in [Op::Wheel(ax, ay, delta), Op::Pinch(pinch, ax, ay)] {
+                let center = (viewport.0 / 2.0, viewport.1 / 2.0);
+                for (op, (ax, ay)) in [
+                    (Op::Wheel(ax, ay, delta), (ax, ay)),
+                    (Op::Pinch(pinch, ax, ay), (ax, ay)),
+                    (Op::Step(true), center),
+                    (Op::Step(false), center),
+                ] {
                     let mut state = state_with(fit);
                     state.resize(viewport.0, viewport.1);
                     state.set_content(content.0, content.1);
@@ -420,8 +426,9 @@ mod tests {
                 }
             }
 
-            /// Drag deltas remain relative to the press. Scroll deltas accumulate,
-            /// with each scroll event bounded by the current geometry.
+            /// Drag deltas remain relative to the press. Each scroll event adds
+            /// its delta and clamps the result. On each axis that never clamps,
+            /// the sequence matches a single scroll by the sum of the raw deltas.
             #[test]
             fn prop_pan_to_is_absolute_from_the_press_and_pan_by_accumulates(
                 viewport in (1..4000u16, 1..4000u16),
@@ -448,15 +455,22 @@ mod tests {
                 let start = scroll.offset;
                 let displayed = scroll.displayed();
                 let mut expected_scroll = start;
+                let (mut sum_dx, mut sum_dy) = (0.0, 0.0);
+                let (mut clamped_x, mut clamped_y) = (false, false);
                 for &(dx, dy) in &deltas {
                     let (dx, dy) = (f32::from(dx), f32::from(dy));
                     drag.pan_to(dx, dy);
-                    let expected_drag =
-                        vp::clamp_offset(displayed, drag.vp_size, start.offset_by(dx, dy));
+                    let drag_target = ViewPoint::new(start.x + dx, start.y + dy);
+                    let expected_drag = vp::clamp_offset(displayed, drag.vp_size, drag_target);
                     prop_assert_eq!(drag.offset, expected_drag);
 
                     scroll.pan_by(dx, dy);
-                    expected_scroll = vp::clamp_offset(displayed, scroll.vp_size, expected_scroll.offset_by(dx, dy));
+                    let scroll_target = ViewPoint::new(expected_scroll.x + dx, expected_scroll.y + dy);
+                    expected_scroll = vp::clamp_offset(displayed, scroll.vp_size, scroll_target);
+                    clamped_x |= expected_scroll.x != scroll_target.x;
+                    clamped_y |= expected_scroll.y != scroll_target.y;
+                    sum_dx += dx;
+                    sum_dy += dy;
                     prop_assert_eq!(scroll.offset, expected_scroll);
                 }
 
@@ -464,11 +478,13 @@ mod tests {
                 last_drag.pan_to(f32::from(last_dx), f32::from(last_dy));
                 prop_assert_eq!(drag.geometry(), last_drag.geometry());
 
-                // This is the raw sum if no clamp intervened. Otherwise it is
-                // the sum of the movement accepted at each step. A later reversal
-                // cannot recover motion discarded by an earlier clamp.
-                summed_scroll.pan_by(expected_scroll.x - start.x, expected_scroll.y - start.y);
-                prop_assert_eq!(scroll.geometry(), summed_scroll.geometry());
+                summed_scroll.pan_by(sum_dx, sum_dy);
+                if !clamped_x {
+                    prop_assert_eq!(scroll.offset.x, summed_scroll.offset.x);
+                }
+                if !clamped_y {
+                    prop_assert_eq!(scroll.offset.y, summed_scroll.offset.y);
+                }
             }
         }
     }
@@ -509,13 +525,6 @@ mod tests {
         s.resize(200.0, 200.0);
         s.set_content(600.0, 600.0);
         s
-    }
-
-    /// The content point under a viewport anchor: `(anchor - offset) / scale`.
-    fn content_point_under(s: &ViewportState, ax: f32, ay: f32) -> (f32, f32) {
-        let (ox, oy, _, _) = s.geometry();
-        let scale = s.scale();
-        ((ax - ox) / scale, (ay - oy) / scale)
     }
 
     // ---- from_settings -----------------------------------------------------
@@ -574,22 +583,6 @@ mod tests {
     }
 
     // ---- zoom_step / zoom_at -----------------------------------------------
-
-    #[test]
-    fn zoom_step_in_increases_scale_and_keeps_center_point() {
-        let mut s = state_with(FitMode::Whole);
-        let scale_before = s.scale();
-        let (cx, cy) = (s.vp_size.width / 2.0, s.vp_size.height / 2.0);
-        let point_before = content_point_under(&s, cx, cy);
-        s.zoom_step(true);
-        let scale_after = s.scale();
-        assert!(scale_after > scale_before, "zoom-in must increase scale");
-        let point_after = content_point_under(&s, cx, cy);
-        assert!(
-            approx(point_before.0, point_after.0) && approx(point_before.1, point_after.1),
-            "center content point must stay put: {point_before:?} vs {point_after:?}"
-        );
-    }
 
     #[test]
     fn zoom_at_zero_delta_is_noop() {
