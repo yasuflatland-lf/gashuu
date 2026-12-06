@@ -22,7 +22,7 @@ pub(crate) use drag_drop::wire_drag_drop_handlers;
 pub(crate) use library::{wire_carousel_handlers, wire_open_handlers, wire_selection_handlers};
 pub(crate) use settings::{wire_settings_handlers, wire_view_mode_handlers};
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use update::{start_update_check, wire_update_handlers};
+pub(crate) use update::{start_update_check, wire_update_handlers, CheckRequest};
 pub(crate) use viewer::{wire_nav_handlers, wire_viewer_input_handlers, wire_viewport_handlers};
 
 /// Which persisted store a failed save belongs to.

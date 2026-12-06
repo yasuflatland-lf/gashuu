@@ -332,11 +332,11 @@ The crate-private pairing functions decide which pages form a spread in reading 
 
 ### Spread is a derived value, not stored state
 
-`SpreadNavigation` (`gashuu-core`'s `spread.rs`) keeps `index` (= current spread's leading page) + the total + the modes + the viewport aspect; the spread is recomputed each call via `spread_at` (avoids dual-source drift). `ViewerState` holds ONE `nav: SpreadNavigation` field and delegates — it stores no index and no spread of its own. Invariant: `index` is ALWAYS a valid spread-start — reset to 0 on `set_total` (which `set_source`/`close` call), mutated only via `next_/prev_leading`, and re-anchored by `normalize_leading` at the END of every mutator that can affect pairing (`jump_to`, `set_spread_mode`, `set_cover_mode`, `set_viewport_size`), so no caller can observe an un-normalised index and the mode-change-then-jump ordering bug is unwritable by construction. `reading_direction` stays on `ViewerState` and its toggles do NOT normalize (pairing is direction-agnostic). The `pub(crate)` method `SpreadNavigation::context()` assembles the `(total, layout, cover)` triple (a `SpreadContext`) and calls `.next()`/`.prev()`/`.normalize()` on it; the free functions remain the source of truth.
+`SpreadNavigation` (`gashuu-core`'s `spread.rs`) stores the anchor page, the optional page count, the modes, and the viewport aspect. `set_page_count` resets the anchor to 0. A jump sets the anchor to the target spread's leading page, even when the visible spread stays the same. Next and previous update the anchor only when they move to another spread. Spread and cover mode changes preserve the anchor. `index()` derives a valid leading page by normalizing the anchor under the current pairing rules, or returns 0 for an empty book. The visible spread always contains the anchor and a mode round trip restores the original spread. `ViewerState` delegates pairing to its `nav: SpreadNavigation` and owns the reading direction, which only affects placement. `SpreadNavigation::context()` returns `None` for an empty book and otherwise bundles the page count, resolved layout, and cover mode in a `SpreadContext` for the pairing queries.
 
 ### `ViewerState::set_viewport_size(width, height) -> bool`
 
-delegates to `SpreadNavigation::set_viewport_size`, which updates the aspect it stores and returns `true` ONLY when the effective `SpreadLayout` actually flips (so `auto` mode causes no churn while resizing within the same layout). It re-anchors the index with `normalize_leading` on every call so the current page stays visible across a flip — unconditionally, which is a no-op when the layout did not flip because the index is already normalised. `main.rs` calls `refresh` only when `set_viewport_size` returns `true`. `auto` resolves aspect `>= 1.0` (landscape/square) as Single and aspect `< 1.0` (portrait) as Double. The stored aspect is sanitized at storage — any `width/height` ratio that is non-finite or non-positive is coerced to `1.0` (→ Single), so the field always holds a valid ratio; `SpreadMode::resolve` repeats the same guard as a standalone safety net. The `D` toggle is now a 3-cycle (single → double → auto) handled in `ViewerState::toggle_spread`; `keymap` still just returns `ToggleSpread`.
+delegates to `SpreadNavigation::set_viewport_size`, which updates the aspect and returns `true` only when the effective `SpreadLayout` changes. The anchor stays fixed, so the spread derived after a layout change still contains the anchor page. `main.rs` calls `refresh` only when `set_viewport_size` returns `true`. `auto` resolves aspect `>= 1.0` (landscape/square) as Single and aspect `< 1.0` (portrait) as Double. A non-finite or non-positive `width/height` ratio is stored as `1.0`. `SpreadMode::resolve` applies the same guard. `ViewerState::toggle_spread` handles the `D` key's single → double → auto cycle, and `keymap` returns `ToggleSpread`.
 
 ### `CoverMode {Standalone(default), Paired}` controls cover layout in Double mode only
 
@@ -598,7 +598,15 @@ Closing a backend session suppresses pending thumbnail deliveries, including res
 queued for the UI. Each strip start also advances the epoch. The `ui_done` callback checks
 that epoch and upgrades the weak window before converting the image and updating its row.
 
+When deletion or an empty-book rejection closes the open session without a replacement,
+`clear_closed_book_view` releases both page images, resets the page dispatch target and
+reservations, and clears the thumbnail rows while advancing the strip epoch. It clears the
+title and synchronizes the page controls from the closed state. The caller owns the Library
+status line so the deletion or empty-book notice remains visible.
+
 ### Cover generations and cache hits
+
+A carousel rebuild resolves focus against the new visible rows before dispatching covers, so the focused book is requested first.
 
 `CoverController` calls `backend.cancel_covers()` before dispatching each generation.
 Its `ui_done` callbacks also check the epoch for cover and count results. The controller
@@ -1398,11 +1406,11 @@ A flag derived at carousel-model BUILD time (e.g. `CarouselData.bookmarked` — 
 
 **The fix:** `go_to_library` always calls `refresh_library_carousel` (the single rebuild chokepoint) before restoring focus, so the rows are derived from the CURRENT library state on every entry. Rebuilding re-derives `bookmarked` per row, re-applies cover-loading from the warm cache, and re-applies the path-keyed selection — no separate surgical row write is needed.
 
-**Companion micro-pattern — reset-then-snap double write:** `refresh_library_carousel(…, reset_focus: true)` sets `focused-index` to 0, and the immediately following `snap_carousel_focus_to_last_opened` sets it to the real target. The second write always wins. Keeping `reset_focus = true` is intentional: it documents that ENTRY owns the focus reset, not the residual viewer focus left over from the previous screen.
+**Companion micro-pattern — focus resolved before the rebuild:** `go_to_library` (and startup) pass `CarouselFocus::LastOpened`, so `refresh_library_carousel` resolves the last-read book's visible row and writes `focused-index` once, before covers are dispatched. This documents that ENTRY owns the focus, not the residual viewer focus left over from the previous screen.
 
 **General rule:** any flag or display-property derived from core state and projected into a long-lived bound model goes stale on screen re-entry. Route every entry transition through the one refresh chokepoint instead of adding Slint-side bindings or surgical per-row writes. A Slint-side binding on `Library.last_opened` would re-derive automatically but would require making `last_opened` observable from Slint — a boundary violation, and a live binding that re-evaluates for every frame.
 
-Anchor: `crates/gashuu/src/carousel_refresh.rs` `snap_carousel_focus_to_last_opened`, `entry_focus_index`; `go_to_library` (the caller) remains in `crates/gashuu/src/main.rs`.
+Anchor: `crates/gashuu/src/carousel_refresh.rs` `CarouselFocus::LastOpened`, `entry_focus_index`; `go_to_library` (the caller) remains in `crates/gashuu/src/main.rs`.
 
 ### First modifier-key arm (Cmd/Ctrl+A): verify Slint key delivery in the vendored source, don't assume (#128)
 

@@ -123,7 +123,7 @@ guidance about eviction, quota and adding the app to the Home Screen.
 
 ### Library search (#88)
 
-- Live filter in the glass-pill NavBar by title and filesystem path; 120ms trailing debounce keeps the carousel responsive while typing.
+- Live filter in the glass-pill NavBar by title; 120ms trailing debounce keeps the carousel responsive while typing.
 - Freshly-added books remain visible until the query changes (the library model appends before filtering, so newly added books are not hidden mid-session).
 - Filtered carousel rows map through a visible-index projection so open / move / add operations resolve the correct book even when only a subset is shown.
 - The Settings button in the same nav bar opens the existing `SettingsDialog` — no new entry points.
@@ -174,7 +174,7 @@ guidance about eviction, quota and adding the app to the Home Screen.
 
 - **The cover-cache HIT path moved off the UI thread.** `CoverController::start` previously served warm-cache covers synchronously inside its request loop — per book: `fs::metadata` (mtime) + cached-QOI `fs::read` + decode + `to_slint_image`, ~2–8 ms each, so a ~500-book warm start blocked the event loop for seconds. `start` is now DISPATCH-ONLY: every request becomes one rayon job (`spawn_load`), and the worker derives the cache key (mtime read included), serves the hit or generates on miss, and marshals the cover back via the existing epoch-guarded `marshal_cover`. Hit and miss share one worker path — the same shape as the thumbnail strip, ending the controllers' execution-model asymmetry.
 - **`spawn_count_only` was folded into the unified worker**: a HIT row that still `needs_count` resolves it on the same worker (one archive open, after the cover marshal so the count never delays the visible cover).
-- **Focus-first dispatch.** `prioritize_by_focus(requests, focus_row)` (pure, unit-tested) reorders requests by `abs_diff` from the carousel's focused row before dispatch, so the covers the user is looking at stream in first on a large library; `refresh_library_carousel` reads `carousel_focused_index` after its reset-focus step.
+- **Focus-first dispatch.** `prioritize_by_focus(requests, focus_row)` (pure, unit-tested) reorders requests by `abs_diff` from the carousel's focused row before dispatch, so the covers the user is looking at stream in first on a large library; `refresh_library_carousel` reads `carousel_focused_index` after applying the requested `CarouselFocus`.
 - **`pending_counts` element is the named `ResolvedCount { path, count }`** (was a bare `(PathBuf, NonZeroUsize)` tuple).
 - `start` logs `dispatched` + `elapsed_us` at debug level — the UI-thread cost of a refresh is now measurable and independent of cache state.
 - Follow-ups deliberately NOT done here (filed as issues): #140 page-turn miss-decode analysis, #141 raw-RGBA/QOI cover-cache v2, #142 batched cover marshaling, #143 ThumbnailCache size cap/GC (since shipped — see the cover-cache GC section below), #144 failed-cover state.

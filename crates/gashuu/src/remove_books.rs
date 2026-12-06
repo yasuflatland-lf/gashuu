@@ -728,17 +728,13 @@ mod tests {
         // A has an unknown page count and B has a known count, so a purge
         // gated on a known page count would fail this test.
         assert_eq!(
-            library
-                .book(&a)
-                .and_then(|bk| bk.progress().total().map(|n| n.get())),
+            library.book(&a).and_then(|bk| bk.progress().total()),
             None,
             "book A should have no recorded page count"
         );
         assert_eq!(
-            library
-                .book(&b)
-                .and_then(|bk| bk.progress().total().map(|n| n.get())),
-            Some(80),
+            library.book(&b).and_then(|bk| bk.progress().total()),
+            NonZeroUsize::new(80),
             "book B should have a recorded page count of 80"
         );
         let mut selection = LibrarySelectionState::default();

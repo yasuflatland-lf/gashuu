@@ -1,7 +1,7 @@
 use super::entry_policy::{cap_or_reject, has_image_ext, is_macos_metadata, MAX_ENTRY_BYTES};
 use super::{PageEntry, PageSource};
 use crate::error::CoreError;
-use crate::ordering::natural_cmp;
+use crate::ordering::natural_path_cmp;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
@@ -70,7 +70,7 @@ impl FolderSource {
                 Err(_) => skipped += 1,
             }
         }
-        entries.sort_by(|a, b| natural_cmp(&a.name, &b.name));
+        entries.sort_by(|a, b| natural_path_cmp(&a.name, &b.name));
         Ok(Self {
             entries,
             skipped,

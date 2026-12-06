@@ -72,6 +72,7 @@ thread; the UI side builds the `slint::Image` and applies it.
    dispatches per page (`reserve_dispatch` / `clear_dispatched`).
 
    **Amendment ([43/43]), 2026-11-24.** Reservations belong to one target and epoch. In `page_loader.rs`, `begin_generation` clears them on each target change. Navigating from A to C and back to A can therefore dispatch A again without leaving a placeholder waiting for the stale result.
+   Amendment (2026-12-06): a failed spread completion releases the reservations of both pages; page-decode-error carries the leading and trailing indices (FD-09).
 
 ## Alternatives considered
 
