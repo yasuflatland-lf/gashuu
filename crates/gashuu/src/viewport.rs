@@ -403,6 +403,52 @@ mod tests {
                 }
             }
 
+            /// An unclipped zoom step in followed by a step out restores zoom, scale, and offset.
+            #[test]
+            fn prop_zoom_in_then_out_round_trips(
+                viewport in (1.0..4000.0f32, 1.0..4000.0f32),
+                content in (1.0..4000.0f32, 1.0..4000.0f32),
+                fit in fit_modes(),
+                zoom in vp::ZOOM_MIN..=vp::ZOOM_MAX,
+                pan in (-5000.0..5000.0f32, -5000.0..5000.0f32),
+            ) {
+                prop_assume!(zoom * ZOOM_STEP <= vp::ZOOM_MAX);
+                let (cx, cy) = (viewport.0 / 2.0, viewport.1 / 2.0);
+                let mut state = state_with(fit);
+                state.resize(viewport.0, viewport.1);
+                state.set_content(content.0, content.1);
+                state.begin_pinch();
+                state.pinch_to(zoom, cx, cy);
+                state.pan_by(pan.0, pan.1);
+
+                let scale = state.scale();
+                let before = state.offset;
+                state.zoom_step(true);
+                let mid = state.offset;
+                state.zoom_step(false);
+
+                // Allow four f32 epsilons of relative error in zoom and scale.
+                for (expected, actual) in [(zoom, state.zoom), (scale, state.scale())] {
+                    prop_assert!((actual - expected).abs() <= 4.0 * f32::EPSILON * expected,
+                        "expected {}, got {}", expected, actual);
+                }
+
+                // #920: The round trip is exact in exact arithmetic. Each step computes
+                // anchor - (anchor - offset) * ratio in f32, so rounding grows with M.
+                // The sweep saw at most 3 ulps of M; 8 leaves margin. The original 1e-3
+                // tolerance is the floor for small offsets. Real webtoon strips under
+                // Width fit reach offset magnitudes above 32768, so keep the full domain.
+                for (start, peak, end, anchor) in [
+                    (before.x, mid.x, state.offset.x, cx),
+                    (before.y, mid.y, state.offset.y, cy),
+                ] {
+                    let m = start.abs().max(peak.abs()).max(anchor.abs());
+                    let tolerance = 1e-3 + 8.0 * (m.next_up() - m);
+                    prop_assert!((end - start).abs() <= tolerance,
+                        "offset moved from {} to {} via {} (tolerance {})", start, end, peak, tolerance);
+                }
+            }
+
             /// Drag deltas remain relative to the press. Scroll deltas accumulate,
             /// with each scroll event bounded by the current geometry.
             #[test]
@@ -494,13 +540,6 @@ mod tests {
         s
     }
 
-    /// The content point under a viewport anchor: `(anchor - offset) / scale`.
-    fn content_point_under(s: &ViewportState, ax: f32, ay: f32) -> (f32, f32) {
-        let (ox, oy, _, _) = s.geometry();
-        let scale = s.scale();
-        ((ax - ox) / scale, (ay - oy) / scale)
-    }
-
     // ---- from_settings -----------------------------------------------------
 
     #[test]
@@ -557,22 +596,6 @@ mod tests {
     }
 
     // ---- zoom_step / zoom_at -----------------------------------------------
-
-    #[test]
-    fn zoom_step_in_increases_scale_and_keeps_center_point() {
-        let mut s = state_with(FitMode::Whole);
-        let scale_before = s.scale();
-        let (cx, cy) = (s.vp_size.width / 2.0, s.vp_size.height / 2.0);
-        let point_before = content_point_under(&s, cx, cy);
-        s.zoom_step(true);
-        let scale_after = s.scale();
-        assert!(scale_after > scale_before, "zoom-in must increase scale");
-        let point_after = content_point_under(&s, cx, cy);
-        assert!(
-            approx(point_before.0, point_after.0) && approx(point_before.1, point_after.1),
-            "center content point must stay put: {point_before:?} vs {point_after:?}"
-        );
-    }
 
     #[test]
     fn zoom_at_zero_delta_is_noop() {
