@@ -480,13 +480,14 @@ There is no Rust RAR encoder, so a store-format generator emits just a container
 
 ### Background prefetch is fire-and-forget on rayon over `Arc<Mutex<LruCache>>`
 
-Cache hits clone an `Arc` without waiting for prefetch. A rayon FIFO scope queues
-the nearest missing neighbours first, with the higher index first on ties.
-Reads and decodes run outside the locks. Each decoded page enters the cache and
-counts toward the byte budget as soon as its task finishes decoding. Insertion
-keeps any page already cached by a foreground decode and promotes the window,
-leaving the current page most recently used when it remains resident. The scope
-waits for every task before the in-flight guard clears the reservations.
+Cache hits clone an `Arc` without waiting for prefetch. All running prefetches
+share a reservation limit of `radius` pages. A rayon FIFO scope queues the nearest
+missing neighbours first, with the higher index first on ties. Reads and decodes
+run outside the locks. Each task releases its reservation after inserting or
+failing. The in-flight guard clears any remaining reservations on unwind.
+Insertion keeps any page already cached by a foreground decode. Only the latest
+request promotes its window. An older request inserts at the LRU end only when
+the count and byte budgets allow it without evicting a resident page.
 The `lock().unwrap()` calls are intentional fail-fast, as documented on `Inner`.
 
 ### Lock order is `cache` → `in_flight`
@@ -512,11 +513,13 @@ read and again before decoding. If another reader has populated the cache by the
 worker inserts its result, `cache_decoded` reuses the existing `Arc`. Each successful path
 schedules neighbour prefetch.
 
-Prefetch promotes resident pages in its window before reserving uncached work and again
-after inserting decoded neighbours. Each pass promotes the farthest neighbours first,
-using ascending page index within each distance, then promotes the current page last.
-The reservation phase holds `cache` before taking `in_flight`. Reads and decodes run
-outside both locks.
+`get_cached` assigns the request generation on the calling thread, and `decode_and_cache`
+assigns it before its blocking read, so a slow foreground decode cannot outrank a newer
+request. The latest request promotes resident pages in its window before reserving
+uncached work and again after inserting decoded neighbours. Each pass promotes the
+farthest neighbours first, using ascending page index within each distance, then promotes
+the current page last. The reservation phase holds `cache` before taking `in_flight`.
+Reads and decodes run outside both locks.
 
 ### Verify trait thread-safety at compile time
 
@@ -524,7 +527,14 @@ A `#[cfg(all(test, feature="testing"))]` test asserting `fn assert_send_sync<T: 
 
 ### Test async caches deterministically by exercising the synchronous core
 
-Cache-semantics tests use `radius = 0` so rayon tasks are inert; `PrefetchWindow::neighbours` (pure), `PrefetchWindow::promote_in`, and `Inner::prefetch_blocking` (sync) are tested directly; the in-flight skip branch is tested by pre-seeding `in_flight`. Never assert on wall-clock timing — the `<50 ms` page-turn target is observed via `RUST_LOG=debug` `tracing::debug!(elapsed_ms=…)` in the UI, not asserted.
+Cache-semantics tests use `radius = 0` to disable background prefetch. Tests exercise
+`PrefetchWindow::neighbours`, `PrefetchWindow::promote_in`, and the synchronous
+`Inner::prefetch_blocking` directly. Create request generations with
+`Inner::request_prefetch` to test stale requests. Seed `in_flight` to test how
+existing reservations reduce available slots. A read hook and a one-thread rayon
+pool make overlapping requests and per-task release deterministic. Observe the
+`<50 ms` page-turn target via `RUST_LOG=debug` and the UI's
+`tracing::debug!(elapsed_ms=…)` output. Keep wall-clock timing out of assertions.
 
 ### An LRU eviction test must distinguish LRU from FIFO
 
