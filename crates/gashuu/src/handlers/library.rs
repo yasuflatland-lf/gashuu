@@ -2,6 +2,7 @@ use crate::backend::{BackendError, BookBackend, BookImporter, OpenedBook};
 use crate::book_path::{locate, request_id};
 use crate::dialog_session::{DialogScope, DialogSession};
 use crate::picker::{forget_uploads, BookPicker, PickedBook, UploadHandle};
+use crate::ui_marshal::Epoch;
 use crate::{
     add_controller,
     carousel::{apply_selection_flags, set_carousel_selected},
@@ -219,7 +220,7 @@ pub(crate) fn wire_open_handlers(
         let localizer = Rc::clone(&localizer);
         let carousel = carousel.clone();
         ui.on_add_finalize(move |epoch| {
-            let Some(epoch) = crate::ui_marshal::Epoch::from_slint(epoch) else {
+            let Some(epoch) = Epoch::from_slint(epoch) else {
                 return;
             };
             with_ui(&ui_weak, |ui| {
@@ -439,7 +440,7 @@ pub(crate) fn wire_carousel_handlers(
         let thumbs = Rc::clone(&thumbs);
         let carousel = carousel.clone();
         ui.on_open_finalize(move |epoch| {
-            let Some(epoch) = crate::ui_marshal::Epoch::from_slint(epoch) else {
+            let Some(epoch) = Epoch::from_slint(epoch) else {
                 return;
             };
             with_ui(&ui_weak, |ui| {
