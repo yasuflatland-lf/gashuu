@@ -1,21 +1,12 @@
-//! The "remove the selected books" bulk-delete application use case, split out
-//! of `app.rs` (#241).
-//!
-//! The bulk-remove surface here ([`RemoveBooksUseCase`] + [`RemoveOutcome`] +
-//! [`remove_books_with_rollback`] + [`removed_contains_open`] + the
-//! [`ConfirmDeleteContent`] builder) is consumed by the library handlers and the
-//! Slint `ConfirmDialog` wiring, the destructive-delete handlers in
-//! `handlers::library` being the live runtime callers (PR-5 #129). The use case
-//! is lean and headless — it returns a [`RemoveOutcome`] and touches no Slint; the
-//! UI tail lives in
-//! [`finalize_remove`](crate::carousel_refresh::finalize_remove).
+//! Bulk deletion and the selection data used by the confirmation dialog.
+//! The selection handlers present the dialog and apply the UI effects of
+//! [`RemoveBooksUseCase::run`] through [`finalize_remove`](crate::carousel_refresh::finalize_remove).
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gashuu_core::{Book, BookId, CoreError, Library, RemovalReport, Settings, ThumbStore};
-use i18n_embed::fluent::FluentLanguageLoader;
 
 use crate::cover_loader::purge_thumbnails;
 use crate::dialog_session::DialogSession;
@@ -232,92 +223,39 @@ impl RemoveBooksUseCase {
     }
 }
 
-/// Fully localized display content for the bulk-delete confirmation dialog, built by
-/// [`confirm_delete_content`] and rendered by the Slint `ConfirmDialog`. Each
-/// field is already localized (the builder resolves them via the active loader),
-/// but the struct itself carries no i18n logic — it is a plain data bundle so the
-/// composition (truncation, the outside-search line, the open-book warning) is
-/// unit-testable without a live `ViewerWindow`.
-pub(crate) struct ConfirmDeleteContent {
-    /// Dialog title, e.g. "Remove 3 books?" — driven by the TOTAL selection count.
-    pub title: String,
-    /// Up to [`CONFIRM_DELETE_LIST_CAP`] selected book titles (in selection /
-    /// `BTreeSet` ID order), followed by an "…and M more" line when the
-    /// selection exceeds the cap, and finally an "N selected outside the current
-    /// search" line when some selected books are not in the visible projection.
-    pub body_lines: Vec<String>,
-    /// Reassurance that the files on disk are kept (only the library entry goes).
-    pub info: String,
-    /// Warning shown when the currently OPEN book is among the selection (it will
-    /// be closed). Empty string when no open book is selected.
-    pub warning: String,
+/// Selection details presented by the bulk-delete confirmation dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ConfirmDeleteModel {
+    /// Total selection, including IDs that no longer resolve in the library.
+    pub(crate) count: usize,
+    /// Up to [`CONFIRM_DELETE_LIST_CAP`] resolvable titles in selection order.
+    pub(crate) titles: Vec<String>,
+    pub(crate) more: usize,
+    pub(crate) outside_search: usize,
+    pub(crate) includes_open_book: bool,
 }
 
-/// Build the [`ConfirmDeleteContent`] for the current selection. Pure (no I/O,
-/// no Slint) and fully testable.
-///
-/// - `title` uses the TOTAL selection count (`selection.count()`).
-/// - `body_lines` lists up to [`CONFIRM_DELETE_LIST_CAP`] resolvable titles in
-///   selection order. A selected ID with no library entry (projection drift)
-///   is skipped from the LIST but still counts toward the title/`count()` — we
-///   stay honest: the title reflects what the user selected, the list reflects
-///   what we can name.
-/// - When `count > CAP`, an "…and M more" line is appended (`M = count - CAP`).
-/// - When some selected books are outside the visible search projection
-///   (`count > visible_selected_count`), an "N selected outside the current
-///   search" line is appended LAST so the user is not surprised that filtered-out
-///   books are deleted too.
-/// - `warning` is non-empty only when `open_book` is selected.
-pub(crate) fn confirm_delete_content(
-    loader: &FluentLanguageLoader,
+pub(crate) fn confirm_delete_model(
     selection: &LibrarySelectionState,
     search: &LibrarySearchState,
     library: &Library,
     open_book: Option<&BookId>,
-) -> ConfirmDeleteContent {
+) -> ConfirmDeleteModel {
     let count = selection.count();
-
-    // List up to CAP resolvable titles in selection order; an ID absent from the
-    // library is skipped from the LIST but still counts toward `count` (see fn doc).
-    let mut body_lines: Vec<String> = selection
+    let titles = selection
         .selected()
         .filter_map(|id| library.book(id))
         .take(CONFIRM_DELETE_LIST_CAP)
-        .map(|book| book.title().to_string())
+        .map(|book| book.title().to_owned())
         .collect();
-
-    // "…and M more" when the TOTAL selection exceeds the listed cap.
-    if count > CONFIRM_DELETE_LIST_CAP {
-        body_lines.push(crate::i18n::dynamic::confirm_delete_more(
-            loader,
-            count - CONFIRM_DELETE_LIST_CAP,
-        ));
-    }
-
-    // "N selected outside the current search" as the LAST body line, when some
-    // selected books are not in the visible projection.
     let visible_selected =
         crate::selection_projection::visible_selected_count(selection, search, library);
-    if count > visible_selected {
-        body_lines.push(crate::i18n::dynamic::confirm_delete_outside_search(
-            loader,
-            count - visible_selected,
-        ));
-    }
-
-    // The open-book warning fires only when the open file is itself selected.
-    let warning = match open_book {
-        Some(open) if selection.contains(open) => {
-            crate::i18n::dynamic::confirm_delete_open_book(loader)
-        }
-        _ => String::new(),
-    };
-
-    ConfirmDeleteContent {
-        title: crate::i18n::dynamic::confirm_delete_title(loader, count),
-        body_lines,
-        info: crate::i18n::dynamic::confirm_delete_keep_files(loader),
-        warning,
+    ConfirmDeleteModel {
+        count,
+        titles,
+        more: count.saturating_sub(CONFIRM_DELETE_LIST_CAP),
+        outside_search: count.saturating_sub(visible_selected),
+        includes_open_book: open_book.is_some_and(|id| selection.contains(id)),
     }
 }
 
@@ -480,11 +418,6 @@ mod tests {
         );
     }
 
-    // These build a real En loader and assert STRUCTURALLY (line counts, count digits)
-    // rather than byte-exact strings, to avoid coupling to the i18n functions' wording.
-
-    use gashuu_core::Language;
-
     /// A library + search + selection fixture with `n` books named `book00..`,
     /// all visible under the empty query. Returns the pieces the builder needs.
     fn delete_fixture(n: usize) -> (Library, LibrarySearchState, LibrarySelectionState) {
@@ -503,10 +436,6 @@ mod tests {
         (lib, search, selection)
     }
 
-    fn en_loader() -> crate::i18n::Localizer {
-        crate::i18n::Localizer::new(Language::En)
-    }
-
     #[test]
     fn confirm_delete_lists_titles_in_path_order() {
         let mut lib = Library::new();
@@ -520,9 +449,8 @@ mod tests {
         let mut search = LibrarySearchState::default();
         search.recompute(&lib);
 
-        let loc = en_loader();
-        let content = confirm_delete_content(loc.loader(), &selection, &search, &lib, None);
-        assert_eq!(content.body_lines, ["1", "A 2"]);
+        let model = confirm_delete_model(&selection, &search, &lib, None);
+        assert_eq!(model.titles, ["1", "A 2"]);
     }
 
     #[test]
@@ -531,50 +459,29 @@ mod tests {
         for i in 0..3 {
             sel.toggle(BookId::new(format!("/manga/book{i:02}.cbz")));
         }
-        let loc = en_loader();
-        let content = confirm_delete_content(loc.loader(), &sel, &search, &lib, None);
-
-        // Three resolvable titles, no truncation, no outside-search line.
-        assert_eq!(content.body_lines.len(), 3, "all three titles listed");
-        assert!(
-            content.title.contains('3'),
-            "title must carry the selection count, got {:?}",
-            content.title
-        );
-        assert!(
-            !content.info.is_empty(),
-            "keep-files info is always present"
-        );
-        assert!(content.warning.is_empty(), "no open book ⇒ no warning");
+        let model = confirm_delete_model(&sel, &search, &lib, None);
+        assert_eq!(model.titles, ["book00", "book01", "book02"]);
+        assert_eq!(model.count, 3);
+        assert_eq!(model.more, 0);
+        assert_eq!(model.outside_search, 0);
+        assert!(!model.includes_open_book);
     }
 
     #[test]
     fn confirm_content_truncates_beyond_cap_with_more_line() {
-        // 12 selected ⇒ 10 titles + 1 "…and 2 more" line = 11 body lines.
         let (lib, search, mut sel) = delete_fixture(12);
         for i in 0..12 {
             sel.toggle(BookId::new(format!("/manga/book{i:02}.cbz")));
         }
-        let loc = en_loader();
-        let content = confirm_delete_content(loc.loader(), &sel, &search, &lib, None);
-
-        assert_eq!(
-            content.body_lines.len(),
-            CONFIRM_DELETE_LIST_CAP + 1,
-            "10 titles + 1 'and M more' line"
-        );
-        let more = content.body_lines.last().unwrap();
-        assert!(
-            more.contains('2'),
-            "the 'and M more' line must carry M = count - cap = 2, got {more:?}"
-        );
-        assert!(content.title.contains("12"), "title carries the full count");
+        let model = confirm_delete_model(&sel, &search, &lib, None);
+        assert_eq!(model.titles.len(), 10);
+        assert_eq!(model.more, 2);
+        assert_eq!(model.count, 12);
     }
 
     #[test]
     fn confirm_content_both_truncation_and_outside_search_lines_appended() {
         // Narrow the query so only book00 is visible but select all 12 (M=2, N=11 distinct).
-        // Ordering contract: "and M more" ALWAYS precedes the outside-search line.
         let (lib, mut search, mut sel) = delete_fixture(12);
         // Only "book00" contains the literal "book00" as a substring (book01 etc.
         // do not); the query is an exact substring match, case-insensitive.
@@ -582,74 +489,36 @@ mod tests {
         for i in 0..12 {
             sel.toggle(BookId::new(format!("/manga/book{i:02}.cbz")));
         }
-        let loc = en_loader();
-        let content = confirm_delete_content(loc.loader(), &sel, &search, &lib, None);
-
-        assert_eq!(
-            content.body_lines.len(),
-            CONFIRM_DELETE_LIST_CAP + 2,
-            "CAP titles + 'and M more' + outside-search line, got {:?}",
-            content.body_lines
-        );
-        // Index CAP must be the "…and M more" line (M = 12 - 10 = 2).
-        let more_line = &content.body_lines[CONFIRM_DELETE_LIST_CAP];
-        assert!(
-            more_line.contains('2'),
-            "'and M more' line at index CAP must carry M = 2, got {more_line:?}"
-        );
-        // Index CAP+1 must be the outside-search line (12 - 1 visible = 11).
-        let outside_line = &content.body_lines[CONFIRM_DELETE_LIST_CAP + 1];
-        assert!(
-            outside_line.contains("11"),
-            "outside-search line at index CAP+1 must carry 11, got {outside_line:?}"
-        );
-        assert!(
-            content.title.contains("12"),
-            "title carries the full selection count, got {:?}",
-            content.title
-        );
+        let model = confirm_delete_model(&sel, &search, &lib, None);
+        assert_eq!(model.titles.len(), 10);
+        assert_eq!(model.more, 2);
+        assert_eq!(model.outside_search, 11);
+        assert_eq!(model.count, 12);
     }
 
     #[test]
     fn confirm_content_appends_outside_search_line() {
         // 3 books; narrow the query so only one is visible, but select all three.
-        // count(3) > visible_selected(1) ⇒ an outside-search line is appended.
         let (lib, mut search, mut sel) = delete_fixture(3);
         // Only book00 matches this query.
         search.set_query("book00".to_string(), &lib);
         for i in 0..3 {
             sel.toggle(BookId::new(format!("/manga/book{i:02}.cbz")));
         }
-        let loc = en_loader();
-        let content = confirm_delete_content(loc.loader(), &sel, &search, &lib, None);
-
-        // 3 titles + 1 outside-search line (count - visible_selected = 3 - 1 = 2).
-        assert_eq!(
-            content.body_lines.len(),
-            4,
-            "3 titles + outside-search line"
-        );
-        let last = content.body_lines.last().unwrap();
-        assert!(
-            last.contains('2'),
-            "outside-search line must carry 2 (count - visible_selected), got {last:?}"
-        );
+        let model = confirm_delete_model(&sel, &search, &lib, None);
+        assert_eq!(model.titles.len(), 3);
+        assert_eq!(model.outside_search, 2);
     }
 
     #[test]
     fn confirm_content_no_outside_search_line_when_all_visible() {
-        // All selected books are visible ⇒ no outside-search line.
         let (lib, search, mut sel) = delete_fixture(2);
         for i in 0..2 {
             sel.toggle(BookId::new(format!("/manga/book{i:02}.cbz")));
         }
-        let loc = en_loader();
-        let content = confirm_delete_content(loc.loader(), &sel, &search, &lib, None);
-        assert_eq!(
-            content.body_lines.len(),
-            2,
-            "no outside-search line when the whole selection is visible"
-        );
+        let model = confirm_delete_model(&sel, &search, &lib, None);
+        assert_eq!(model.titles.len(), 2);
+        assert_eq!(model.outside_search, 0);
     }
 
     #[test]
@@ -657,12 +526,8 @@ mod tests {
         let (lib, search, mut sel) = delete_fixture(2);
         let open = BookId::new("/manga/book00.cbz");
         sel.toggle(open.clone());
-        let loc = en_loader();
-        let content = confirm_delete_content(loc.loader(), &sel, &search, &lib, Some(&open));
-        assert!(
-            !content.warning.is_empty(),
-            "the open book being selected must produce a non-empty warning"
-        );
+        let model = confirm_delete_model(&sel, &search, &lib, Some(&open));
+        assert!(model.includes_open_book);
     }
 
     #[test]
@@ -671,12 +536,8 @@ mod tests {
         // Select book01, but the open book is book00 (not selected).
         sel.toggle(BookId::new("/manga/book01.cbz"));
         let open = BookId::new("/manga/book00.cbz");
-        let loc = en_loader();
-        let content = confirm_delete_content(loc.loader(), &sel, &search, &lib, Some(&open));
-        assert!(
-            content.warning.is_empty(),
-            "an unselected open book must not produce a warning"
-        );
+        let model = confirm_delete_model(&sel, &search, &lib, Some(&open));
+        assert!(!model.includes_open_book);
     }
 
     #[test]
@@ -686,32 +547,10 @@ mod tests {
         let (lib, search, mut sel) = delete_fixture(1);
         sel.toggle(BookId::new("/manga/book00.cbz")); // resolvable
         sel.toggle(BookId::new("/manga/ghost.cbz")); // not in library
-        let loc = en_loader();
-        let content = confirm_delete_content(loc.loader(), &sel, &search, &lib, None);
-
-        assert_eq!(
-            content.body_lines.len(),
-            2,
-            "exactly one title line + one outside-search line, got {:?}",
-            content.body_lines
-        );
-        assert_eq!(
-            content.body_lines.first().map(String::as_str),
-            Some("book00"),
-            "the resolvable title leads the body, got {:?}",
-            content.body_lines
-        );
-        assert!(
-            !content.body_lines.iter().any(|l| l.contains("ghost")),
-            "the unresolvable path must not appear as a title line, got {:?}",
-            content.body_lines
-        );
-        // But it still counts toward the title (count == 2, honesty rule).
-        assert!(
-            content.title.contains('2'),
-            "title still counts the unresolvable selection, got {:?}",
-            content.title
-        );
+        let model = confirm_delete_model(&sel, &search, &lib, None);
+        assert_eq!(model.titles, ["book00"]);
+        assert_eq!(model.count, 2);
+        assert_eq!(model.outside_search, 1);
     }
 
     #[test]

@@ -1,12 +1,14 @@
 use super::report_save_error;
 use crate::add_controller::AddController;
 use crate::backend::BookServices;
+use crate::clear_history::ClearReadingHistoryUseCase;
 use crate::dialog_session::{DialogScope, DialogSession};
 use crate::enum_adapters::{
     cover_mode_to_index, fit_mode_to_index, index_to_cover_mode, index_to_fit_mode,
     index_to_language, index_to_reading_direction, index_to_spread_mode, language_to_index,
     reading_direction_to_index, spread_mode_to_index,
 };
+use crate::reset_overrides::{ResetOutcome, ResetOverridesUseCase};
 use crate::runtime_view::RuntimeView;
 use crate::stores::PersistenceContext;
 use crate::ui_marshal::with_ui;
@@ -15,43 +17,30 @@ use crate::{
     i18n, push_selection_toolbar_state, refresh_library_carousel, CarouselRefresh, ViewModeRoute,
     ViewerWindow,
 };
-use gashuu_core::{ThumbStore, ViewOverride};
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-fn clear_storage_after_library_save(
-    library_save_succeeded: bool,
-    thumbs: &dyn ThumbStore,
-    importer: Option<&dyn crate::backend::BookImporter>,
-    adder: &AddController,
-    done: Box<dyn FnOnce() + Send>,
-) -> bool {
-    let cancelled_import = adder.cancel_import();
-    if !library_save_succeeded {
-        return cancelled_import;
-    }
+fn push_view_mode_indices(ui: &ViewerWindow, viewer: &ViewerPresenter) {
+    let view = RuntimeView::new(Rc::clone(viewer.state()), Rc::clone(viewer.viewport())).current();
+    ui.set_reading_direction_index(reading_direction_to_index(view.reading_direction));
+    ui.set_spread_mode_index(spread_mode_to_index(view.spread_mode));
+    ui.set_cover_mode_index(cover_mode_to_index(view.cover_mode));
+    ui.set_fit_mode_index(fit_mode_to_index(view.fit_mode));
+}
 
-    if let Some(importer) = importer {
-        #[cfg(any(test, target_arch = "wasm32"))]
-        let inventory = crate::book_availability::web_inventory();
-        importer.sweep(
-            vec![],
-            true,
-            Box::new(move |_report| {
-                #[cfg(any(test, target_arch = "wasm32"))]
-                inventory.replace(_report.present);
-                done();
-            }),
+fn present_reset(ui: &ViewerWindow, viewer: &ViewerPresenter, outcome: ResetOutcome) {
+    viewer.refresh(ui);
+    push_view_mode_indices(ui, viewer);
+    if let Some(error) = outcome.save_error {
+        report_save_error(
+            ui,
+            viewer.localizer().loader(),
+            super::SaveTarget::Library,
+            &error,
+            "failed to save library on override reset",
         );
     }
-    let report = thumbs.clear();
-    tracing::info!(
-        files = report.removed_files,
-        bytes = report.removed_bytes,
-        "cleared thumbnail cache with reading history"
-    );
-    cancelled_import
 }
 
 /// Registers the settings/shortcuts dialog lifecycle callbacks (open, close,
@@ -70,6 +59,7 @@ pub(crate) fn wire_settings_handlers(
     // Open the settings dialog. Display modes are read from the RUNTIME source of truth
     // so it never shows a stale value. Cache, preload and tracking come from Settings.
     {
+        let viewer = viewer.clone();
         let ui_weak = ui.as_weak();
         let persistence = persistence.clone();
         let runtime = RuntimeView::new(Rc::clone(viewer.state()), Rc::clone(viewer.viewport()));
@@ -88,11 +78,7 @@ pub(crate) fn wire_settings_handlers(
                     .borrow_mut()
                     .open(scope, &runtime, &persistence.settings);
                 let s = persistence.settings.borrow();
-                let view = runtime.current();
-                ui.set_reading_direction_index(reading_direction_to_index(view.reading_direction));
-                ui.set_spread_mode_index(spread_mode_to_index(view.spread_mode));
-                ui.set_cover_mode_index(cover_mode_to_index(view.cover_mode));
-                ui.set_fit_mode_index(fit_mode_to_index(view.fit_mode));
+                push_view_mode_indices(&ui, &viewer);
                 ui.set_cache_size(s.cache_capacity as i32);
                 ui.set_preload_pages(s.prefetch_radius as i32);
                 ui.set_track_recent(s.track_recent_sources);
@@ -230,40 +216,16 @@ pub(crate) fn wire_settings_handlers(
     {
         let viewer = viewer.clone();
         let ui_weak = ui.as_weak();
-        let persistence = persistence.clone();
-        let runtime = RuntimeView::new(Rc::clone(viewer.state()), Rc::clone(viewer.viewport()));
-        let dialog_session = Rc::clone(dialog_session);
-        let carousel = carousel.clone();
+        let reset = ResetOverridesUseCase::new(
+            Rc::clone(viewer.state()),
+            Rc::clone(viewer.viewport()),
+            Rc::clone(dialog_session),
+            Rc::clone(&carousel.library),
+            persistence.clone(),
+        );
         ui.on_reset_overrides(move || {
             with_ui(&ui_weak, |ui| {
-                if let Some(id) = viewer.state().borrow().open_book().cloned() {
-                    let changed = carousel
-                        .library
-                        .borrow_mut()
-                        .set_overrides(&id, ViewOverride::none());
-                    if !changed {
-                        tracing::warn!(id = %id, "reset override: open book not found in library");
-                    }
-                    if let Err(e) = persistence.save_library(&carousel.library.borrow()) {
-                        report_save_error(
-                            &ui,
-                            viewer.localizer().loader(),
-                            super::SaveTarget::Library,
-                            &e,
-                            "failed to save library on override reset",
-                        );
-                    }
-                }
-                dialog_session
-                    .borrow_mut()
-                    .reset_to_global(&runtime, &persistence.settings);
-                viewer.refresh(&ui);
-                // Sync the open dialog's combos to the now-global values.
-                let view = runtime.current();
-                ui.set_reading_direction_index(reading_direction_to_index(view.reading_direction));
-                ui.set_spread_mode_index(spread_mode_to_index(view.spread_mode));
-                ui.set_cover_mode_index(cover_mode_to_index(view.cover_mode));
-                ui.set_fit_mode_index(fit_mode_to_index(view.fit_mode));
+                present_reset(&ui, &viewer, reset.run());
             })
         });
     }
@@ -273,59 +235,33 @@ pub(crate) fn wire_settings_handlers(
     {
         let ui_weak = ui.as_weak();
         let carousel = carousel.clone();
-        let persistence = persistence.clone();
-        let services = services.clone();
-        let adder = Rc::clone(adder);
+        let clear = ClearReadingHistoryUseCase::new(
+            Rc::clone(&carousel.library),
+            Rc::clone(&carousel.search),
+            Rc::clone(&carousel.selection),
+            persistence.clone(),
+            services.clone(),
+            Rc::clone(adder),
+        );
         ui.on_clear_reading_history(move || {
             with_ui(&ui_weak, |ui| {
-                // Mutate then save under tight borrow scopes that drop before the
-                // refresh below (which re-borrows library/search/selection/settings).
-                carousel.library.borrow_mut().clear();
-                persistence.settings.borrow_mut().recent_sources.clear();
-                // Save library and settings INDEPENDENTLY so each failure is diagnosed
-                // distinctly (a partial success is correctly reported).
-                let lib_err = persistence.save_library(&carousel.library.borrow()).err();
-                let set_err = persistence.save_settings().err();
-                if let Some(ref e) = lib_err {
-                    tracing::error!(error = %e, "failed to persist library while clearing reading history");
-                }
-                if let Some(ref e) = set_err {
-                    tracing::error!(error = %e, "failed to persist settings while clearing reading history");
-                }
                 #[cfg(target_arch = "wasm32")]
                 let sweep_ui = ui.as_weak();
-                if clear_storage_after_library_save(
-                    lib_err.is_none(),
-                    services.thumb_store.as_ref(),
-                    services.importer.as_deref(),
-                    &adder,
-                    Box::new(move || {
-                        #[cfg(target_arch = "wasm32")]
-                        if let Some(ui) = sweep_ui.upgrade() {
-                            ui.invoke_storage_inventory_changed();
-                        }
-                    }),
-                ) {
+                let outcome = clear.run(Box::new(move || {
+                    #[cfg(target_arch = "wasm32")]
+                    if let Some(ui) = sweep_ui.upgrade() {
+                        ui.invoke_storage_inventory_changed();
+                    }
+                }));
+                if outcome.cancelled_import {
                     ui.set_add_active(false);
                     ui.set_status_text("".into());
                 }
-                // CoverMemCache is intentionally left alone: the carousel is rebuilt
-                // empty below, and stale decoded entries are harmless and LRU-evicted.
-                // Recompute the (now empty) search projection, drop the selection, and
-                // project into the carousel. In-memory state is cleared regardless of save.
-                carousel.search
-                    .borrow_mut()
-                    .set_query(String::new(), &carousel.library.borrow());
                 ui.set_library_search_query("".into());
-                carousel.selection.borrow_mut().clear();
-                refresh_library_carousel(
-                    &ui,
-                    &carousel,
-                    crate::CarouselFocus::First,
-                );
+                refresh_library_carousel(&ui, &carousel, crate::CarouselFocus::First);
                 // Show failure status if either save failed; success only when both
                 // persisted cleanly.
-                let status = if lib_err.is_some() || set_err.is_some() {
+                let status = if !outcome.library_saved || !outcome.settings_saved {
                     i18n::dynamic::reading_history_clear_failed(carousel.localizer.loader())
                 } else {
                     i18n::dynamic::reading_history_cleared(carousel.localizer.loader())
@@ -508,146 +444,33 @@ pub(crate) fn wire_view_mode_handlers(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::recording_thumb_store::{Call, RecordingThumbStore};
-    use gashuu_core::{FsThumbStore, Library};
+    use crate::{
+        backend::fake::FakeBackend, cover_loader::test_window, page_loader::PageController,
+        viewer_state::ViewerState, viewport::ViewportState,
+    };
+    use gashuu_core::{CoreError, Language, Settings};
 
     #[test]
-    fn clearing_history_discards_an_in_flight_import_batch() {
-        use crate::backend::{
-            fake::{Call as BackendCall, FakeBackend},
-            ImportedBook, SweepReport,
-        };
-        use crate::picker::UploadHandle;
-        use gashuu_core::{ArchivePolicy, BookId};
-        use std::num::NonZeroUsize;
-
-        let ui = crate::cover_loader::test_window();
-        let importer = FakeBackend::new();
-        let adder = Rc::new(AddController::new(importer.clone()));
-        let library = Rc::new(RefCell::new(Library::new()));
-        let inventory = crate::book_availability::web_inventory();
-        let retained = BookId::new("books/locked/locked.cbz");
-        inventory.replace(vec![]);
-        ui.on_add_finalize({
-            let adder = Rc::clone(&adder);
-            let library = Rc::clone(&library);
-            move |epoch| {
-                let epoch = crate::ui_marshal::Epoch::from_slint(epoch).unwrap();
-                if let Some((outcomes, _)) = adder.take_outcomes(epoch) {
-                    crate::add_books::apply_outcomes(&mut library.borrow_mut(), outcomes);
-                }
-            }
-        });
-        adder.start_import(
-            ui.as_weak(),
-            (1..=2)
-                .map(|key| UploadHandle {
-                    key,
-                    name: format!("{key}.cbz"),
-                    size: 1,
-                })
-                .collect(),
-            ArchivePolicy::default(),
-            "add-books",
-            None,
-            importer.as_ref(),
+    fn reset_save_error_survives_the_refresh() {
+        let ui = test_window();
+        let viewer = ViewerPresenter::new(
+            Rc::new(RefCell::new(ViewerState::new())),
+            Rc::new(RefCell::new(ViewportState::from_settings(
+                &Settings::default(),
+            ))),
+            Rc::new(PageController::new(FakeBackend::new())),
+            Rc::new(i18n::Localizer::new(Language::En)),
         );
-        let imported = |number| ImportedBook {
-            duplicate: false,
-            id: BookId::new(format!("books/upload-{number}/{number}.cbz")),
-            title: format!("Book {number}"),
-            page_count: NonZeroUsize::MIN,
-        };
-        importer.complete_import(Ok(imported(1)));
-        assert!(inventory.contains(&imported(1).id));
-        let thumbs = RecordingThumbStore::default();
-        assert!(clear_storage_after_library_save(
-            true,
-            &thumbs,
-            Some(importer.as_ref()),
-            &adder,
-            Box::new(|| {}),
-        ));
-        importer.complete_import(Ok(imported(2)));
-        assert!(!inventory.contains(&imported(2).id));
-        assert_eq!(
-            importer.calls(),
-            [
-                BackendCall::Discard(imported(1).id),
-                BackendCall::Sweep(vec![], true),
-                BackendCall::Discard(imported(2).id)
-            ],
-        );
-        importer.complete_sweep(SweepReport {
-            removed: 1,
-            skipped_recent: 0,
-            skipped_locked: 1,
-            present: vec![retained.clone()],
-        });
-        assert!(library.borrow().books().is_empty());
-        assert!(!inventory.contains(&imported(1).id));
-        assert!(!inventory.contains(&imported(2).id));
-        assert!(inventory.contains(&retained));
-    }
-
-    #[test]
-    fn successful_library_save_clears_thumbnail_cache() {
-        let dir = tempfile::tempdir().expect("create thumbnail cache fixture");
-        let cover = dir.path().join("cover.qoi");
-        let strip = dir.path().join("strip.qoi");
-        let stale_tmp = dir.path().join(".tmp-stale");
-        let unrelated = dir.path().join("keep.txt");
-        std::fs::write(&cover, b"cover").expect("write cover fixture");
-        std::fs::write(&strip, b"strip").expect("write strip fixture");
-        std::fs::write(&stale_tmp, b"temp").expect("write temp fixture");
-        std::fs::write(&unrelated, b"keep").expect("write unrelated fixture");
-
-        let thumbs =
-            RecordingThumbStore::with_disk(FsThumbStore::with_dir(dir.path().to_path_buf()));
-        let importer = crate::backend::fake::FakeBackend::new();
-        let adder = AddController::new(importer.clone());
-        clear_storage_after_library_save(
-            true,
-            &thumbs,
-            Some(importer.as_ref()),
-            &adder,
-            Box::new(|| {}),
+        present_reset(
+            &ui,
+            &viewer,
+            ResetOutcome {
+                save_error: Some(CoreError::NoDataDir),
+            },
         );
         assert_eq!(
-            importer.calls(),
-            [crate::backend::fake::Call::Sweep(vec![], true)]
+            ui.get_status_text().as_str(),
+            i18n::dynamic::failed_save_library(viewer.localizer().loader(), &CoreError::NoDataDir)
         );
-        assert_eq!(thumbs.take_calls(), [Call::Clear]);
-
-        assert!(!cover.exists(), "cover must be purged");
-        assert!(!strip.exists(), "strip thumbnail must be purged");
-        assert!(!stale_tmp.exists(), "stale cache temp must be purged");
-        assert!(unrelated.exists(), "unowned files must remain");
-    }
-
-    #[test]
-    fn failed_library_save_does_not_clear_thumbnail_cache() {
-        let dir = tempfile::tempdir().expect("create thumbnail cache fixture");
-        let cover = dir.path().join("cover.qoi");
-        std::fs::write(&cover, b"cover").expect("write cover fixture");
-        let thumbs =
-            RecordingThumbStore::with_disk(FsThumbStore::with_dir(dir.path().to_path_buf()));
-
-        let importer = crate::backend::fake::FakeBackend::new();
-        let adder = AddController::new(importer.clone());
-        clear_storage_after_library_save(
-            false,
-            &thumbs,
-            Some(importer.as_ref()),
-            &adder,
-            Box::new(|| {}),
-        );
-        assert!(importer.calls().is_empty());
-
-        assert!(
-            thumbs.take_calls().is_empty(),
-            "failed save must skip the cache"
-        );
-        assert!(cover.exists(), "failed save must preserve cached covers");
     }
 }
