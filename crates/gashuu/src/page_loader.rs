@@ -113,12 +113,7 @@ impl PageController {
         self.dispatched.borrow_mut().insert(index)
     }
 
-    /// Clear one completed or failed page reservation.
-    pub fn clear_dispatched(&self, index: usize) {
-        self.dispatched.borrow_mut().remove(&index);
-    }
-
-    /// Clear the reservations for the displayed spread.
+    /// Clear the reservations for a completed spread.
     pub fn clear_dispatched_spread(&self, leading_idx: usize, trailing_idx: Option<usize>) {
         let mut dispatched = self.dispatched.borrow_mut();
         dispatched.remove(&leading_idx);
@@ -244,11 +239,14 @@ fn finish_decode_spread(ui: &ViewerWindow, pages: SpreadPages, requested_single:
         Ok(leading) => leading,
         Err(e) => {
             tracing::error!(index = leading_idx, error = %e, "failed to decode leading page");
-            if let Some((trailing_idx, Err(e))) = trailing {
+            if let Some((trailing_idx, Err(e))) = &trailing {
                 tracing::error!(index = trailing_idx, error = %e, "failed to decode trailing page");
-                ui.invoke_page_decode_error(page_i32(trailing_idx));
             }
-            ui.invoke_page_decode_error(page_i32(leading_idx));
+            ui.invoke_page_decode_error(
+                page_i32(leading_idx),
+                page_i32(leading_idx),
+                optional_page_i32(trailing.as_ref().map(|(index, _)| *index)),
+            );
             return;
         }
     };
@@ -302,7 +300,7 @@ mod tests {
     use crate::backend::BackendError;
     use proptest::prelude::*;
     use slint::ComponentHandle;
-    use std::cell::{Cell, RefCell};
+    use std::cell::RefCell;
 
     fn headless_window() -> ViewerWindow {
         struct HeadlessPlatform;
@@ -353,7 +351,7 @@ mod tests {
                         prop_assert_eq!(controller.reserve_dispatch(page), reserved.insert(page));
                     }
                     DispatchOp::Clear(page) => {
-                        controller.clear_dispatched(page);
+                        controller.clear_dispatched_spread(page, None);
                         reserved.remove(&page);
                     }
                     DispatchOp::SetTarget(leading, trailing) => {
@@ -441,16 +439,8 @@ mod tests {
     #[test]
     fn stale_spread_done_is_ignored() {
         let ui = headless_window();
-        let decode_errors = Rc::new(Cell::new(0));
-        ui.on_page_decode_error({
-            let decode_errors = Rc::clone(&decode_errors);
-            move |_| decode_errors.set(decode_errors.get() + 1)
-        });
-        let anchored_spreads = Rc::new(Cell::new(0));
-        ui.on_spread_anchored({
-            let anchored_spreads = Rc::clone(&anchored_spreads);
-            move |_, _, _, _, _, _| anchored_spreads.set(anchored_spreads.get() + 1)
-        });
+        let errors = capture_decode_errors(&ui);
+        let anchor = capture_anchor(&ui);
 
         let backend = FakeBackend::new();
         let pages = PageController::new(backend.clone());
@@ -472,8 +462,8 @@ mod tests {
                 trailing: None,
             },
         );
-        assert_eq!(decode_errors.get(), 0);
-        assert_eq!(anchored_spreads.get(), 0);
+        assert!(errors.borrow().is_empty());
+        assert_eq!(*anchor.borrow(), None);
         assert!(pages.dispatched.borrow().contains(&1));
         assert!(!pages.dispatched.borrow().contains(&0));
     }
@@ -481,11 +471,7 @@ mod tests {
     #[test]
     fn current_spread_leading_error_reports_page_index() {
         let ui = headless_window();
-        let failed_page = Rc::new(Cell::new(None));
-        ui.on_page_decode_error({
-            let failed_page = Rc::clone(&failed_page);
-            move |index| failed_page.set(Some(index))
-        });
+        let errors = capture_decode_errors(&ui);
 
         let backend = FakeBackend::new();
         let pages = PageController::new(backend.clone());
@@ -506,7 +492,7 @@ mod tests {
             },
         );
 
-        assert_eq!(failed_page.get(), Some(3));
+        assert_eq!(errors.borrow().as_slice(), &[(3, 3, -1)]);
     }
 
     type Anchor = (f32, f32, bool, i32, i32, i32);
@@ -520,6 +506,15 @@ mod tests {
             }
         });
         anchor
+    }
+
+    fn capture_decode_errors(ui: &ViewerWindow) -> Rc<RefCell<Vec<(i32, i32, i32)>>> {
+        let errors = Rc::new(RefCell::new(Vec::new()));
+        ui.on_page_decode_error({
+            let errors = Rc::clone(&errors);
+            move |failed, leading, trailing| errors.borrow_mut().push((failed, leading, trailing))
+        });
+        errors
     }
 
     fn image(w: u32, h: u32) -> Arc<DecodedImage> {
@@ -590,14 +585,48 @@ mod tests {
     }
 
     #[test]
+    fn leading_failure_reports_the_whole_spread() {
+        let ui = headless_window();
+        let errors = capture_decode_errors(&ui);
+        let anchor = capture_anchor(&ui);
+        let backend = FakeBackend::new();
+        let pages = PageController::new(backend.clone());
+        dispatch_double(&ui, &backend, &pages);
+        backend.complete_spread(
+            0,
+            SpreadPages {
+                leading: (4, Err(BackendError::EmptyBook)),
+                trailing: Some((5, Ok(image(2, 7)))),
+            },
+        );
+
+        assert_eq!(errors.borrow().as_slice(), &[(4, 4, 5)]);
+        assert_eq!(*anchor.borrow(), None);
+    }
+
+    #[test]
+    fn both_failures_report_once() {
+        let ui = headless_window();
+        let errors = capture_decode_errors(&ui);
+        let backend = FakeBackend::new();
+        let pages = PageController::new(backend.clone());
+        dispatch_double(&ui, &backend, &pages);
+        backend.complete_spread(
+            0,
+            SpreadPages {
+                leading: (4, Err(BackendError::EmptyBook)),
+                trailing: Some((5, Err(BackendError::EmptyBook))),
+            },
+        );
+
+        assert_eq!(errors.borrow().as_slice(), &[(4, 4, 5)]);
+    }
+
+    #[test]
     fn failed_trailing_page_degrades_to_single_and_names_the_page() {
         let ui = headless_window();
         let anchor = capture_anchor(&ui);
-        let decode_errors = Rc::new(Cell::new(0));
-        ui.on_page_decode_error({
-            let decode_errors = Rc::clone(&decode_errors);
-            move |_| decode_errors.set(decode_errors.get() + 1)
-        });
+        let errors = capture_decode_errors(&ui);
         let backend = FakeBackend::new();
         let pages = PageController::new(backend.clone());
         dispatch_double(&ui, &backend, &pages);
@@ -610,6 +639,6 @@ mod tests {
         );
 
         assert_eq!(*anchor.borrow(), Some((3.0, 5.0, true, 5, 4, 5)));
-        assert_eq!(decode_errors.get(), 0);
+        assert!(errors.borrow().is_empty());
     }
 }

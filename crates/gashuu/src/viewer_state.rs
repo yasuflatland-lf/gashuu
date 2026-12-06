@@ -125,7 +125,7 @@ impl ViewerState {
     /// Close the current book, preserving the configured display and cache modes.
     #[must_use]
     pub fn close(&mut self) -> Option<SessionId> {
-        self.nav.set_total(0);
+        self.nav.set_page_count(None);
         self.last_open_skipped = 0;
         self.last_open_truncated = false;
         self.open_book = None;
@@ -169,7 +169,8 @@ impl ViewerState {
     pub(crate) fn install_opened(&mut self, opened: &OpenedBook) -> Option<SessionId> {
         self.last_open_skipped = opened.skipped;
         self.last_open_truncated = opened.listing_truncated;
-        self.nav.set_total(opened.page_count);
+        self.nav
+            .set_page_count(NonZeroUsize::new(opened.page_count));
         self.open_book = Some(opened.id.clone());
         self.open_title = Some(gashuu_core::display_title(
             Path::new(opened.id.as_str()),
@@ -226,7 +227,7 @@ impl ViewerState {
 
     #[cfg(test)]
     pub(crate) fn install_test_book(&mut self, page_count: usize) -> Option<SessionId> {
-        self.nav.set_total(page_count);
+        self.nav.set_page_count(NonZeroUsize::new(page_count));
         self.open_book = None;
         self.open_title = None;
         self.session.replace(Self::test_session())
@@ -240,7 +241,7 @@ impl ViewerState {
     }
 
     /// The current source's page count as a domain-typed `Option`, mirroring the
-    /// core's `Book::page_count_opt` convention: the `0` "no book / no pages"
+    /// core's `ReadingProgress::total` convention: the `0` "no book / no pages"
     /// sentinel maps to `None`, any positive count to `Some(NonZeroUsize)`. This
     /// types the rule the methods below guard on so callers never re-interpret the
     /// raw `0`. (`page_count()` is kept for the Slint boundary, which needs the
@@ -282,12 +283,12 @@ impl ViewerState {
     pub(crate) fn classify_spread(&self, backend: &dyn BookBackend) -> Option<SpreadCacheState> {
         let session = self.session?;
         let s = self.nav.spread()?;
-        let leading = (s.leading, backend.cached_page(session, s.leading));
-        let trailing = s.trailing.map(|t| (t, backend.cached_page(session, t)));
+        let leading = (s.leading(), backend.cached_page(session, s.leading()));
+        let trailing = s.trailing().map(|t| (t, backend.cached_page(session, t)));
         Some(SpreadCacheState {
             leading,
             trailing,
-            single: s.trailing.is_none(),
+            single: !s.is_double(),
         })
     }
 
@@ -412,10 +413,15 @@ impl ViewerState {
             (None, _) => (String::new(), StatusKind::NoFolder),
             (Some(_), None) => (String::new(), StatusKind::NoImages),
             (Some(_), Some(s)) => {
-                let pages = if let Some(t) = s.trailing {
-                    format!("{}\u{2013}{} / {}", s.leading + 1, t + 1, self.nav.total())
+                let pages = if let Some(t) = s.trailing() {
+                    format!(
+                        "{}\u{2013}{} / {}",
+                        s.leading() + 1,
+                        t + 1,
+                        self.nav.total()
+                    )
                 } else {
-                    format!("{} / {}", s.leading + 1, self.nav.total())
+                    format!("{} / {}", s.leading() + 1, self.nav.total())
                 };
                 (pages, StatusKind::Pages)
             }
