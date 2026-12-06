@@ -426,6 +426,73 @@ mod tests {
                 }
             }
 
+            /// An unclipped zoom step in followed by a step out restores zoom, scale, and offset.
+            #[test]
+            fn prop_zoom_in_then_out_round_trips(
+                viewport in (1.0..4000.0f32, 1.0..4000.0f32),
+                content in (1.0..4000.0f32, 1.0..4000.0f32),
+                fit in fit_modes(),
+                zoom in vp::ZOOM_MIN..=vp::ZOOM_MAX,
+                pan in (-5000.0..5000.0f32, -5000.0..5000.0f32),
+            ) {
+                prop_assume!(zoom * ZOOM_STEP <= vp::ZOOM_MAX);
+                let (cx, cy) = (viewport.0 / 2.0, viewport.1 / 2.0);
+                let mut state = state_with(fit);
+                state.resize(viewport.0, viewport.1);
+                state.set_content(content.0, content.1);
+                state.begin_pinch();
+                state.pinch_to(zoom, cx, cy);
+                state.pan_by(pan.0, pan.1);
+
+                let scale = state.scale();
+                let before = state.offset;
+                state.zoom_step(true);
+                let peak = state.offset;
+                let new_scale = f64::from(state.scale());
+                let displayed = state.displayed();
+                for (anchor, start, peak, size, extent) in [
+                    (cx, before.x, peak.x, displayed.width, viewport.0),
+                    (cy, before.y, peak.y, displayed.height, viewport.1),
+                ] {
+                    let anchor = f64::from(anchor);
+                    let point_before = (anchor - f64::from(start)) / f64::from(scale);
+                    let ideal_offset = anchor - point_before * new_scale;
+                    if size > extent && (f64::from(extent - size)..=0.0).contains(&ideal_offset) {
+                        let point_after = (anchor - f64::from(peak)) / new_scale;
+                        // Allow for f32 rounding in the scale ratio and offset arithmetic.
+                        // The peak offset is rounded at the magnitude of the anchor too,
+                        // so scale the bound by it, not only by the content point.
+                        let magnitude = point_before.abs() + anchor.abs() / new_scale;
+                        let tolerance = 8.0 * f64::from(f32::EPSILON) * magnitude;
+                        prop_assert!((point_after - point_before).abs() <= tolerance,
+                            "center content point moved from {} to {} (tolerance {})",
+                            point_before, point_after, tolerance);
+                    }
+                }
+                state.zoom_step(false);
+
+                // Allow four f32 epsilons of relative error in zoom and scale.
+                for (expected, actual) in [(zoom, state.zoom), (scale, state.scale())] {
+                    prop_assert!((actual - expected).abs() <= 4.0 * f32::EPSILON * expected,
+                        "expected {}, got {}", expected, actual);
+                }
+
+                // #920: The round trip is exact in exact arithmetic, but each step computes
+                // anchor - (anchor - offset) * ratio in f32, so rounding error scales with the
+                // largest magnitude involved (`m`). A sweep saw at most 3 ulps of `m`; 8 leaves
+                // margin, and the original 1e-3 is the floor for small offsets. Keep the full
+                // domain: real webtoon strips under Width fit reach offsets above 32768.
+                for (start, peak, end, anchor) in [
+                    (before.x, peak.x, state.offset.x, cx),
+                    (before.y, peak.y, state.offset.y, cy),
+                ] {
+                    let m = start.abs().max(peak.abs()).max(anchor.abs());
+                    let tolerance = 1e-3 + 8.0 * (m.next_up() - m);
+                    prop_assert!((end - start).abs() <= tolerance,
+                        "offset moved from {} to {} via {} (tolerance {})", start, end, peak, tolerance);
+                }
+            }
+
             /// Drag deltas remain relative to the press. Each scroll event adds
             /// its delta and clamps the result. On each axis that never clamps,
             /// the sequence matches a single scroll by the sum of the raw deltas.
