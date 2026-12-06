@@ -247,7 +247,7 @@ and `anchored_zoom` keeps the point under the cursor fixed during zoom.
 ### Settings
 
 `settings.rs`. The persistent user-settings domain model and its JSON representation.
-`SettingsStore` delegates storage to a `BlobStore` (see below). The view-mode vocabulary it persists
+`SettingsStore` is an alias for `DocumentStore<Settings>`. The view-mode vocabulary it persists
 (`reading_direction`/`spread_mode`/`cover_mode`/`fit_mode`/`language`/`key_bindings`) now lives in
 `view_modes.rs` (see below); `Settings` is just one consumer. `Settings::view_defaults()`
 projects its four global view modes into a `ResolvedView` for per-book override resolution.
@@ -255,17 +255,19 @@ projects its four global view modes into a `ResolvedView` for per-book override 
 `MAX_RECENT_SOURCES = 10`.
 
 **This is the first use of `serde` in core.** The headless boundary still holds (no
-slint/tracing). `Settings` keeps only the pure entry points `to_json` / `from_json` / `normalize`
-(plus `push_recent` / `cache_config` / `archive_policy` / `view_defaults`); `SettingsStore` owns `load` / `save`.
+slint/tracing). `Settings::to_json` and `Settings::from_json` call the shared codec in `persist`.
+The settings implementation of `PersistedDocument` calls the crate-private `Settings::normalize`
+after deserialization to restore domain invariants.
 In `main.rs`, both documents use `load_or_default` for startup recovery. After a failed load, the
 helper supplies the current timestamp to the repository's `quarantine` method, records a notice,
 and returns the default value. On desktop, a successful quarantine preserves the original file
-as `<name>.corrupt-<now_secs>` and the notice includes that name. The startup settings repair
-returns immediately when `stored_text` reports an absent blob. Core returns typed `CoreError`:
+as `<name>.corrupt-<now_secs>` and the notice includes that name. Startup recovery also attempts
+quarantine after a transient read failure. Startup settings repair skips absent blobs and can
+replace the original with defaults if quarantine fails. Core returns typed `CoreError`:
 
 - `Settings(#[from] serde_json::Error)` and `NoConfigDir`
-- `FutureSchema { what, found, supported }` — the stored schema `version` is GREATER than this
-  build's; the document is neither deserialized nor saved over (see `persist` below)
+- `FutureSchema { what, found, supported }` when the stored schema version exceeds the supported
+  version
 - `NonUtf8Path { path }` — raised by `ArchiveLoader::open_with_policy` before any dispatch, so a
   path that cannot be serialized into `library.json` never becomes a `Book`
 - `ImageTooLarge`
@@ -279,37 +281,38 @@ See [ADR-0005](ADRs/0005-settings-persistence.md) for the settings persistence d
 
 ### persist
 
-`persist.rs` contains the parse and migration guard shared by `Settings::from_json` and
-`Library::from_json`.
+`persist.rs` provides the shared codec and repository for both documents. Each document implements
+the sealed `PersistedDocument` trait, which declares its blob key, schema version, migration table,
+desktop directory and document-specific JSON hooks. `encode` writes pretty JSON through the
+document's serialization hook.
 
 - `parse_versioned_object(json, current, migrate) -> Result<VersionedDocument, serde_json::Error>`
   returns `Ready(serde_json::Value)` (stored version ≤ `current`, already migrated when older) or
   `FromFuture { found }` (stored version > `current`).
-- **A stored version GREATER than the binary's is a hard load error** for BOTH `settings.json` and
-  `library.json`: this build must never deserialize it (every field is `#[serde(default)]`, so
-  unknown fields would be silently dropped) and never save over it (the file would be downgraded
-  while keeping its future label, permanently skipping every later migration — each step fires only
-  when `stored < target`). Callers map `FromFuture` to `CoreError::FutureSchema { what, found,
-  supported }`.
-- The non-object-root guard (which would otherwise panic inside `migrate`) and the checked
-  `u32::try_from` version resolution still run FIRST, and the `> u32::MAX → treated as 0 → migrate`
-  rule is UNCHANGED — a crafted huge version is "unknown", not "from the future".
+- For an older document, `decode` runs `MIGRATIONS[stored..]` in order and stamps the version with
+  the table's length. Each entry upgrades one version. Both tables have one entry and both
+  schema versions remain `1`.
+- The parser rejects non-object roots before migration and resolves the stored version using
+  `u32::try_from`. An absent, malformed or out-of-range version migrates from version 0.
+- `decode` maps a future version to `CoreError::FutureSchema { what, found, supported }` before
+  deserialization. Otherwise it calls the document's `from_current` hook to deserialize and
+  normalize the value.
 - The crate-private `quarantine_file(path, now_secs) -> Result<PathBuf, CoreError>` renames the
   file for `FsBlobStore` using the supplied timestamp. The adapter maps a rename's `NotFound`
   error to `Ok(None)` and returns the destination file name on success.
-- `Settings::normalize` stamps `SETTINGS_VERSION` — the `version` field is a schema label owned by
-  the binary, never echoed back from disk — restoring the symmetry `Library::to_json` already had
-  via `LibraryDocument`. `LIBRARY_VERSION` and `SETTINGS_VERSION` both stay `1`.
+- `Settings::normalize` stamps `SETTINGS_VERSION` on load. `LibraryDocument` stamps
+  `LIBRARY_VERSION` when serialized.
 
 Headless (`serde_json` + `std::fs` only). See
 [ADR-0005](ADRs/0005-settings-persistence.md)'s Amendment.
 
 ### library_store / settings_store (the two repositories)
 
-`LibraryStore` and `SettingsStore` each hold an `Arc<dyn BlobStore>` and a key. The port in
-`blob_store.rs` reads, atomically replaces, and quarantines byte blobs by flat key. Reads and
-quarantines return `Ok(None)` for absent blobs. Both repositories offer `with_blob_store`, which
-uses the document's production key, `library.json` or `settings.json`.
+`LibraryStore` and `SettingsStore` are aliases for `DocumentStore<Library>` and
+`DocumentStore<Settings>`. Each store holds an `Arc<dyn BlobStore>` and a key. The port in
+`blob_store.rs` reads, atomically replaces, and quarantines byte blobs by flat key. Blob reads and
+quarantines return `Ok(None)` for absent blobs. `with_blob_store` uses the document's production key,
+`library.json` or `settings.json`.
 
 - `load` decodes UTF-8 and parses the document. An absent blob yields `Library::new()` or
   `Settings::default()`. Invalid UTF-8 returns an I/O error of kind `InvalidData`.
@@ -323,11 +326,11 @@ uses the document's production key, `library.json` or `settings.json`.
 
 `FsBlobStore` is available on desktop. Each instance resolves keys relative to its root and
 writes through `atomic_write::write_atomic`, which creates missing parent directories. Desktop
-startup constructs two instances through the repositories' `default_location()` constructors.
-Settings use `FsBlobStore::config_dir()` and the library uses `FsBlobStore::data_dir()` from
-`ProjectDirs`. These constructors preserve the existing file locations and return
-`NoConfigDir` or `NoDataDir` if directory resolution fails. Desktop `new(path)` constructors
-use the parent directory as the adapter root and the file name as the key.
+startup uses `default_location()` to root each adapter at the document's directory.
+`platform_dirs` uses the same `ProjectDirs` policy for the settings config directory, library data
+directory and thumbnail cache directory. Failed directory resolution returns `NoConfigDir`,
+`NoDataDir` or `NoCacheDir`, respectively. The desktop test-support constructor `new(path)`
+uses the parent directory as the adapter root and the file name as the key.
 `MemoryBlobStore` is a test-only (`#[cfg(test)]`) double using a mutex-protected map.
 The web implementation is `KvBlobStore<LocalStorageKv>` in the UI crate.
 
@@ -338,7 +341,7 @@ resolution and browser storage detection can fail. The app still runs and each a
 reports `NoConfigDir` or `NoDataDir`. The injected
 `save` seams (`LeavePointService::persist_with`, `remove_books_with_rollback`, `remove_empty_book_with`,
 `OpenBookUseCase`'s two boxed closures, `stage_exit_state`) receive repository saves.
-See [ADR-0005](ADRs/0005-settings-persistence.md)'s 2026-08-15 Amendment.
+See the amendments in [ADR-0005](ADRs/0005-settings-persistence.md).
 
 ### view-mode vocabulary (`view_modes.rs`)
 

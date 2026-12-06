@@ -141,3 +141,14 @@ The app always starts. Any load failure of `settings.json` or `library.json` oth
 If quarantine fails, for example because a rename is refused, a name collides, or the directory is read-only, startup still proceeds from defaults. Startup settings repair and later saves may overwrite the original file, including a future-schema `settings.json`, and the next library save replaces `library.json`.
 
 Accepted as spec; do not change, and do not write tests asserting the opposite.
+
+## Amendment 2026-12-06: shared document persistence
+
+`SettingsStore` and `LibraryStore` are aliases of `DocumentStore<D>`. Each document declares its
+key, schema version, ordered migration steps, default directory and JSON hooks through the
+sealed `PersistedDocument` trait. The shared codec resolves the stored version, applies the
+remaining migrations and reports future-schema errors. Both documents retain their public
+`to_json` and `from_json` methods as codec entry points.
+
+The desktop `platform_dirs` module resolves the config, data and cache directories. Both document
+schemas remain at version 1, with the same JSON shape, file locations and startup recovery policy.
