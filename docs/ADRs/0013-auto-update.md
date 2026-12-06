@@ -240,3 +240,16 @@ For the record: the shipped `UpdateStrategy` variants are `SelfReplace`, `Manual
 `ExternalInstall`. Decision 4's `RevealDownload` (now `ManualInstall`) / `OpenReleasePage` (now `ExternalInstall`) never shipped under those
 spellings. See [architecture.md](../architecture.md), "update (pure decision logic)" and
 "update (gashuu)".
+
+## Amendment 2026-12-06: single-flight check; results are inert while an update runs
+
+- (a) At most one release check runs at a time. Only the download pipeline writes
+  `update-in-progress`. While a download, verification or install is running, a check
+  result preserves the dialog and the stashed release. This closes FD-03 (a second
+  download) and FD-04 (dismissal during a download).
+- (b) A Settings request that joins a startup check upgrades it to manual. The shared
+  result ignores `skipped_version` and updates the Settings status just as a standalone
+  manual check would. During an update, it only clears the checking status.
+- (c) FD-13 records the existing skip policy. `skipped_version` suppresses automatic
+  notifications only. A manual check always reports a newer release, including a
+  previously skipped version, subject to the in-progress rule above.
