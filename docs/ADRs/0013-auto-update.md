@@ -241,6 +241,19 @@ For the record: the shipped `UpdateStrategy` variants are `SelfReplace`, `Manual
 spellings. See [architecture.md](../architecture.md), "update (pure decision logic)" and
 "update (gashuu)".
 
+## Amendment 2026-12-06: a future last-check stamp is due
+
+An automatic check is due when there is no last-check stamp, the stamp is in the future,
+or at least the minimum interval has elapsed since it. A stamp equal to the current time
+is not due. In the FD-12 counterexample, `now = 1_796_468_000` (2026-12-05) and
+`last = 70_370_692_959_752` previously suppressed automatic checks for more than five years;
+the future stamp now makes the check due.
+
+The caller stamps the current time before fetching, so the next launch sees a stamp at or
+before its clock unless the clock moves backwards again. Even then, at most one check runs
+per launch, so this does not create a nag loop or put GitHub's 60 requests/hour rate limit
+at risk. Decision 1's throttle of once per 24 hours still holds for any monotonic clock.
+
 ## Amendment 2026-12-06: single-flight check; results are inert while an update runs
 
 - (a) At most one release check runs at a time. Only the download pipeline writes
