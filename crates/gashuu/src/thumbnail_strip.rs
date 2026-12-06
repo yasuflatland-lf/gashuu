@@ -300,33 +300,6 @@ mod tests {
     // ---- visible_pages: pure boundary tests (mirror cache::prefetch_indices) ----
 
     #[test]
-    fn visible_pages_from_origin_no_margin() {
-        // stride 100, viewport 300 at the origin → exactly cells 0,1,2.
-        assert_eq!(visible_pages(0.0, 300.0, 100.0, 10, 0), vec![0, 1, 2]);
-    }
-
-    #[test]
-    fn visible_pages_includes_margin_and_clamps_low() {
-        // At the origin the low side cannot go negative — clamps to 0.
-        assert_eq!(visible_pages(0.0, 300.0, 100.0, 10, 2), vec![0, 1, 2, 3, 4]);
-    }
-
-    #[test]
-    fn visible_pages_scrolled_middle() {
-        // first_px 250 → first cell 2; last px 550 → ceil 6; margin 0 → [2,3,4,5].
-        assert_eq!(visible_pages(250.0, 300.0, 100.0, 20, 0), vec![2, 3, 4, 5]);
-    }
-
-    #[test]
-    fn visible_pages_clamps_high_at_n() {
-        // Far right with margin 1: the high side clamps to the last page.
-        assert_eq!(
-            visible_pages(1700.0, 300.0, 100.0, 20, 1),
-            vec![16, 17, 18, 19]
-        );
-    }
-
-    #[test]
     fn visible_pages_negative_first_px_treated_as_origin() {
         // A Flickable can momentarily over-scroll; a negative first pixel clamps to 0.
         assert_eq!(visible_pages(-50.0, 300.0, 100.0, 10, 0), vec![0, 1, 2]);
@@ -344,51 +317,53 @@ mod tests {
         assert_eq!(visible_pages(0.0, 300.0, 0.0, 10, 1), Vec::<usize>::new());
     }
 
-    // ---- take_fresh: de-dup gate ----
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
 
-    proptest::proptest! {
-        #[test]
-        fn take_fresh_returns_every_previously_unrequested_in_range_page(
-            page_count in 0usize..50,
-            batches in proptest::collection::vec(
-                proptest::collection::vec(0usize..80, 0..=12), 0..=40,
-            ),
-        ) {
-            let mut requested = HashSet::new();
-            let mut seen = HashSet::new();
-            for batch in batches {
-                let in_range: HashSet<_> = batch.iter().copied()
-                    .filter(|&page| page < page_count).collect();
-                let expected: HashSet<_> = in_range.difference(&seen).copied().collect();
-                let fresh = take_fresh(&mut requested, page_count, batch);
-                let distinct: HashSet<_> = fresh.iter().copied().collect();
-                proptest::prop_assert_eq!(fresh.len(), distinct.len());
-                proptest::prop_assert_eq!(distinct, expected);
-                seen.extend(in_range);
-                proptest::prop_assert_eq!(&requested, &seen);
+        proptest! {
+            /// With finite geometry and positive width and stride, the strip requests each cell intersecting the margined viewport.
+            #[test]
+            fn prop_visible_pages_are_the_cells_intersecting_the_margined_viewport(
+                first_px in 0.0f32..20_000.0,
+                viewport_w in 1.0f32..4000.0,
+                cell_stride in 1.0f32..400.0,
+                n in 0usize..500,
+                margin in 0usize..10,
+            ) {
+                // Measure in cells to preserve f32 rounding at grid boundaries.
+                let left = f64::from(first_px / cell_stride) - margin as f64;
+                let right = f64::from((first_px + viewport_w) / cell_stride) + margin as f64;
+                let expected: Vec<_> = (0..n)
+                    .filter(|&k| (k + 1) as f64 > left && (k as f64) < right)
+                    .collect();
+
+                prop_assert_eq!(visible_pages(first_px, viewport_w, cell_stride, n, margin), expected);
+            }
+
+            /// Each batch returns fresh in-range pages once, in first-occurrence order.
+            #[test]
+            fn prop_take_fresh_returns_every_previously_unrequested_in_range_page(
+                page_count in 0usize..50,
+                batches in proptest::collection::vec(
+                    proptest::collection::vec(0usize..80, 0..=12), 0..=40,
+                ),
+            ) {
+                let mut requested = HashSet::new();
+                let mut seen = HashSet::new();
+                for batch in batches {
+                    let mut expected = Vec::new();
+                    for &page in &batch {
+                        if page < page_count && seen.insert(page) {
+                            expected.push(page);
+                        }
+                    }
+                    let fresh = take_fresh(&mut requested, page_count, batch);
+                    prop_assert_eq!(fresh, expected);
+                    prop_assert_eq!(&requested, &seen);
+                }
             }
         }
-    }
-
-    #[test]
-    fn take_fresh_dedups_repeated_requests() {
-        let mut req = HashSet::new();
-        assert_eq!(take_fresh(&mut req, 10, vec![0, 1, 2]), vec![0, 1, 2]);
-        // Overlapping event: only the genuinely new page survives.
-        assert_eq!(take_fresh(&mut req, 10, vec![1, 2, 3]), vec![3]);
-        // A fully-covered event issues no new decode.
-        assert_eq!(
-            take_fresh(&mut req, 10, vec![0, 1, 2, 3]),
-            Vec::<usize>::new()
-        );
-    }
-
-    #[test]
-    fn take_fresh_clamps_out_of_range() {
-        let mut req = HashSet::new();
-        // Indices >= page_count are dropped (never marked requested).
-        assert_eq!(take_fresh(&mut req, 3, vec![1, 2, 3, 4]), vec![1, 2]);
-        assert!(!req.contains(&3) && !req.contains(&4));
     }
 
     #[test]

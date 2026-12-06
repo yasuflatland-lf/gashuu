@@ -326,100 +326,88 @@ mod tests {
         );
     }
 
-    proptest::proptest! {
-        #[test]
-        fn cover_requests_compact_valid_indices_in_input_order(
-            known_counts in proptest::collection::vec(proptest::bool::ANY, 1..=8),
-            indices in proptest::collection::vec(0usize..16, 0..=20),
-            endpoints in (0usize..8, 0usize..8),
-        ) {
-            let mut library = Library::new();
-            let n = known_counts.len();
-            for (index, known) in known_counts.into_iter().enumerate() {
-                let id = BookId::new(format!("/manga/{index}.cbz"));
-                assert!(library.add(id.clone(), format!("Book {index}")).is_some());
-                if known {
-                    assert!(library.set_page_count(&id, PageCount::new(10).unwrap()));
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
+        use slint::Model;
+        use std::collections::HashSet;
+
+        proptest! {
+            /// Each valid visible index produces a loading row that mirrors its book in the given order.
+            #[test]
+            fn prop_carousel_rows_follow_the_visible_indices(
+                books in proptest::collection::vec((0usize..3, 0usize..40, 0usize..40, any::<bool>()), 0..8),
+                last_opened in proptest::option::of(0usize..8),
+                indices in proptest::collection::vec(0usize..10, 0..12),
+            ) {
+                let mut lib = Library::new();
+                let mut available = HashSet::new();
+                let titles = ["Book 1", "Book 2", "Book 10"];
+                for (i, (title, total, resume, present)) in books.into_iter().enumerate() {
+                    let id = BookId::new(format!("/manga/{i}.cbz"));
+                    lib.add(id.clone(), titles[title].into());
+                    if let Some(total) = PageCount::new(total) {
+                        lib.set_page_count(&id, total);
+                    }
+                    lib.set_resume_page(&id, resume);
+                    if present {
+                        available.insert(id);
+                    }
+                }
+                let last_opened = last_opened.and_then(|index| lib.books().get(index))
+                    .map(|book| book.id().clone());
+                if let Some(id) = &last_opened {
+                    lib.register_opened(id, "", None);
+                }
+
+                let model = build_carousel_model(&lib, &indices, &|book| available.contains(book.id()));
+                let expected: Vec<_> = indices.iter().filter_map(|&index| lib.books().get(index)).collect();
+                prop_assert_eq!(model.row_count(), expected.len());
+                for (row, book) in model.iter().zip(expected) {
+                    let progress = book.progress();
+                    prop_assert_eq!(row.title.as_str(), book.title());
+                    prop_assert_eq!(row.current as usize, progress.current());
+                    prop_assert_eq!(row.total as usize, progress.total().map_or(0, PageCount::get));
+                    prop_assert_eq!(row.progress, progress.fraction());
+                    prop_assert_eq!(row.bookmarked, last_opened.as_ref() == Some(book.id()));
+                    prop_assert_eq!(row.available, available.contains(book.id()));
+                    prop_assert!(!row.cover_loaded && !row.cover_failed);
                 }
             }
-            // A guaranteed invalid index between two valid ones catches gaps in rebased rows.
-            let indices: Vec<_> = [endpoints.0 % n, n].into_iter()
-                .chain(indices).chain([endpoints.1 % n]).collect();
-            let expected: Vec<_> = indices.iter().copied()
-                .filter(|&index| index < n).collect();
 
-            let actual = cover_requests(&library, &indices);
-            proptest::prop_assert_eq!(actual.len(), expected.len());
-            for (row, (request, index)) in actual.iter().zip(expected).enumerate() {
-                let book = &library.books()[index];
-                proptest::prop_assert_eq!(request.row, row);
-                proptest::prop_assert_eq!(&request.id, book.id());
-                proptest::prop_assert_eq!(&request.path, &locate(book.id()));
-                proptest::prop_assert_eq!(request.needs_count, book.progress().total().is_none());
+            /// Cover requests preserve input order and assign consecutive rows to valid indices.
+            #[test]
+            fn prop_cover_requests_compact_valid_indices_in_input_order(
+                known_counts in proptest::collection::vec(any::<bool>(), 1..=8),
+                indices in proptest::collection::vec(0usize..16, 0..=20),
+                endpoints in (0usize..8, 0usize..8),
+            ) {
+                let mut library = Library::new();
+                let n = known_counts.len();
+                for (index, known) in known_counts.into_iter().enumerate() {
+                    let id = BookId::new(format!("/manga/{index}.cbz"));
+                    assert!(library.add(id.clone(), format!("Book {index}")).is_some());
+                    if known {
+                        assert!(library.set_page_count(&id, PageCount::new(10).unwrap()));
+                    }
+                }
+                // A guaranteed invalid index between two valid ones catches gaps in rebased rows.
+                let indices: Vec<_> = [endpoints.0 % n, n].into_iter()
+                    .chain(indices).chain([endpoints.1 % n]).collect();
+                let expected: Vec<_> = indices.iter().copied()
+                    .filter(|&index| index < n).collect();
+
+                let actual = cover_requests(&library, &indices);
+                prop_assert_eq!(actual.len(), expected.len());
+                for (row, (request, index)) in actual.iter().zip(expected).enumerate() {
+                    let book = &library.books()[index];
+                    prop_assert_eq!(request.row, row);
+                    prop_assert_eq!(&request.id, book.id());
+                    prop_assert_eq!(&request.path, &locate(book.id()));
+                    prop_assert_eq!(request.needs_count, book.progress().total().is_none());
+                }
             }
         }
-    }
-
-    /// The model is built strictly in the order of the supplied visible indices,
-    /// not in natural `Library::books()` order: passing `[1, 0]` yields beta then
-    /// alpha. This is what lets the carousel render the filtered/projected slice.
-    #[test]
-    fn build_carousel_model_uses_visible_indices_order() {
-        use slint::Model;
-
-        let mut lib = Library::new();
-        assert!(lib
-            .add(BookId::new("/manga/alpha.cbz"), "alpha".into())
-            .is_some());
-        assert!(lib
-            .add(BookId::new("/manga/beta.cbz"), "beta".into())
-            .is_some());
-
-        let model = build_carousel_model(&lib, &[1, 0], &crate::test_support::book_path_exists);
-
-        assert_eq!(model.row_count(), 2);
-        assert_eq!(model.row_data(0).unwrap().title, "beta");
-        assert_eq!(model.row_data(1).unwrap().title, "alpha");
-    }
-
-    /// An empty visible-indices slice yields a model with no rows even when the
-    /// library has books (an active search matching nothing).
-    #[test]
-    fn build_carousel_model_empty_indices_yields_no_rows() {
-        use slint::Model;
-
-        let mut lib = Library::new();
-        assert!(lib
-            .add(BookId::new("/manga/alpha.cbz"), "alpha".into())
-            .is_some());
-
-        let model = build_carousel_model(&lib, &[], &crate::test_support::book_path_exists);
-        assert_eq!(model.row_count(), 0);
-    }
-
-    /// `build_carousel_model` propagates `bookmarked` from `CarouselData` to each
-    /// `CarouselItem`: the last-opened row has `bookmarked == true`, all others false.
-    /// Natural sort: "alpha" < "beta", so alpha is row 0, beta is row 1.
-    #[test]
-    fn build_carousel_model_propagates_bookmarked_per_visible_row() {
-        use slint::Model;
-
-        let mut lib = Library::new();
-        let alpha = BookId::new("/manga/alpha.cbz");
-        let beta = BookId::new("/manga/beta.cbz");
-        lib.register_opened(&alpha, "alpha", None); // adds alpha + marks it last_opened
-        lib.add(beta, "beta".into()); // adds beta (not last_opened)
-
-        let model = build_carousel_model(&lib, &[0, 1], &crate::test_support::book_path_exists);
-        assert_eq!(model.row_count(), 2);
-        assert!(
-            model.row_data(0).unwrap().bookmarked,
-            "alpha is the last-opened book and must be bookmarked"
-        );
-        assert!(
-            !model.row_data(1).unwrap().bookmarked,
-            "beta is not last-opened and must not be bookmarked"
-        );
     }
 
     /// An unavailable (file-gone) book that is also the last-opened book must
@@ -445,34 +433,6 @@ mod tests {
         assert!(
             item.bookmarked,
             "unavailable last-opened book must still be bookmarked"
-        );
-    }
-
-    /// Rows are built with `cover_failed == false` and `cover_loaded == false`:
-    /// a fresh model row shows the neutral loading placeholder (not the black
-    /// default image) until the cover controller either streams in a cover
-    /// (`cover_loaded = true`) or marks the row failed (`cover_failed = true`).
-    /// A model rebuild resets any prior generation's flags so a refresh retries
-    /// the load cleanly (issue 144).
-    #[test]
-    fn build_carousel_model_rows_start_in_loading_state() {
-        use slint::Model;
-
-        let mut lib = Library::new();
-        assert!(lib
-            .add(BookId::new("/manga/alpha.cbz"), "alpha".into())
-            .is_some());
-
-        let model = build_carousel_model(&lib, &[0], &crate::test_support::book_path_exists);
-        assert_eq!(model.row_count(), 1);
-        let row = model.row_data(0).unwrap();
-        assert!(
-            !row.cover_failed,
-            "fresh rows must start un-failed (neutral loading placeholder)"
-        );
-        assert!(
-            !row.cover_loaded,
-            "fresh rows must start un-loaded so the placeholder is shown, not the black default image"
         );
     }
 }

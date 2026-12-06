@@ -423,6 +423,130 @@ mod tests {
         (lib, search, selection)
     }
 
+    mod props {
+        use super::*;
+        use crate::{
+            backend::{fake::FakeBackend, BookServices},
+            cover_loader::CoverController,
+            handlers::wire_selection_handlers,
+            i18n::Localizer,
+            page_loader::PageController,
+            stores::PersistenceContext,
+            test_support::headless_window,
+            thumbnail_strip::ThumbnailController,
+            viewer_presenter::ViewerPresenter,
+            CarouselRefresh, ViewerWindow,
+        };
+        use gashuu_core::{Language, NullThumbStore};
+        use proptest::prelude::*;
+        use slint::Model;
+
+        fn confirmation_window() -> (ViewerWindow, CarouselRefresh) {
+            let ui = headless_window();
+            let backend = FakeBackend::new();
+            let settings = Rc::new(RefCell::new(Settings::default()));
+            let state = Rc::new(RefCell::new(ViewerState::new()));
+            let viewport = Rc::new(RefCell::new(ViewportState::from_settings(
+                &settings.borrow(),
+            )));
+            let dialog = Rc::new(RefCell::new(DialogSession::new()));
+            let carousel = CarouselRefresh {
+                library: Default::default(),
+                library_store: Rc::new(None),
+                covers: Rc::new(CoverController::new(backend.clone(), settings.clone())),
+                search: Default::default(),
+                selection: Default::default(),
+                localizer: Rc::new(Localizer::new(Language::En)),
+            };
+            let viewer = ViewerPresenter::new(
+                state.clone(),
+                viewport.clone(),
+                Rc::new(PageController::new(backend.clone())),
+                carousel.localizer.clone(),
+            );
+            let persistence = PersistenceContext {
+                leave_point: Rc::new(LeavePointService::new(
+                    state.clone(),
+                    RuntimeView::new(state, viewport),
+                    dialog.clone(),
+                    settings.clone(),
+                    carousel.library.clone(),
+                    carousel.library_store.clone(),
+                )),
+                settings,
+                settings_store: Rc::new(None),
+                library_store: carousel.library_store.clone(),
+            };
+            let services = BookServices {
+                backend: backend.clone(),
+                importer: None,
+                thumb_store: Arc::new(NullThumbStore),
+            };
+            let strip = Rc::new(ThumbnailController::new(&ui, backend));
+            wire_selection_handlers(
+                &ui,
+                &viewer,
+                &carousel,
+                &persistence,
+                &services,
+                &dialog,
+                &strip,
+            );
+            (ui, carousel)
+        }
+
+        // The window and callbacks can serve every case on the same test thread.
+        thread_local! {
+            static CONFIRMATION: (ViewerWindow, CarouselRefresh) = confirmation_window();
+        }
+
+        proptest! {
+            /// The dialog counts the selection and lists capped titles, overflow, then books outside the search.
+            #[test]
+            fn prop_confirm_body_lists_capped_titles_then_more_then_outside(
+                (n, visible) in (1usize..=25).prop_flat_map(|n| (Just(n), 0..=n)),
+            ) {
+                prop_assert_eq!(CONFIRM_DELETE_LIST_CAP, 10);
+                let mut lib = Library::new();
+                let mut sel = LibrarySelectionState::default();
+                let mut expected = Vec::new();
+                for i in 0..n {
+                    let id = BookId::new(format!("/manga/{i:02}.cbz"));
+                    let group = if i < visible { "shown" } else { "hidden" };
+                    // Deliberately put titles in reverse natural order relative to the IDs.
+                    let title = format!("Book {:02} {group}", n - i);
+                    lib.add(id.clone(), title.clone());
+                    sel.insert(id);
+                    if i < CONFIRM_DELETE_LIST_CAP {
+                        expected.push(title);
+                    }
+                }
+                let mut search = LibrarySearchState::default();
+                search.set_query("shown".into(), &lib);
+                if n > CONFIRM_DELETE_LIST_CAP {
+                    expected.push(format!("\u{2026}and {} more", n - CONFIRM_DELETE_LIST_CAP));
+                }
+                if visible < n {
+                    expected.push(format!("Includes {} book(s) outside the current search.", n - visible));
+                }
+
+                CONFIRMATION.with(|(ui, carousel)| {
+                    *carousel.library.borrow_mut() = lib;
+                    *carousel.search.borrow_mut() = search;
+                    *carousel.selection.borrow_mut() = sel;
+                    ui.invoke_carousel_request_delete();
+                    let actual: Vec<_> = ui.get_confirm_delete_body_lines().iter()
+                        .map(|line| line.to_string()).collect();
+                    prop_assert!(ui.get_show_confirm_delete());
+                    prop_assert_eq!(ui.get_confirm_delete_title().to_string(), format!("Delete {n} book(s)?"));
+                    prop_assert_eq!(actual, expected);
+                    prop_assert!(ui.get_confirm_delete_warning().is_empty());
+                    Ok(())
+                })?;
+            }
+        }
+    }
+
     #[test]
     fn confirm_delete_lists_titles_in_path_order() {
         let mut lib = Library::new();
@@ -441,75 +565,7 @@ mod tests {
     }
 
     #[test]
-    fn confirm_content_lists_titles_and_title_carries_count() {
-        let (lib, search, mut sel) = delete_fixture(3);
-        for i in 0..3 {
-            sel.toggle(BookId::new(format!("/manga/book{i:02}.cbz")));
-        }
-        let model = confirm_delete_model(&sel, &search, &lib, None);
-        assert_eq!(model.titles, ["book00", "book01", "book02"]);
-        assert_eq!(model.count, 3);
-        assert_eq!(model.more, 0);
-        assert_eq!(model.outside_search, 0);
-        assert!(!model.includes_open_book);
-    }
-
-    #[test]
-    fn confirm_content_truncates_beyond_cap_with_more_line() {
-        let (lib, search, mut sel) = delete_fixture(12);
-        for i in 0..12 {
-            sel.toggle(BookId::new(format!("/manga/book{i:02}.cbz")));
-        }
-        let model = confirm_delete_model(&sel, &search, &lib, None);
-        assert_eq!(model.titles.len(), 10);
-        assert_eq!(model.more, 2);
-        assert_eq!(model.count, 12);
-    }
-
-    #[test]
-    fn confirm_content_both_truncation_and_outside_search_lines_appended() {
-        // Narrow the query so only book00 is visible but select all 12 (M=2, N=11 distinct).
-        let (lib, mut search, mut sel) = delete_fixture(12);
-        // Only "book00" contains the literal "book00" as a substring (book01 etc.
-        // do not); the query is an exact substring match, case-insensitive.
-        search.set_query("book00".to_string(), &lib);
-        for i in 0..12 {
-            sel.toggle(BookId::new(format!("/manga/book{i:02}.cbz")));
-        }
-        let model = confirm_delete_model(&sel, &search, &lib, None);
-        assert_eq!(model.titles.len(), 10);
-        assert_eq!(model.more, 2);
-        assert_eq!(model.outside_search, 11);
-        assert_eq!(model.count, 12);
-    }
-
-    #[test]
-    fn confirm_content_appends_outside_search_line() {
-        // 3 books; narrow the query so only one is visible, but select all three.
-        let (lib, mut search, mut sel) = delete_fixture(3);
-        // Only book00 matches this query.
-        search.set_query("book00".to_string(), &lib);
-        for i in 0..3 {
-            sel.toggle(BookId::new(format!("/manga/book{i:02}.cbz")));
-        }
-        let model = confirm_delete_model(&sel, &search, &lib, None);
-        assert_eq!(model.titles.len(), 3);
-        assert_eq!(model.outside_search, 2);
-    }
-
-    #[test]
-    fn confirm_content_no_outside_search_line_when_all_visible() {
-        let (lib, search, mut sel) = delete_fixture(2);
-        for i in 0..2 {
-            sel.toggle(BookId::new(format!("/manga/book{i:02}.cbz")));
-        }
-        let model = confirm_delete_model(&sel, &search, &lib, None);
-        assert_eq!(model.titles.len(), 2);
-        assert_eq!(model.outside_search, 0);
-    }
-
-    #[test]
-    fn confirm_content_warns_when_open_book_is_selected() {
+    fn confirm_delete_warns_when_open_book_is_selected() {
         let (lib, search, mut sel) = delete_fixture(2);
         let open = BookId::new("/manga/book00.cbz");
         sel.toggle(open.clone());
@@ -518,7 +574,7 @@ mod tests {
     }
 
     #[test]
-    fn confirm_content_no_warning_when_open_book_not_selected() {
+    fn confirm_delete_no_warning_when_open_book_not_selected() {
         let (lib, search, mut sel) = delete_fixture(2);
         // Select book01, but the open book is book00 (not selected).
         sel.toggle(BookId::new("/manga/book01.cbz"));
@@ -528,7 +584,7 @@ mod tests {
     }
 
     #[test]
-    fn confirm_content_skips_unresolvable_path_from_list_but_counts_it_in_title() {
+    fn confirm_delete_skips_unresolvable_path() {
         // Projection drift: a path with no library entry is skipped from the LIST but
         // still counts (honesty rule), and being outside search adds an outside-search line.
         let (lib, search, mut sel) = delete_fixture(1);

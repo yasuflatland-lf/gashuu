@@ -738,7 +738,7 @@ in logical pixels at startup and on each browser resize event.
 preferences. Its `SpreadNavigation` computes page pairs, normalizes jumps, and chooses the
 resume index. `install_opened` and `close` return the previous session for the caller to release.
 Closing resets navigation and metadata and preserves the display modes and next-open cache config.
-On web that config limits the cache to six pages and disables neighbour prefetch.
+On web that config caps the page count at six and the byte budget at 128 MiB, and disables neighbour prefetch.
 
 `classify_spread(backend)` looks up each visible index with `cached_page`. A fully cached spread
 can render immediately. On a miss, the page controller sends both indices to the backend.
