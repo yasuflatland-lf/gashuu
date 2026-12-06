@@ -379,8 +379,8 @@ impl ViewerState {
         true
     }
 
-    /// Set the reading direction, then the spread and cover modes with one
-    /// normalization of the reading page.
+    /// Set the reading direction, then the spread and cover modes. The anchor
+    /// page stays unchanged, and the visible spread is derived on read.
     pub(crate) fn set_layout_modes(
         &mut self,
         direction: ReadingDirection,

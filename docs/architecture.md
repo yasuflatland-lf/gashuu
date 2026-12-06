@@ -801,12 +801,16 @@ the shared `Settings` handle to stage only fields that differ from global. The p
 is `view_override_to_write_back(open_book, view, global, inherit_pending)`; pending inherit keeps
 priority and emits `ViewOverride::none()` outright. The predicate is derived from runtime equality,
 so mode setters do not participate in its maintenance.
+
+See [Per-book view overrides: write-back-at-leave-point + screen-scoped dialog routing](patterns.md#per-book-view-overrides-write-back-at-leave-point--screen-scoped-dialog-routing-per-book-view-overrides).
+
 ### runtime_view
 
 `runtime_view.rs`. `RuntimeView` is the shared read and write path for a complete runtime
 `ResolvedView`. Direction, spread, and cover live in `ViewerState`. Fit lives in `ViewportState`.
-`apply` sets the direction, normalizes the spread once for the new spread and cover modes, and
-sets fit, resetting zoom. `apply_global` reads the defaults from `Settings` and installs them.
+`apply` sets direction, spread, and cover while preserving the anchor page. The visible spread
+is derived on read under the new modes. It then sets fit, resetting zoom.
+`apply_global` reads the defaults from `Settings` and installs them.
 `store_as_global` copies the current view into those defaults. `close_open_book` closes the
 viewer and releases its backend session, restores the global view, and clears the pending reset
 intent. Both empty-book rejection and removal of the open book use this operation.

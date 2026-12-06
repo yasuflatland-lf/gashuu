@@ -33,8 +33,8 @@ impl RuntimeView {
         }
     }
 
-    /// Install direction, then normalize spread and cover together, then set fit
-    /// and reset zoom.
+    /// Set direction, spread, cover, and fit, resetting zoom. The anchor page
+    /// stays unchanged, and the visible spread is derived on read.
     pub(crate) fn apply(&self, view: ResolvedView) {
         self.state.borrow_mut().set_layout_modes(
             view.reading_direction,
