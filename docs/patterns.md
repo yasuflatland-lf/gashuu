@@ -25,7 +25,7 @@ When a feature is split into granular commits that land bottom-up (the `pub(crat
 
 ### When one rule must hold across the Slint↔Rust boundary, make ONE side authoritative — don't mirror it (#71)
 
-The scrubber knob-fraction → page mapping was once MIRRORED: a pure Rust twin (`scrub_fraction_to_page`) was the unit-tested spec, and `Scrubber.slint` carried an EXACT-mirror `drag-page` expression (same clamp, same round-half-up, RTL inverting the fraction before rounding). #71 deleted the Slint side: the scrubber now passes the RAW clamped knob fraction (a `float` in `[0,1]`) up via `preview(float)`/`commit(float)`, and `on_scrub_preview`/`on_scrub_commit` in `main.rs` call `scrub_fraction_to_page` to resolve the page. So Rust is the SINGLE LIVE source of that mapping (clamp, RTL inversion, round-half-up all live there) — it has a real runtime caller and is no longer `#[allow(dead_code)]` / test-only. THE LESSON: a mirrored rule drifts (the two sides silently diverge on the next edit to one of them). When a single rule must hold on both sides of the Slint↔Rust boundary, make ONE side authoritative — let Slint pass the raw inputs across the boundary and compute the rule once in Rust, rather than re-deriving it in markup the cargo gates cannot test.
+The scrubber knob-fraction → page mapping was once MIRRORED: a pure Rust twin (`scrub_fraction_to_page`) was the unit-tested spec, and `Scrubber.slint` carried an EXACT-mirror `drag-page` expression (same clamp, same round-half-up, RTL inverting the fraction before rounding). #71 deleted the Slint side: the scrubber now passes the RAW clamped knob fraction (a `float` in `[0,1]`) up via `preview(float)`/`commit(float)`, and `on_scrub_preview`/`on_scrub_commit` in `handlers/viewer.rs` call `scrub_fraction_to_page` to resolve the page. So Rust is the SINGLE LIVE source of that mapping (clamp, RTL inversion, round-half-up all live there) — it has a real runtime caller and is no longer `#[allow(dead_code)]` / test-only. THE LESSON: a mirrored rule drifts (the two sides silently diverge on the next edit to one of them). When a single rule must hold on both sides of the Slint↔Rust boundary, make ONE side authoritative — let Slint pass the raw inputs across the boundary and compute the rule once in Rust, rather than re-deriving it in markup the cargo gates cannot test.
 
 ### Dead helper cleanup when a replacement takes over all call sites (#76)
 
@@ -201,7 +201,7 @@ clamped value, so a trivial infallible ctor is correct and there is nothing to e
    — pure, so the "skipped, then settings-save failure, then library-save failure" order is unit-tested
    without a UI (mirrors the `position_to_write_back` precedent). This was later superseded
    by `OpenOutcome::Success(NoticesContent)` — `run()` now returns the neutral `NoticesContent` struct
-   and `main.rs::finalize_open` formats it via `i18n::dynamic::format_notices`. The unit-test surface
+   and `ViewerPresenter::finalize_open` formats it via `i18n::dynamic::format_notices`. The unit-test surface
    moved to the private `notices_content(...)` fn and its `#[cfg(test)]` block in `app.rs`.
 
 3. **Preserve borrow discipline EXACTLY** (the moved body carries the same RefCell-drop choreography):
@@ -228,7 +228,7 @@ A plan that says "bail out before X" assumes the only side effect at the inserti
 
 When the UI needs logic that lives in a `pub(crate)` core function unreachable across the crate boundary, replicate it as a documented byte-for-byte twin and PIN the replica with mirror-contract tests. At the time of the reject-empty-books feature (2026-06-05), `app.rs::derive_title(path) -> String` was a documented replica of `gashuu_core::Book::from_path`'s title derivation (directory name for a folder, file stem for a file, lossy full path as a last-resort so the title is never empty); `Book`'s derivation was `pub(crate)` to `gashuu-core` and therefore NOT importable from the `gashuu` crate, so the logic was replicated rather than a new public accessor added to core. It was used ONLY on the empty-book reject path when the source was never added (so no stored `Book::title` existed to reuse — the stored title is always preferred when present). Four `#[cfg(test)]` mirror-contract tests pinned the replica to `Book`'s behavior (file stem, single-extension-drop, directory name, never-empty fallback) so a future change to `Book::from_path` that silently diverged would be caught. Contrast the Slint↔Rust mirror (the scrubber entry above), where the fix was to DELETE one side and make Rust authoritative: here the two sides were in DIFFERENT crates across a `pub(crate)` wall, so a small pinned replica was the lighter alternative to widening core's public API for one fallback.
 
-ENDGAME: a replicate-and-PIN twin is a STOPGAP. When the rule gains a second consumer (or the wall can be opened cheaply), hoist it into core as a public function and DELETE the replica together with its mirror-contract pin tests. That is exactly what happened here: Wave 1 (#149) exposed `gashuu_core::display_title` as a proper public API; Wave 2 (#150) deleted `app.rs::derive_title`, `main.rs::book_name_for`, and the four mirror-contract tests, leaving core as the single home — with core-side tests — and the test count shifted from 651 to 650 (−4 replica pins, +3 new transaction tests for `remove_empty_book_with`).
+ENDGAME: a replicate-and-PIN twin is a STOPGAP. When the rule gains a second consumer (or the wall can be opened cheaply), hoist it into core as a public function and DELETE the replica together with its mirror-contract pin tests. That is exactly what happened here: Wave 1 (#149) exposed `gashuu_core::display_title` as a proper public API; Wave 2 (#150) deleted `app.rs::derive_title`, `book_name_for`, and the four mirror-contract tests, leaving core as the single home — with core-side tests — and the test count shifted from 651 to 650 (−4 replica pins, +3 new transaction tests for `remove_empty_book_with`).
 
 ### Presentation state object: a named struct beats a tuple or an enum for Slint-setter fan-out (#76)
 
@@ -324,7 +324,7 @@ The spread settings are active: `keymap::map_key` takes a `dir: ReadingDirection
 
 ### A new/changed key binding must be updated in BOTH places that describe keys
 
-`keymap::map_key` decodes the token to a `KeyCommand`, and `main.rs`'s `KEY_BINDINGS_HELP` const is the in-app/settings key reference shown to the user. They must stay in sync (the const's own doc says so). Adding a binding in only one place leaves the user-facing help contradicting real behavior.
+`keymap::map_key` decodes the token to a `KeyCommand`, and the localized shortcuts help is the in-app/settings key reference shown to the user. They must stay in sync. Adding a binding in only one place leaves the user-facing help contradicting real behavior.
 
 ### Separate pairing / placement / input
 
@@ -336,7 +336,7 @@ The crate-private pairing functions decide which pages form a spread in reading 
 
 ### `ViewerState::set_viewport_size(width, height) -> bool`
 
-delegates to `SpreadNavigation::set_viewport_size`, which updates the aspect and returns `true` only when the effective `SpreadLayout` changes. The anchor stays fixed, so the spread derived after a layout change still contains the anchor page. `main.rs` calls `refresh` only when `set_viewport_size` returns `true`. `auto` resolves aspect `>= 1.0` (landscape/square) as Single and aspect `< 1.0` (portrait) as Double. A non-finite or non-positive `width/height` ratio is stored as `1.0`. `SpreadMode::resolve` applies the same guard. `ViewerState::toggle_spread` handles the `D` key's single → double → auto cycle, and `keymap` returns `ToggleSpread`.
+delegates to `SpreadNavigation::set_viewport_size`, which updates the aspect and returns `true` only when the effective `SpreadLayout` changes. The anchor stays fixed, so the spread derived after a layout change still contains the anchor page. the resize handler calls `ViewerPresenter::refresh` only when `set_viewport_size` returns `true`. `auto` resolves aspect `>= 1.0` (landscape/square) as Single and aspect `< 1.0` (portrait) as Double. A non-finite or non-positive `width/height` ratio is stored as `1.0`. `SpreadMode::resolve` applies the same guard. `ViewerState::toggle_spread` handles the `D` key's single → double → auto cycle, and `keymap` returns `ToggleSpread`.
 
 ### `CoverMode {Standalone(default), Paired}` controls cover layout in Double mode only
 
@@ -476,7 +476,7 @@ There is no Rust RAR encoder, so a store-format generator emits just a container
 
 ### Surface skipped count in the status bar for BOTH folder and archive opens
 
-`NoticesContent.skipped` (carried by `OpenOutcome::Success`) + `finalize_open` in `main.rs` appending the formatted notice after `refresh()`, via `get_status_text`/`set_status_text`. WHY: `tracing::warn!` alone is invisible in a GUI run (`RUST_LOG` is usually unset). The skip count flows through `NoticesContent` as a pure data field (the former `ViewerState::last_open_skipped()` getter is gone).
+`NoticesContent.skipped` (carried by `OpenOutcome::Success`) + `ViewerPresenter::finalize_open` appending the formatted notice after `refresh()`, via `get_status_text`/`set_status_text`. WHY: `tracing::warn!` alone is invisible in a GUI run (`RUST_LOG` is usually unset). The skip count flows through `NoticesContent` as a pure data field (the former `ViewerState::last_open_skipped()` getter is gone).
 
 ### `ArchiveLoader` dispatch is `ext_kind` (no I/O) → `magic_kind` sniff
 
@@ -1279,7 +1279,7 @@ This is the *Fluent* side of i18n; the gettext/Slint `@tr()` side (msgctxt trap,
 
 On a missing message, `loader.get*` returns the literal `No localization for id: "<id>"` and emits a `log::error!` — that is the **`log` crate, not `tracing`**; the app logs via `tracing`, so the signal is dropped unless a `tracing-log` bridge is wired before Fluent output is consumed (#113). Note this when wiring consumption.
 
-**Load-failure policy is deliberately LOUD and asymmetric.** `Localizer::new`/`switch` `panic!` on a load error: assets are compile-time-embedded (`RustEmbed`) and `langid_for` is an exhaustive `match`, so a failure is a programmer error, not a runtime condition. This intentionally diverged from the now-deleted `select_ui_language`'s never-fatal `tracing::warn` (the gettext path, excised in #115), and the asymmetry is documented at the `switch` call site in `main.rs` — the rationale is the repo's history of a silent gettext all-miss (the msgctxt trap above): for the catalog we control end-to-end, fail fast.
+**Load-failure policy is deliberately LOUD and asymmetric.** `Localizer::new`/`switch` `panic!` on a load error: assets are compile-time-embedded (`RustEmbed`) and `langid_for` is an exhaustive `match`, so a failure is a programmer error, not a runtime condition. This intentionally diverged from the now-deleted `select_ui_language`'s never-fatal `tracing::warn` (the gettext path, excised in #115), and the asymmetry is documented at the `switch` call site in `handlers/settings.rs` — the rationale is the repo's history of a silent gettext all-miss (the msgctxt trap above): for the catalog we control end-to-end, fail fast.
 
 ### Fluent catalog authoring gotchas (verified by exact-equality tests vs the former `messages.rs` byte oracle)
 
@@ -1329,11 +1329,11 @@ Slint’s `with_bundled_translations` compiled ONLY the `.po` entries whose msgi
 
 ### `OpenOutcome` pattern: defer i18n and UI wiring to the call site (#114)
 
-When a use-case `run()` must stay i18n-free, return an `enum OpenOutcome { Error(String), Success(Data) }`. The `Error(String)` payload pre-captures `format!("{e}")` at the earliest point inside the module boundary so `CoreError` never leaks out; the `String` is already display-ready and does not need a type alias outside the module. `main.rs::finalize_open` then wraps it in `i18n::dynamic::open_error_str(loader, &e_str)`. This keeps the error's source-module from needing a `crate::i18n` import while still giving the caller a formatted, localized string. The pattern generalizes: any fallible use case that would otherwise need a locale parameter can return `Error(String)` + `Success(NeutralData)` and let the immediate caller supply the locale.
+When a use-case `run()` must stay i18n-free, return an `enum OpenOutcome { Error(String), Success(Data) }`. The `Error(String)` payload pre-captures `format!("{e}")` at the earliest point inside the module boundary so `CoreError` never leaks out; the `String` is already display-ready and does not need a type alias outside the module. `ViewerPresenter::finalize_open` then wraps it in `i18n::dynamic::open_error_str(loader, &e_str)`. This keeps the error's source-module from needing a `crate::i18n` import while still giving the caller a formatted, localized string. The pattern generalizes: any fallible use case that would otherwise need a locale parameter can return `Error(String)` + `Success(NeutralData)` and let the immediate caller supply the locale.
 
 ### `finalize_open` helper: extract the shared `OpenOutcome` match when it appears at N call sites (#114)
 
-The live open path is the `on_carousel_open` / `on_carousel_continue_reading` handlers, which route through the shared `open_and_enter` helper; that helper does the identical `match outcome { Error → set status, Success → refresh + append notices }` ONCE via the extracted `finalize_open`, rather than each handler open-coding it. Extract `fn finalize_open(ui, state, viewport, localizer, outcome)` in `main.rs` — NOT in `app.rs` — so `app.rs` stays free of `crate::i18n`. The helper belongs to the layer that owns both the outcome type AND the locale.
+The carousel open and continue-reading handlers share the asynchronous open path. On completion, the library handler passes the outcome to `ViewerPresenter::finalize_open`, which formats errors or refreshes the viewer and appends notices. The headless open use case returns data and the presenter owns the localized UI effects.
 
 ### Gate a screen transition on the POSITIVE outcome (`Success`), not "NOT this one failure" — and an unreachable-file open stays on the Library (PR #334)
 
@@ -1413,7 +1413,7 @@ A flag derived at carousel-model BUILD time (e.g. `CarouselData.bookmarked` — 
 
 **General rule:** any flag or display-property derived from core state and projected into a long-lived bound model goes stale on screen re-entry. Route every entry transition through the one refresh chokepoint instead of adding Slint-side bindings or surgical per-row writes. A Slint-side binding on `Library.last_opened` would re-derive automatically but would require making `last_opened` observable from Slint — a boundary violation, and a live binding that re-evaluates for every frame.
 
-Anchor: `crates/gashuu/src/carousel_refresh.rs` `CarouselFocus::LastOpened`, `entry_focus_index`; `go_to_library` (the caller) remains in `crates/gashuu/src/main.rs`.
+Anchor: `crates/gashuu/src/carousel_refresh.rs` `CarouselFocus::LastOpened`, `entry_focus_index`; `go_to_library` (the caller) lives in `crates/gashuu/src/screen_nav.rs`.
 
 ### First modifier-key arm (Cmd/Ctrl+A): verify Slint key delivery in the vendored source, don't assume (#128)
 
