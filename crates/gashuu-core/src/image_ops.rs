@@ -210,7 +210,7 @@ mod tests {
 
     #[test]
     #[should_panic(expected = "DecodedImage validates the RGBA buffer length")]
-    fn encode_qoi_rejects_a_short_rgba_buffer() {
+    fn encode_qoi_panics_on_a_short_rgba_buffer() {
         let img = DecodedImage {
             rgba: vec![0; 3],
             width: 2,
