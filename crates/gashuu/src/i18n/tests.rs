@@ -25,9 +25,9 @@ mod web_font_subset {
         for character in characters {
             let codepoint = format!("U+{:04X}", u32::from(character));
             assert!(
-                    codepoints.contains(codepoint.as_str()),
-                    "Japanese catalog character {character:?} ({codepoint}) is missing from the web font subset. Run bash scripts/subset-web-font.sh."
-                );
+                codepoints.contains(codepoint.as_str()),
+                "Japanese catalog character {character:?} ({codepoint}) is missing from the web font subset. Run bash scripts/subset-web-font.sh."
+            );
         }
     }
 
