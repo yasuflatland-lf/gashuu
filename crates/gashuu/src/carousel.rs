@@ -383,8 +383,7 @@ mod tests {
             .add(BookId::new("/manga/beta.cbz"), "beta".into())
             .is_some());
 
-        let model =
-            build_carousel_model(&lib, &[1, 0], &crate::book_availability::book_path_exists);
+        let model = build_carousel_model(&lib, &[1, 0], &crate::test_support::book_path_exists);
 
         assert_eq!(model.row_count(), 2);
         assert_eq!(model.row_data(0).unwrap().title, "beta");
@@ -402,7 +401,7 @@ mod tests {
             .add(BookId::new("/manga/alpha.cbz"), "alpha".into())
             .is_some());
 
-        let model = build_carousel_model(&lib, &[], &crate::book_availability::book_path_exists);
+        let model = build_carousel_model(&lib, &[], &crate::test_support::book_path_exists);
         assert_eq!(model.row_count(), 0);
     }
 
@@ -419,8 +418,7 @@ mod tests {
         lib.register_opened(&alpha, "alpha", None); // adds alpha + marks it last_opened
         lib.add(beta, "beta".into()); // adds beta (not last_opened)
 
-        let model =
-            build_carousel_model(&lib, &[0, 1], &crate::book_availability::book_path_exists);
+        let model = build_carousel_model(&lib, &[0, 1], &crate::test_support::book_path_exists);
         assert_eq!(model.row_count(), 2);
         assert!(
             model.row_data(0).unwrap().bookmarked,
@@ -448,7 +446,7 @@ mod tests {
         let path = BookId::new("/manga/gone.cbz");
         lib.register_opened(&path, "gone", None);
 
-        let model = build_carousel_model(&lib, &[0], &crate::book_availability::book_path_exists);
+        let model = build_carousel_model(&lib, &[0], &crate::test_support::book_path_exists);
         assert_eq!(model.row_count(), 1);
         let item = model.row_data(0).unwrap();
         assert!(!item.available, "non-existent path is unavailable");
@@ -473,7 +471,7 @@ mod tests {
             .add(BookId::new("/manga/alpha.cbz"), "alpha".into())
             .is_some());
 
-        let model = build_carousel_model(&lib, &[0], &crate::book_availability::book_path_exists);
+        let model = build_carousel_model(&lib, &[0], &crate::test_support::book_path_exists);
         assert_eq!(model.row_count(), 1);
         let row = model.row_data(0).unwrap();
         assert!(

@@ -31,7 +31,7 @@ pub struct CarouselData {
     /// the total is unknown or one). Ambient per-cover bar; accent fill, green when `>= 1.0`.
     pub progress: f32,
     /// Derived by the caller-supplied availability predicate (desktop:
-    /// `book_availability::book_path_exists`). Unavailable books stay in the shelf, rendered
+    /// `book_availability::is_available`). Unavailable books stay in the shelf, rendered
     /// grayed with a broken-cover placeholder.
     pub available: bool,
     /// True when this book is the last-opened book (`Some(book.id()) == library.last_opened()`).
@@ -263,7 +263,7 @@ impl LibrarySelectionState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::book_availability::book_path_exists;
+    use crate::test_support::book_path_exists;
     use gashuu_core::{Library, PageCount};
     use proptest::{prop_assert_eq, prop_oneof, proptest, strategy::Strategy};
     use std::collections::BTreeSet;

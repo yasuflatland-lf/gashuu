@@ -3,7 +3,9 @@
 use crate::backend::{BookBackend, SessionId, SpreadPages};
 use crate::page_index;
 use crate::slint_image::to_slint_image;
-use crate::ui_marshal::{ui_done, Epoch, EpochCounter};
+#[cfg(test)]
+use crate::ui_marshal::Epoch;
+use crate::ui_marshal::{ui_done, EpochCounter};
 use crate::viewer_presenter::apply_spread_images;
 use crate::ViewerWindow;
 use gashuu_core::{DecodedImage, Spread};
@@ -87,7 +89,8 @@ impl PageController {
     }
 
     /// Current generation.
-    pub fn current_epoch(&self) -> Epoch {
+    #[cfg(test)]
+    fn current_epoch(&self) -> Epoch {
         self.epoch.current().epoch()
     }
 
@@ -95,41 +98,40 @@ impl PageController {
     ///
     /// Use this when the currently targeted spread/source changes and late
     /// marshals from the previous generation must be ignored.
-    pub fn begin_generation(&self) -> Epoch {
+    pub fn begin_generation(&self) {
         self.dispatched.borrow_mut().clear();
-        self.epoch.advance().epoch()
+        self.epoch.advance();
     }
 
     /// Reset the controller for a different opened book/source.
     ///
     /// Opening a new source must both clear dispatch dedup state and advance the
     /// epoch so any late marshals from the previous book are dropped.
-    pub fn reset_for_source(&self) -> Epoch {
+    pub fn reset_for_source(&self) {
         *self.target.borrow_mut() = None;
-        self.begin_generation()
+        self.begin_generation();
     }
 
     /// Set the currently targeted spread, advancing the epoch on a real target
     /// change so late decode marshals from the previous spread are dropped.
-    pub(crate) fn set_target(&self, next: Spread) -> Epoch {
+    pub(crate) fn set_target(&self, next: Spread) {
         let mut target = self.target.borrow_mut();
         if target.as_ref() == Some(&next) {
-            return self.current_epoch();
+            return;
         }
         *target = Some(next);
         drop(target);
-        self.begin_generation()
+        self.begin_generation();
     }
 
     /// Clear the current target and advance the epoch once if a spread was
     /// active. Used when the viewer has no displayable source.
-    pub fn clear_target(&self) -> Epoch {
+    pub fn clear_target(&self) {
         let had_target = self.target.borrow_mut().take().is_some();
         if had_target {
-            self.begin_generation()
+            self.begin_generation();
         } else {
             self.dispatched.borrow_mut().clear();
-            self.current_epoch()
         }
     }
 
@@ -151,29 +153,18 @@ impl PageController {
     }
 
     /// Reserve each missing spread slot independently.
-    ///
-    /// `blocked_by_in_flight` is true only when there was MISS work requested
-    /// but every missing page was already reserved by an earlier dispatch.
-    pub fn reserve_missing_slots(
+    fn reserve_missing_slots(
         &self,
         leading_idx: usize,
         leading_missing: bool,
         trailing: Option<(usize, bool)>,
     ) -> DispatchStatus {
-        let mut status = DispatchStatus::default();
-        let mut requested_missing = false;
-
-        if leading_missing {
-            requested_missing = true;
-            status.leading_reserved = self.reserve_dispatch(leading_idx);
+        let leading_reserved = leading_missing && self.reserve_dispatch(leading_idx);
+        let trailing_reserved =
+            trailing.is_some_and(|(index, missing)| missing && self.reserve_dispatch(index));
+        DispatchStatus {
+            any_reserved: leading_reserved || trailing_reserved,
         }
-        if let Some((trailing_idx, true)) = trailing {
-            requested_missing = true;
-            status.trailing_reserved = self.reserve_dispatch(trailing_idx);
-        }
-
-        status.blocked_by_in_flight = requested_missing && !status.any_reserved();
-        status
     }
 
     /// Dispatch an atomic spread decode for any cache-missing slots.
@@ -182,13 +173,13 @@ impl PageController {
         ui_weak: slint::Weak<ViewerWindow>,
         session: SessionId,
         request: SpreadSlots<bool>,
-    ) -> DispatchStatus {
+    ) {
         let (leading_idx, leading_missing) = request.leading();
         let trailing = request.trailing().map(|(index, missing)| (index, *missing));
         let status = self.reserve_missing_slots(leading_idx, *leading_missing, trailing);
 
-        if !status.any_reserved() {
-            return status;
+        if !status.any_reserved {
+            return;
         }
 
         self.backend.decode_spread(
@@ -199,22 +190,12 @@ impl PageController {
                 finish_decode_spread(ui, pages, request.is_single())
             }),
         );
-        status
     }
 }
 
 /// Result of a dispatch attempt.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct DispatchStatus {
-    pub leading_reserved: bool,
-    pub trailing_reserved: bool,
-    pub blocked_by_in_flight: bool,
-}
-
-impl DispatchStatus {
-    pub fn any_reserved(self) -> bool {
-        self.leading_reserved || self.trailing_reserved
-    }
+struct DispatchStatus {
+    any_reserved: bool,
 }
 
 fn finish_decode_spread(ui: &ViewerWindow, pages: SpreadPages, requested_single: bool) {
@@ -278,6 +259,7 @@ mod tests {
     use super::*;
     use crate::backend::fake::{Call, FakeBackend};
     use crate::backend::BackendError;
+    use crate::test_support::headless_window;
     use proptest::prelude::*;
     use slint::ComponentHandle;
     use std::cell::RefCell;
@@ -325,22 +307,6 @@ mod tests {
         assert!(!slots.is_single());
     }
 
-    fn headless_window() -> ViewerWindow {
-        struct HeadlessPlatform;
-        impl slint::platform::Platform for HeadlessPlatform {
-            fn create_window_adapter(
-                &self,
-            ) -> Result<Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
-                use slint::platform::software_renderer::{
-                    MinimalSoftwareWindow, RepaintBufferType,
-                };
-                Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
-            }
-        }
-        slint::platform::set_platform(Box::new(HeadlessPlatform)).unwrap();
-        ViewerWindow::new().unwrap()
-    }
-
     #[derive(Clone, Debug)]
     enum DispatchOp {
         Reserve(usize),
@@ -384,13 +350,15 @@ mod tests {
                             reserved.clear();
                             target = Some(next);
                         }
-                        prop_assert_eq!(controller.set_target(next).get(), 1 + changes);
+                        controller.set_target(next);
+                        prop_assert_eq!(controller.current_epoch().get(), 1 + changes);
                     }
                     DispatchOp::ResetSource => {
                         changes += 1;
                         target = None;
                         reserved.clear();
-                        prop_assert_eq!(controller.reset_for_source().get(), 1 + changes);
+                        controller.reset_for_source();
+                        prop_assert_eq!(controller.current_epoch().get(), 1 + changes);
                     }
                 }
                 prop_assert_eq!(controller.current_epoch().get(), 1 + changes);
@@ -406,9 +374,7 @@ mod tests {
 
         let status = controller.reserve_missing_slots(4, true, Some((5, true)));
 
-        assert!(!status.leading_reserved);
-        assert!(status.trailing_reserved);
-        assert!(!status.blocked_by_in_flight);
+        assert!(status.any_reserved);
         assert!(controller.dispatched.borrow().contains(&4));
         assert!(controller.dispatched.borrow().contains(&5));
     }
@@ -418,12 +384,15 @@ mod tests {
         let controller = PageController::new(FakeBackend::new());
         let epoch = controller.current_epoch();
 
-        let first = controller.set_target(spread(1, false));
+        controller.set_target(spread(1, false));
+        let first = controller.current_epoch();
         assert_ne!(first, epoch);
-        assert_eq!(controller.set_target(spread(1, false)), first);
+        controller.set_target(spread(1, false));
+        assert_eq!(controller.current_epoch(), first);
 
         assert!(controller.reserve_dispatch(1));
-        let second = controller.set_target(spread(2, true));
+        controller.set_target(spread(2, true));
+        let second = controller.current_epoch();
 
         assert_ne!(second, first);
         assert!(!controller.dispatched.borrow().contains(&1));
@@ -436,14 +405,8 @@ mod tests {
         let pages = PageController::new(backend.clone());
         let session = backend.new_session();
         let request = SpreadSlots::new(spread(0, true), |_| true);
-        assert!(pages
-            .dispatch_spread(ui.as_weak(), session, request.clone())
-            .any_reserved());
-        assert!(
-            pages
-                .dispatch_spread(ui.as_weak(), session, request)
-                .blocked_by_in_flight
-        );
+        pages.dispatch_spread(ui.as_weak(), session, request.clone());
+        pages.dispatch_spread(ui.as_weak(), session, request);
         assert_eq!(
             backend.calls(),
             vec![Call::DecodeSpread(session, 0, Some(1))]
@@ -458,13 +421,15 @@ mod tests {
 
         let backend = FakeBackend::new();
         let pages = PageController::new(backend.clone());
-        let epoch = pages.set_target(spread(0, false));
+        pages.set_target(spread(0, false));
+        let epoch = pages.current_epoch();
         pages.dispatch_spread(
             ui.as_weak(),
             backend.new_session(),
             SpreadSlots::new(spread(0, false), |_| true),
         );
-        assert!(pages.set_target(spread(1, false)).get() > epoch.get());
+        pages.set_target(spread(1, false));
+        assert!(pages.current_epoch().get() > epoch.get());
         assert!(pages.reserve_dispatch(1));
         backend.complete_spread(
             0,

@@ -260,7 +260,6 @@ viewer-error-book-locked = この本は別のタブで開いています。そ�
 viewer-error-not-in-storage = この本はブラウザーのストレージに残っていません。
 viewer-error-worker-unavailable = バックグラウンドワーカーを起動できませんでした。ページを再読み込みしてください。
 viewer-open-inaccessible = 『{ $title }』を開けませんでした。ファイルが見つからないか、保存先のボリュームに接続できません。
-viewer-open-inaccessible-web = 『{ $title }』を開けませんでした。このセッションでファイルを追加してください。
 viewer-page-unavailable = （ページ { $page } は表示できません）
 viewer-decode-error = ページ { $page } を表示できませんでした。
 

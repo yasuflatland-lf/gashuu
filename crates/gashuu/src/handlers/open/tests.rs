@@ -1,19 +1,10 @@
 use super::*;
-use crate::open_book::opened;
+use crate::test_support::{headless_window, make_book_dir, opened};
 use crate::viewport::ViewportState;
 use gashuu_core::{
     CoverMode, FitMode, Library, ReadingDirection, ResolvedView, SpreadMode, ViewOverride,
 };
 use std::{cell::Cell, sync::Arc};
-
-fn make_book_dir(parent: &std::path::Path, name: &str, pages: usize) -> std::path::PathBuf {
-    let source = parent.join(name);
-    std::fs::create_dir(&source).expect("create fixture book");
-    for page in 0..pages {
-        std::fs::write(source.join(format!("page{page:03}.png")), []).expect("write fixture page");
-    }
-    source
-}
 
 #[test]
 fn dialog_must_close_before_open_only_with_an_active_session() {
@@ -34,7 +25,7 @@ fn dialog_must_close_before_open_only_with_an_active_session() {
 
 #[test]
 fn close_settings_dialog_if_active_invokes_the_close_handler_once() {
-    let ui = crate::cover_loader::test_window();
+    let ui = headless_window();
     ui.set_show_settings(true);
     let settings = RefCell::new(Settings::default());
     let state = Rc::new(RefCell::new(ViewerState::new()));

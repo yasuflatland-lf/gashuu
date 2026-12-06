@@ -5,11 +5,6 @@
 
 use gashuu_core::Book;
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-pub(crate) fn book_path_exists(book: &Book) -> bool {
-    crate::book_path::exists(&crate::book_path::locate(book.id()))
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use desktop::{desktop_inventory, request_check};
 
@@ -199,13 +194,10 @@ pub(crate) fn is_available(book: &Book) -> bool {
     web_inventory().contains(book.id())
 }
 
-#[cfg(all(test, target_arch = "wasm32"))]
-pub(crate) use is_available as book_path_exists;
-
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::desktop::{AvailabilityProber, DesktopAvailability};
-    use super::*;
+    use crate::test_support::book_path_exists;
     use crate::ui_marshal::EpochCounter;
     use gashuu_core::{BookId, Library};
     use std::sync::{mpsc, Arc, Barrier};

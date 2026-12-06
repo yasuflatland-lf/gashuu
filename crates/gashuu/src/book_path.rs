@@ -3,23 +3,8 @@
 //! Desktop IDs carry canonical filesystem locations. Web IDs carry OPFS paths
 //! that the Worker resolves asynchronously.
 
-#[cfg(test)]
-use gashuu_core::{ArchiveLoader, ArchivePolicy, PageCount, PageSource};
 use gashuu_core::{BookId, CoreError};
 use std::path::{Path, PathBuf};
-#[cfg(test)]
-use std::sync::Arc;
-
-#[cfg(test)]
-pub(crate) fn open(path: &Path, policy: ArchivePolicy) -> Result<Arc<dyn PageSource>, CoreError> {
-    ArchiveLoader::open_with_policy(path, policy)
-}
-
-#[cfg(test)]
-pub(crate) fn probe_page_count(path: &Path, policy: ArchivePolicy) -> Result<PageCount, CoreError> {
-    ArchiveLoader::probe_page_count_with_policy(path, policy)
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn exists(path: &Path) -> bool {
     path.exists()

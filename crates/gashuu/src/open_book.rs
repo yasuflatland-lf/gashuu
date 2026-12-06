@@ -20,13 +20,6 @@ use crate::view_sync::LeavePointService;
 use crate::viewer_state::ViewerState;
 use crate::ViewModeRoute;
 
-#[cfg(test)]
-pub(crate) fn opened(path: &Path) -> (BookId, Result<OpenedBook, BackendError>) {
-    let id = book_path::request_id(path).unwrap();
-    let result = OpenedBook::open_for_test(&id, Default::default(), Default::default());
-    (id, result)
-}
-
 type SaveLibrary = Box<dyn Fn(&Library) -> Result<(), CoreError>>;
 type SaveSettings = Box<dyn Fn(&Settings) -> Result<(), CoreError>>;
 
@@ -139,20 +132,6 @@ impl OpenBookUseCase {
             importer,
             thumbs,
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn run(&self, path: &Path) -> OpenOutcome {
-        let id = match book_path::request_id(path) {
-            Ok(id) => id,
-            Err(e) => return OpenOutcome::Error(e),
-        };
-        let opened = OpenedBook::open_for_test(
-            &id,
-            self.settings.borrow().archive_policy(),
-            self.state.borrow().cache_config(),
-        );
-        self.apply_opened(&id, opened)
     }
 
     /// Apply a completed backend open on the UI thread. All shared-state
@@ -401,8 +380,25 @@ pub(crate) fn notices_content(
 }
 
 #[cfg(test)]
+impl OpenBookUseCase {
+    pub(crate) fn run(&self, path: &Path) -> OpenOutcome {
+        let id = match book_path::request_id(path) {
+            Ok(id) => id,
+            Err(e) => return OpenOutcome::Error(e),
+        };
+        let opened = OpenedBook::open_for_test(
+            &id,
+            self.settings.borrow().archive_policy(),
+            self.state.borrow().cache_config(),
+        );
+        self.apply_opened(&id, opened)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{make_book_dir, opened};
     use crate::viewport::ViewportState;
     use gashuu_core::{
         CoverMode, FitMode, LibraryStore, ReadingDirection, ResolvedView, SettingsStore,
@@ -482,7 +478,11 @@ mod tests {
             },
             |_| Ok(()),
         );
-        let (id, result) = opened(&make_book_dir(&dir.path().canonicalize().unwrap(), 3));
+        let (id, result) = opened(&make_book_dir(
+            &dir.path().canonicalize().unwrap(),
+            "fixture-book",
+            3,
+        ));
 
         assert!(matches!(
             uc.apply_opened(&id, result),
@@ -523,7 +523,11 @@ mod tests {
             },
             |_| Ok(()),
         );
-        let (id, result) = opened(&make_book_dir(&dir.path().canonicalize().unwrap(), 3));
+        let (id, result) = opened(&make_book_dir(
+            &dir.path().canonicalize().unwrap(),
+            "fixture-book",
+            3,
+        ));
 
         match uc.apply_opened(&id, result) {
             OpenOutcome::Success { notices, .. } => assert!(notices.library_save_err.is_some()),
@@ -727,18 +731,6 @@ mod tests {
             backend.calls(),
             [crate::backend::fake::Call::Close(session)]
         );
-    }
-
-    /// Create a real folder source using the same zero-byte image fixtures as
-    /// the add and leave-point tests. Probing counts the entries without decoding them.
-    fn make_book_dir(parent: &Path, pages: usize) -> PathBuf {
-        let source = parent.join("fixture-book");
-        std::fs::create_dir(&source).expect("create fixture book");
-        for page in 0..pages {
-            std::fs::write(source.join(format!("page{page:03}.png")), [])
-                .expect("write fixture page");
-        }
-        source
     }
 
     /// The behaviour-preservation barrier for the `apply_opened` split: the split
@@ -1062,7 +1054,7 @@ mod tests {
         for (before_spread, before_cover, book_spread, book_cover, total, resume, expected) in cases
         {
             let root = tempfile::tempdir().expect("tempdir");
-            let source = make_book_dir(root.path(), total);
+            let source = make_book_dir(root.path(), "fixture-book", total);
             let canonical = book_path::identify(&source, true).unwrap().0;
             let mut settings = Settings::default();
             settings.set_view_defaults(ResolvedView {
@@ -1118,7 +1110,7 @@ mod tests {
     #[test]
     fn resume_unchanged_when_book_modes_match_runtime() {
         let root = tempfile::tempdir().expect("tempdir");
-        let source = make_book_dir(root.path(), 5);
+        let source = make_book_dir(root.path(), "fixture-book", 5);
         let canonical = book_path::identify(&source, true).unwrap().0;
         let mut settings = Settings::default();
         settings.set_view_defaults(ResolvedView {
@@ -1159,7 +1151,7 @@ mod tests {
     #[test]
     fn never_read_book_still_opens_at_page_zero() {
         let root = tempfile::tempdir().expect("tempdir");
-        let source = make_book_dir(root.path(), 5);
+        let source = make_book_dir(root.path(), "fixture-book", 5);
         let canonical = book_path::identify(&source, true).unwrap().0;
         let mut settings = Settings::default();
         settings.set_view_defaults(ResolvedView {
@@ -1197,7 +1189,7 @@ mod tests {
     #[test]
     fn apply_opened_failed_maps_to_error_and_leaves_state() {
         let root = tempfile::tempdir().expect("tempdir");
-        let source = make_book_dir(root.path(), 2);
+        let source = make_book_dir(root.path(), "fixture-book", 2);
         let canonical = book_path::identify(&source, true).unwrap().0;
         let library = Rc::new(RefCell::new(Library::new()));
         let (use_case, state) = use_case_with_saves(
@@ -1277,7 +1269,7 @@ mod tests {
 
     fn reject_empty_book_with_outgoing_view_override() -> UseCaseParts {
         let root = tempfile::tempdir().unwrap();
-        let book = make_book_dir(root.path(), 1);
+        let book = make_book_dir(root.path(), "fixture-book", 1);
         let empty = root.path().join("empty");
         std::fs::create_dir(&empty).unwrap();
         let mut defaults = Settings::default();
@@ -1323,8 +1315,8 @@ mod tests {
         let book_b_parent = root.path().join("book-b-parent");
         std::fs::create_dir(&book_a_parent).expect("create book A parent");
         std::fs::create_dir(&book_b_parent).expect("create book B parent");
-        let book_a = make_book_dir(&book_a_parent, 3);
-        let book_b = make_book_dir(&book_b_parent, 2);
+        let book_a = make_book_dir(&book_a_parent, "fixture-book", 3);
+        let book_b = make_book_dir(&book_b_parent, "fixture-book", 2);
         let canonical_a = book_path::identify(&book_a, true).unwrap().0;
         let canonical_b = book_path::identify(&book_b, true).unwrap().0;
 
@@ -1458,7 +1450,7 @@ mod tests {
         let root = tempfile::tempdir().expect("tempdir");
         let book_a_parent = root.path().join("book-a-parent");
         std::fs::create_dir(&book_a_parent).expect("create book A parent");
-        let book_a = make_book_dir(&book_a_parent, 3);
+        let book_a = make_book_dir(&book_a_parent, "fixture-book", 3);
         let canonical_a = book_path::identify(&book_a, true).unwrap().0;
         let book_b = root.path().join("empty-book-b");
         std::fs::create_dir(&book_b).expect("create empty book B");
@@ -1510,7 +1502,7 @@ mod tests {
     #[test]
     fn run_success_registers_probed_count_persists_and_resumes() {
         let root = tempfile::tempdir().expect("tempdir");
-        let source = make_book_dir(root.path(), 4);
+        let source = make_book_dir(root.path(), "fixture-book", 4);
         let canonical = book_path::identify(&source, true).unwrap().0;
         let library_store = root.path().join("saved-library.json");
         let settings_store = root.path().join("saved-settings.json");
@@ -1565,7 +1557,7 @@ mod tests {
     #[test]
     fn run_library_save_failure_is_reported_on_success() {
         let root = tempfile::tempdir().expect("tempdir");
-        let source = make_book_dir(root.path(), 1);
+        let source = make_book_dir(root.path(), "fixture-book", 1);
         let settings_store = root.path().join("saved-settings.json");
         let library = Rc::new(RefCell::new(Library::new()));
         let (use_case, _) = use_case_with_saves(
@@ -1592,7 +1584,7 @@ mod tests {
     #[test]
     fn run_with_recent_tracking_saves_settings_once() {
         let root = tempfile::tempdir().expect("tempdir");
-        let source = make_book_dir(root.path(), 1);
+        let source = make_book_dir(root.path(), "fixture-book", 1);
         let library_store = root.path().join("saved-library.json");
         let settings_store = root.path().join("saved-settings.json");
         let settings_saves = Rc::new(std::cell::Cell::new(0));
@@ -1624,7 +1616,7 @@ mod tests {
     #[test]
     fn run_without_recent_tracking_never_saves_settings() {
         let root = tempfile::tempdir().expect("tempdir");
-        let source = make_book_dir(root.path(), 1);
+        let source = make_book_dir(root.path(), "fixture-book", 1);
         let library_store = root.path().join("saved-library.json");
         let settings_store = root.path().join("saved-settings.json");
         let settings_saves = Rc::new(std::cell::Cell::new(0));
@@ -1672,8 +1664,8 @@ mod tests {
         let book_b_parent = root.path().join("book-b-parent");
         std::fs::create_dir(&book_a_parent).expect("create book A parent");
         std::fs::create_dir(&book_b_parent).expect("create book B parent");
-        let book_a = make_book_dir(&book_a_parent, 3);
-        let book_b = make_book_dir(&book_b_parent, 2);
+        let book_a = make_book_dir(&book_a_parent, "fixture-book", 3);
+        let book_b = make_book_dir(&book_b_parent, "fixture-book", 2);
         let canonical_a = book_path::identify(&book_a, true).unwrap().0;
         let canonical_b = book_path::identify(&book_b, true).unwrap().0;
 

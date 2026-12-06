@@ -256,7 +256,6 @@ viewer-error-book-locked = This book is open in another tab. Close it there and 
 viewer-error-not-in-storage = This book is no longer in browser storage.
 viewer-error-worker-unavailable = The background worker could not start. Reload the page.
 viewer-open-inaccessible = Couldn't open "{ $title }". The file is missing or its volume isn't connected.
-viewer-open-inaccessible-web = Couldn't open "{ $title }". Add its file again in this browser session.
 viewer-page-unavailable = (page { $page } unavailable)
 viewer-decode-error = Could not display page { $page }.
 
