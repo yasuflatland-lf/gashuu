@@ -219,8 +219,11 @@ pub(crate) fn wire_open_handlers(
         let localizer = Rc::clone(&localizer);
         let carousel = carousel.clone();
         ui.on_add_finalize(move |epoch| {
+            let Some(epoch) = crate::ui_marshal::Epoch::from_slint(epoch) else {
+                return;
+            };
             with_ui(&ui_weak, |ui| {
-                let Some((outcomes, op)) = adder.take_outcomes(epoch.max(0) as usize) else {
+                let Some((outcomes, op)) = adder.take_outcomes(epoch) else {
                     return;
                 };
                 #[cfg(target_arch = "wasm32")]
@@ -436,8 +439,11 @@ pub(crate) fn wire_carousel_handlers(
         let thumbs = Rc::clone(&thumbs);
         let carousel = carousel.clone();
         ui.on_open_finalize(move |epoch| {
+            let Some(epoch) = crate::ui_marshal::Epoch::from_slint(epoch) else {
+                return;
+            };
             with_ui(&ui_weak, |ui| {
-                let Some(pending) = open_ctrl.take_outcome(epoch.max(0) as usize) else {
+                let Some(pending) = open_ctrl.take_outcome(epoch) else {
                     return;
                 };
                 close_settings_dialog_if_active(&ui, &dialog_session);

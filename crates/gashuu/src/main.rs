@@ -694,7 +694,7 @@ fn wire_storage_status(
     settings_store: &SettingsStoreHandle,
 ) {
     let current_kind = Rc::new(RefCell::new(None::<String>));
-    let epoch = Rc::new(std::cell::Cell::new(0_u64));
+    let epochs = crate::ui_marshal::EpochCounter::new();
     ui.on_storage_notice_dismissed({
         let weak = ui.as_weak();
         let current_kind = Rc::clone(&current_kind);
@@ -719,19 +719,16 @@ fn wire_storage_status(
         let settings = Rc::clone(settings);
         let store = Rc::clone(settings_store);
         let current_kind = Rc::clone(&current_kind);
-        let epoch = Rc::clone(&epoch);
         move || {
-            epoch.set(epoch.get() + 1);
-            let ticket = epoch.get();
+            let guard = epochs.advance();
             let weak = weak.clone();
             let carousel = carousel.clone();
             let settings = Rc::clone(&settings);
             let store = Rc::clone(&store);
             let current_kind = Rc::clone(&current_kind);
-            let epoch = Rc::clone(&epoch);
             wasm_bindgen_futures::spawn_local(async move {
                 let status = web_storage::read_status().await;
-                if ticket != epoch.get() {
+                if !guard.is_current() {
                     return;
                 }
                 let Some(ui) = weak.upgrade() else {

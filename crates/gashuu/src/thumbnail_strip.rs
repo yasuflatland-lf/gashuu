@@ -5,14 +5,13 @@
 
 use crate::backend::{BookBackend, SessionId};
 use crate::to_slint_image;
-use crate::ui_marshal::ui_done;
+use crate::ui_marshal::{ui_done, EpochCounter, EpochGuard};
 use crate::{ThumbnailItem, ViewerWindow};
 use gashuu_core::DEFAULT_THUMB_MAX_SIDE;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::Arc;
 
 /// Extra cells fetched on each side of the visible window so a small scroll
@@ -113,14 +112,14 @@ fn marshal_cell(ui: &ViewerWindow, page: usize, cell: ThumbCell) {
 struct StripGen {
     session: SessionId,
     page_count: usize,
-    epoch: usize,
+    guard: EpochGuard,
     requested: HashSet<usize>,
 }
 
 struct Inner {
     backend: Rc<dyn BookBackend>,
     model: Rc<VecModel<ThumbnailItem>>,
-    epoch: Arc<AtomicUsize>,
+    epochs: EpochCounter,
     current: RefCell<Option<StripGen>>,
 }
 
@@ -136,21 +135,16 @@ impl Inner {
                 gen.session,
                 page,
                 DEFAULT_THUMB_MAX_SIDE,
-                ui_done::<Result<Arc<_>, _>>(
-                    weak.clone(),
-                    Arc::clone(&self.epoch),
-                    gen.epoch,
-                    move |ui, result| {
-                        let cell = match result {
-                            Ok(img) => ThumbCell::Loaded(to_slint_image(&img)),
-                            Err(e) => {
-                                tracing::warn!(page, error = %e, "thumbnail generation failed");
-                                ThumbCell::Failed
-                            }
-                        };
-                        marshal_cell(ui, page, cell);
-                    },
-                ),
+                ui_done::<Result<Arc<_>, _>>(weak.clone(), gen.guard.clone(), move |ui, result| {
+                    let cell = match result {
+                        Ok(img) => ThumbCell::Loaded(to_slint_image(&img)),
+                        Err(e) => {
+                            tracing::warn!(page, error = %e, "thumbnail generation failed");
+                            ThumbCell::Failed
+                        }
+                    };
+                    marshal_cell(ui, page, cell);
+                }),
             );
         }
     }
@@ -170,7 +164,7 @@ impl ThumbnailController {
         ui.set_thumbnails(ModelRc::from(model.clone()));
         let inner = Rc::new(Inner {
             model,
-            epoch: Arc::new(AtomicUsize::new(0)),
+            epochs: EpochCounter::new(),
             backend,
             current: RefCell::new(None),
         });
@@ -198,7 +192,7 @@ impl ThumbnailController {
 
     /// Drop every row and advance the epoch so late thumbnails are ignored.
     pub fn clear(&self) {
-        self.inner.epoch.fetch_add(1, Relaxed);
+        self.inner.epochs.advance();
         *self.inner.current.borrow_mut() = None;
         self.inner.model.set_vec(Vec::new());
     }
@@ -214,11 +208,11 @@ impl ThumbnailController {
             self.clear();
             return;
         };
-        let epoch = self.inner.epoch.fetch_add(1, Relaxed) + 1;
+        let guard = self.inner.epochs.advance();
         *self.inner.current.borrow_mut() = Some(StripGen {
             session,
             page_count,
-            epoch,
+            guard,
             requested: HashSet::new(),
         });
 
