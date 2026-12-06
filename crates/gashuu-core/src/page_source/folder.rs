@@ -1,28 +1,17 @@
-use super::entry_policy::{cap_or_reject, has_image_ext, is_macos_metadata, MAX_ENTRY_BYTES};
+use super::entry_policy::{cap_or_reject, MAX_ENTRY_BYTES};
+use super::listing::{ListingBuilder, PageListing};
 use super::{PageEntry, PageSource};
 use crate::error::CoreError;
-use crate::ordering::natural_path_cmp;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
-
-/// Internal pairing of a page's real filesystem path with its display name.
-///
-/// The path is an implementation detail of `FolderSource` (used by `read_bytes`)
-/// and is deliberately NOT part of the public [`PageEntry`], which carries the
-/// name only — archive sources have no path to expose.
-struct FolderEntry {
-    path: PathBuf,
-    name: String,
-}
 
 /// A page source backed by a single directory of image files.
 ///
 /// PR1 walks the top level only (no recursion) and orders pages by natural
 /// filename comparison so `2.png` precedes `10.png`.
 pub struct FolderSource {
-    entries: Vec<FolderEntry>,
-    skipped: usize,
+    entries: PageListing<PathBuf>,
     max_bytes: u64,
 }
 
@@ -41,39 +30,23 @@ impl FolderSource {
     /// Test seam: a small `max` triggers skip+count deterministically without
     /// synthesizing a huge file.
     fn open_with_limit(root: impl AsRef<Path>, max: u64) -> Result<Self, CoreError> {
-        let mut entries: Vec<FolderEntry> = Vec::new();
-        let mut skipped = 0usize;
+        let mut entries = ListingBuilder::new();
         for result in WalkDir::new(root.as_ref()).min_depth(1).max_depth(1) {
             match result {
-                // macOS resource forks (`._x.jpg`) and dotfiles (`.DS_Store`)
-                // carry image extensions but are filesystem metadata, not pages.
-                Ok(e)
-                    if e.file_type().is_file()
-                        && has_image_ext(e.path())
-                        && !is_macos_metadata(e.path()) =>
-                {
-                    match e.metadata() {
-                        Ok(meta) if meta.len() <= max => {
-                            entries.push(FolderEntry {
-                                name: e.file_name().to_string_lossy().into_owned(),
-                                path: e.path().to_path_buf(),
-                            });
-                        }
-                        // Oversized image, or metadata unreadable: count it so the
-                        // UI can surface a warning.
-                        _ => skipped += 1,
-                    }
-                }
-                // Directories and non-image files are expected, not errors.
+                Ok(e) if e.file_type().is_file() => entries.push(
+                    e.path(),
+                    e.file_name().to_string_lossy().into_owned(),
+                    false,
+                    max,
+                    || e.metadata().ok().map(|m| m.len()),
+                    e.path().to_path_buf(),
+                ),
                 Ok(_) => {}
-                // Unreadable entry: record it so the UI can surface a warning.
-                Err(_) => skipped += 1,
+                Err(_) => entries.push_unreadable(),
             }
         }
-        entries.sort_by(|a, b| natural_path_cmp(&a.name, &b.name));
         Ok(Self {
-            entries,
-            skipped,
+            entries: entries.finish(),
             max_bytes: max,
         })
     }
@@ -89,25 +62,20 @@ fn read_file_capped(path: &Path, name: &str, max: u64) -> Result<Vec<u8>, CoreEr
 
 impl PageSource for FolderSource {
     fn list_pages(&self) -> Vec<PageEntry> {
-        self.entries
-            .iter()
-            .map(|e| PageEntry {
-                name: e.name.clone(),
-            })
-            .collect()
+        self.entries.page_entries()
+    }
+
+    fn page_count(&self) -> usize {
+        self.entries.len()
     }
 
     fn read_bytes(&self, index: usize) -> Result<Vec<u8>, CoreError> {
-        let entry = self.entries.get(index).ok_or(CoreError::IndexOutOfRange {
-            index,
-            len: self.entries.len(),
-        })?;
-        read_file_capped(&entry.path, &entry.name, self.max_bytes)
+        let (path, name) = self.entries.get(index)?;
+        read_file_capped(path, name, self.max_bytes)
     }
 
-    /// Number of directory entries that could not be read during `open`.
     fn skipped_count(&self) -> usize {
-        self.skipped
+        self.entries.skipped()
     }
 }
 
@@ -117,6 +85,18 @@ mod folder_source_tests {
     use crate::error::CoreError;
     use std::fs;
     use std::io::Cursor;
+
+    #[test]
+    fn page_count_equals_list_pages_len() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["1.png", "2.png", "3.png", "notes.txt"] {
+            fs::write(dir.path().join(name), []).unwrap();
+        }
+        let source = FolderSource::open(dir.path()).unwrap();
+        let pages = source.list_pages();
+        assert_eq!(pages.len(), 3);
+        assert_eq!(source.page_count(), pages.len());
+    }
 
     /// Write a tiny valid PNG so reads/decodes have real content.
     fn write_png(path: &std::path::Path) {
@@ -326,14 +306,12 @@ mod folder_source_tests {
         }
     }
 
-    /// Pins the load-bearing invariant of the refactor: after the natural-sort,
-    /// `read_bytes(i)` returns the bytes of the file whose `name` sits at position
-    /// `i` in `list_pages()`. WalkDir enumeration order is filesystem-dependent and
+    /// After natural sorting, `read_bytes(i)` must read the file named by
+    /// `list_pages()[i]`. WalkDir enumeration order is filesystem-dependent and
     /// differs from sorted order, so this test uses three files (`"2.png"`,
     /// `"10.png"`, `"1.png"`) whose natural order (`1, 2, 10`) diverges from their
     /// creation order. Each file has DISTINCT dimensions so identical bytes cannot
-    /// mask a path/name pairing bug. Guards against a future list_pages filter or
-    /// reorder that drifts out of sync with the internal `FolderEntry` ordering.
+    /// mask a path/name pairing bug.
     #[test]
     fn read_bytes_matches_list_pages_after_natural_sort() {
         // Write a tiny PNG with a unique pixel dimension for each file so the encoded

@@ -185,6 +185,7 @@ fn cached_page_miss_reads_nothing_then_hits_after_decode_spread() {
     let reads = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&reads);
     let mut source = MockPageSource::new();
+    source.expect_page_count().return_const(1usize);
     source.expect_list_pages().returning(|| {
         vec![PageEntry {
             name: "000.png".into(),
@@ -229,6 +230,7 @@ fn recording_session(h: &Harness) -> (SessionId, Receiver<Option<String>>) {
     let bytes = std::fs::read(path.join("000.png")).unwrap();
     let (tx, rx) = mpsc::channel();
     let mut source = MockPageSource::new();
+    source.expect_page_count().return_const(1usize);
     source.expect_list_pages().returning(|| {
         vec![PageEntry {
             name: "000.png".into(),
@@ -323,6 +325,7 @@ fn thumbnail_respects_max_side_and_persists() {
     let image = h.thumbnail(session);
     assert_eq!((image.width(), image.height()), (2, 1));
     let mut source = MockPageSource::new();
+    source.expect_page_count().return_const(1usize);
     source.expect_list_pages().returning(Vec::new);
     source.expect_read_bytes().never();
     let session = h.mock_session(path, source);

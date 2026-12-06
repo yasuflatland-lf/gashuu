@@ -199,7 +199,7 @@ impl ViewerState {
         let _ = self.install_opened(&OpenedBook {
             session: Self::test_session(),
             id,
-            page_count: PageCount::new(source.list_pages().len()),
+            page_count: PageCount::new(source.page_count()),
             skipped: source.skipped_count(),
             listing_truncated: source.listing_truncated(),
             is_dir: path.is_dir(),

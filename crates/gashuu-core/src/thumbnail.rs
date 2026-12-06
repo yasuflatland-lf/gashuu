@@ -270,7 +270,7 @@ mod tests {
         let src = Arc::new(CountingSource::new(pages));
         let source: Arc<dyn PageSource> = src.clone();
         let fingerprint = cache.fingerprint(&BookId::from_canonical_path(path).unwrap());
-        for i in 0..source.list_pages().len() {
+        for i in 0..source.page_count() {
             let res = generate_one_thumbnail(
                 &source,
                 DEFAULT_THUMB_MAX_SIDE,

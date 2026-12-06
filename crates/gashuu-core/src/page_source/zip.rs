@@ -9,25 +9,14 @@
 //! local module is also named `zip`; an unqualified `zip::` would resolve to
 //! this module, not the crate.
 
-use super::entry_policy::{
-    cap_or_reject, classify_entry, has_image_ext, initial_capacity, EntryClass, MAX_ENTRY_BYTES,
-};
+use super::entry_policy::{cap_or_reject, initial_capacity, MAX_ENTRY_BYTES};
+use super::listing::{ListingBuilder, PageListing};
 #[cfg(not(target_arch = "wasm32"))]
 use super::FileReadAt;
 use super::{PageEntry, PageSource, ReadAt, ReadAtCursor};
 use crate::error::CoreError;
-use crate::ordering::natural_path_cmp;
 use std::path::Path;
 use std::sync::Arc;
-
-/// Metadata for one image page resolved from the archive's central directory.
-struct EntryMeta {
-    /// Index into the archive's central directory for `by_index`.
-    zip_index: usize,
-    /// Safe display name resolved via `enclosed_name` (zip-slip rejected).
-    /// The full path (e.g. `sub/3.png`) orders pages component by component.
-    name: String,
-}
 
 /// A `PageSource` over a ZIP/CBZ archive with a stable, naturally ordered page list.
 ///
@@ -36,8 +25,8 @@ struct EntryMeta {
 // Intentionally does NOT derive `Debug` (tests rely on this; matches `FolderSource`).
 pub struct ZipSource {
     archive: ::zip::ZipArchive<ReadAtCursor>,
-    entries: Vec<EntryMeta>,
-    skipped: usize,
+    /// Page metadata is the central directory index for `by_index`.
+    entries: PageListing<usize>,
 }
 
 impl ZipSource {
@@ -60,44 +49,35 @@ impl ZipSource {
     /// Open an archive, skipping entries whose declared uncompressed size exceeds `max`.
     fn from_read_at_with_limit(src: Arc<dyn ReadAt>, max: u64) -> Result<Self, CoreError> {
         let mut archive = ::zip::ZipArchive::new(ReadAtCursor::new(src))?;
-        let mut entries = Vec::new();
-        let mut skipped = 0usize;
+        let mut entries = ListingBuilder::new();
         for i in 0..archive.len() {
             let entry = match archive.by_index(i) {
                 Ok(e) => e,
                 Err(_) => {
                     // A corrupt central-directory entry shouldn't doom the whole archive;
                     // skip it and surface the count (consistent with the skip policy).
-                    skipped += 1;
+                    entries.push_unreadable();
                     continue;
                 }
             };
             // `enclosed_name` == None => the name escapes the base dir (zip-slip),
             // is absolute, or otherwise unsafe to materialize as a path.
             let Some(safe) = entry.enclosed_name() else {
-                if has_image_ext(Path::new(&*String::from_utf8_lossy(entry.name_raw()))) {
-                    // Surface only image-looking malicious entries as skips; a
-                    // stray unsafe non-image (e.g. metadata) is not user-visible.
-                    skipped += 1;
-                }
+                entries.push_unsafe_name(Path::new(&*String::from_utf8_lossy(entry.name_raw())));
                 continue;
             };
-            // Shared page-membership decision: flatten any image at any depth into a page
-            // (CBZs wrap pages in folders); the zip-slip guard + `by_index` stay zip-specific.
-            match classify_entry(&safe, entry.is_dir(), entry.size(), max) {
-                EntryClass::Page => entries.push(EntryMeta {
-                    zip_index: i,
-                    name: safe.to_string_lossy().into_owned(),
-                }),
-                EntryClass::Skip => skipped += 1,
-                EntryClass::Ignore => {}
-            }
+            entries.push(
+                &safe,
+                safe.to_string_lossy().into_owned(),
+                entry.is_dir(),
+                max,
+                || Some(entry.size()),
+                i,
+            );
         }
-        entries.sort_by(|a, b| natural_path_cmp(&a.name, &b.name));
         Ok(Self {
             archive,
-            entries,
-            skipped,
+            entries: entries.finish(),
         })
     }
 
@@ -105,32 +85,26 @@ impl ZipSource {
     /// bytes regardless of the entry's declared size (defends against a header
     /// that lies about its size).
     fn read_entry(&self, index: usize, max: u64) -> Result<Vec<u8>, CoreError> {
-        let meta = self.entries.get(index).ok_or(CoreError::IndexOutOfRange {
-            index,
-            len: self.entries.len(),
-        })?;
+        let (&zip_index, name) = self.entries.get(index)?;
         let mut archive = self.archive.clone();
-        let entry = archive.by_index(meta.zip_index)?;
+        let entry = archive.by_index(zip_index)?;
         // Pre-size from a BOUNDED hint, never from the entry's declared size: a hostile
         // header can claim MAX_ENTRY_BYTES from a KB-sized file and, under rayon prefetch
         // (radius <= 5 => up to 11 concurrent reads), turn that into GiBs of transient
         // allocation. `cap_or_reject`'s `take(max + 1)` + length check is the real cap;
         // the Vec grows with the bytes actually read.
         let capacity_hint = initial_capacity(entry.size());
-        cap_or_reject(entry, &meta.name, max, capacity_hint)
+        cap_or_reject(entry, name, max, capacity_hint)
     }
 }
 
 impl PageSource for ZipSource {
     fn list_pages(&self) -> Vec<PageEntry> {
-        self.entries
-            .iter()
-            .map(|m| PageEntry {
-                // ZIP entries have no filesystem path; the flattened entry name is
-                // the page's identity. Bytes are retrieved via `read_bytes(index)`.
-                name: m.name.clone(),
-            })
-            .collect()
+        self.entries.page_entries()
+    }
+
+    fn page_count(&self) -> usize {
+        self.entries.len()
     }
 
     fn read_bytes(&self, index: usize) -> Result<Vec<u8>, CoreError> {
@@ -138,13 +112,14 @@ impl PageSource for ZipSource {
     }
 
     fn skipped_count(&self) -> usize {
-        self.skipped
+        self.entries.skipped()
     }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    use crate::ordering::natural_path_cmp;
     use crate::page_source::entry_policy::INITIAL_READ_CAPACITY;
     use std::io::{Cursor, Write};
     use tempfile::NamedTempFile;
@@ -182,6 +157,19 @@ mod tests {
         src.list_pages().into_iter().map(|p| p.name).collect()
     }
 
+    #[test]
+    fn page_count_equals_list_pages_len() {
+        let cbz = write_cbz(&[
+            ("10.png", tiny_png()),
+            ("2.png", tiny_png()),
+            ("notes.txt", Vec::new()),
+        ]);
+        let source = ZipSource::open(cbz.path()).unwrap();
+        let pages = source.list_pages();
+        assert_eq!(pages.len(), 2);
+        assert_eq!(source.page_count(), pages.len());
+    }
+
     /// Test helper: open an archive indexing EVERY non-dir, in-bounds entry
     /// regardless of extension, so size-boundary tests can use plain `.bin`
     /// fixtures with exact byte counts (Stored compression). Mirrors
@@ -189,7 +177,7 @@ mod tests {
     fn open_all_entries(path: &Path) -> ZipSource {
         let cursor = ReadAtCursor::new(Arc::new(FileReadAt::open(path).unwrap()));
         let mut archive = ::zip::ZipArchive::new(cursor).unwrap();
-        let mut entries = Vec::new();
+        let mut entries = ListingBuilder::new();
         for i in 0..archive.len() {
             let entry = archive.by_index(i).unwrap();
             let Some(safe) = entry.enclosed_name() else {
@@ -198,16 +186,11 @@ mod tests {
             if entry.is_dir() {
                 continue;
             }
-            entries.push(EntryMeta {
-                zip_index: i,
-                name: safe.to_string_lossy().into_owned(),
-            });
+            entries.push_any(safe.to_string_lossy().into_owned(), i);
         }
-        entries.sort_by(|a, b| natural_path_cmp(&a.name, &b.name));
         ZipSource {
             archive,
-            entries,
-            skipped: 0,
+            entries: entries.finish(),
         }
     }
 

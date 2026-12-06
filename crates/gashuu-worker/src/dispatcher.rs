@@ -271,7 +271,7 @@ impl Dispatcher {
         let source = ArchiveLoader::open_read_at(name, reader.clone()).map_err(WireError::from)?;
         let meta = OpenedMeta {
             id,
-            page_count: source.list_pages().len() as u32,
+            page_count: source.page_count() as u32,
             skipped: source.skipped_count() as u32,
             listing_truncated: source.listing_truncated(),
         };

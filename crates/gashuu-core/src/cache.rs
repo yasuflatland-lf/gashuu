@@ -358,7 +358,7 @@ impl ImageCache {
     /// prefetch candidates within `config.radius()` pages of the current page.
     /// Across all prefetch requests, at most `config.radius()` pages are reserved.
     pub fn new(source: Arc<dyn PageSource>, config: CacheConfig) -> Self {
-        let len = source.list_pages().len();
+        let len = source.page_count();
         let cap = NonZeroUsize::new(config.capacity()).unwrap();
         Self {
             inner: Arc::new(Inner {

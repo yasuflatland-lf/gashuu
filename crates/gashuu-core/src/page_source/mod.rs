@@ -1,5 +1,6 @@
 mod entry_policy;
 mod folder;
+mod listing;
 #[cfg(feature = "rar")]
 mod rar;
 mod read_at;
@@ -26,8 +27,8 @@ pub struct PageEntry {
 /// An ordered collection of image pages with raw byte access by index.
 ///
 /// Implementations must keep the page list stable for the lifetime of the
-/// instance (`ViewerState` caches `list_pages().len()`), and `read_bytes(index)`
-/// must return [`CoreError::IndexOutOfRange`] when `index >= list_pages().len()`.
+/// instance, and `read_bytes(index)` must return [`CoreError::IndexOutOfRange`]
+/// when `index >= page_count()`.
 ///
 /// The `Send + Sync` bound lets `ImageCache` share the source as `Arc<dyn PageSource>`
 /// with rayon worker threads during background prefetch. `read_bytes` may therefore
@@ -37,6 +38,11 @@ pub struct PageEntry {
 pub trait PageSource: Send + Sync {
     /// All pages in display order.
     fn list_pages(&self) -> Vec<PageEntry>;
+    /// Number of pages, equal to the length of the list returned by `list_pages`.
+    /// Sources override this to avoid allocating the name list.
+    fn page_count(&self) -> usize {
+        self.list_pages().len()
+    }
     /// Read the raw, still-encoded bytes of the page at `index`.
     fn read_bytes(&self, index: usize) -> Result<Vec<u8>, CoreError>;
     /// Entries silently dropped during `open`. Implementations increment this

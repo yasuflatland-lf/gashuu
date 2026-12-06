@@ -66,7 +66,7 @@ pub struct OpenedSource {
 impl OpenedSource {
     pub(crate) fn new(source: Arc<dyn PageSource>, label: impl Display) -> Result<Self, CoreError> {
         let page_count =
-            PageCount::new(source.list_pages().len()).ok_or_else(|| CoreError::EmptyBook {
+            PageCount::new(source.page_count()).ok_or_else(|| CoreError::EmptyBook {
                 label: label.to_string(),
             })?;
         Ok(Self { source, page_count })
@@ -96,6 +96,7 @@ impl OpenedSource {
 /// Opening RAR requires the `rar` feature. Without it, either detection path returns [`CoreError::FormatDisabled`].
 ///
 /// [`ArchiveLoader::detect_kind`] detects an archive format from a name and leading bytes.
+/// [`ArchiveLoader::detect_kind_by_content`] detects an archive format from leading bytes alone.
 /// [`ArchiveLoader::open_read_at`] and [`ArchiveLoader::probe_page_count_read_at`] accept
 /// a ZIP byte source through [`ReadAt`].
 pub struct ArchiveLoader;
@@ -169,6 +170,11 @@ impl ArchiveLoader {
     /// then by the magic bytes in `head`.
     pub fn detect_kind(name: &str, head: &[u8]) -> Option<ArchiveKind> {
         kind_from_name(name).or_else(|| kind_from_magic(head))
+    }
+
+    /// Detect an archive format from its leading bytes only, ignoring any name.
+    pub fn detect_kind_by_content(head: &[u8]) -> Option<ArchiveKind> {
+        kind_from_magic(head)
     }
 
     /// Open a ZIP page source from positional bytes, using `name` for detection and errors.

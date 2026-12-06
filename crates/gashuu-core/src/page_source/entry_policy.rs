@@ -11,7 +11,7 @@
 //! `crate::ordering::natural_path_cmp`.
 
 use crate::error::CoreError;
-use std::io::Read;
+use std::{io::Read, path::Path};
 
 /// Image extensions recognized (case-insensitive).
 pub(crate) const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "avif"];
@@ -72,9 +72,7 @@ pub(crate) fn is_macos_metadata(path: &std::path::Path) -> bool {
     starts_with_dot || in_macosx
 }
 
-/// The listing decision for one archive entry, shared by `ZipSource` and
-/// `RarSource` so "what counts as a page vs. a skip vs. expected noise" is
-/// single-owned rather than open-coded (and drifting) in each source.
+/// The listing decision for one entry, shared by all page sources.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EntryClass {
     /// A real image page within the size ceiling: index it.
@@ -86,22 +84,26 @@ pub(crate) enum EntryClass {
     Ignore,
 }
 
-/// Classify one archive entry from its safe (`enclosed_name`-resolved) `name`,
-/// whether it `is_dir`, and its `declared_size` against `max`. Centralizes the
-/// page-membership rule both archive sources share: directories, non-image
-/// extensions, and macOS metadata (`__MACOSX/...`, dotfiles, AppleDouble
-/// `._x.jpg` resource forks) are [`EntryClass::Ignore`]d as expected noise; an
-/// image whose declared size exceeds `max` is an [`EntryClass::Skip`] (counted);
-/// everything else is an [`EntryClass::Page`]. The membership check precedes the
-/// size check, so an oversized NON-image is `Ignore`, never a `Skip`. The
-/// format-specific zip-slip guard and header iteration stay in each source.
+/// Whether an entry is a page candidate: not a directory, an image
+/// extension, and not macOS metadata. Only candidates are size-checked.
+pub(crate) fn is_page_candidate(name: &Path, is_dir: bool) -> bool {
+    !is_dir && has_image_ext(name) && !is_macos_metadata(name)
+}
+
+/// Classify one entry from its validated `name`, whether it `is_dir`, and its
+/// `declared_size` against `max`. A non-candidate (see [`is_page_candidate`])
+/// is [`EntryClass::Ignore`]d as expected noise; an image whose declared size
+/// exceeds `max` is an [`EntryClass::Skip`] (counted); everything else is an
+/// [`EntryClass::Page`]. The membership check precedes the size check, so an
+/// oversized NON-image is `Ignore`, never a `Skip`. The format-specific
+/// zip-slip guard and entry enumeration stay in each source.
 pub(crate) fn classify_entry(
-    name: &std::path::Path,
+    name: &Path,
     is_dir: bool,
     declared_size: u64,
     max: u64,
 ) -> EntryClass {
-    if is_dir || !has_image_ext(name) || is_macos_metadata(name) {
+    if !is_page_candidate(name, is_dir) {
         return EntryClass::Ignore;
     }
     if declared_size > max {

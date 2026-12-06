@@ -21,25 +21,11 @@
 //! The external `unrar` crate is referenced as `::unrar::` throughout for
 //! clarity even though the local module name (`rar`) does not collide with it.
 
-use super::entry_policy::{
-    classify_entry, enclosed_name, has_image_ext, reject_over_actual, EntryClass, MAX_ENTRY_BYTES,
-};
+use super::entry_policy::{enclosed_name, reject_over_actual, MAX_ENTRY_BYTES};
+use super::listing::{ListingBuilder, PageListing};
 use super::{PageEntry, PageSource};
 use crate::error::CoreError;
-use crate::ordering::natural_path_cmp;
 use std::path::{Path, PathBuf};
-
-/// Metadata for one image page resolved from the archive's sequential header
-/// stream during the listing pass.
-struct EntryMeta {
-    /// 0-based position in the archive's FULL sequential header stream (counts
-    /// directories and non-image entries too), so a read can `skip()` exactly
-    /// that many headers to reach this entry.
-    seq_index: usize,
-    /// Safe display name resolved via `enclosed_name` (zip-slip rejected).
-    /// The full path (e.g. `sub/3.png`) orders pages component by component.
-    name: String,
-}
 
 /// A `PageSource` over a RAR/CBR file: scanned once at `open` to build a stable,
 /// naturally ordered list of image entries; each read re-opens the archive and
@@ -48,8 +34,8 @@ struct EntryMeta {
 // `Arc<dyn PageSource>` is not `Debug` either).
 pub struct RarSource {
     path: PathBuf,
-    entries: Vec<EntryMeta>,
-    skipped: usize,
+    /// Page metadata is the position in the full sequential header stream.
+    entries: PageListing<usize>,
     /// Whether an error cut the non-resumable listing iterator short.
     truncated: bool,
 }
@@ -68,8 +54,7 @@ impl RarSource {
     fn open_with_limit(path: impl AsRef<Path>, max: u64) -> Result<Self, CoreError> {
         let path = path.as_ref().to_path_buf();
         let archive = ::unrar::Archive::new(&path).open_for_listing()?;
-        let mut entries = Vec::new();
-        let mut skipped = 0usize;
+        let mut entries = ListingBuilder::new();
         let mut truncated = false;
         for (seq_index, header) in archive.enumerate() {
             let header = match header {
@@ -88,29 +73,21 @@ impl RarSource {
             // `enclosed_name` == None => the name escapes the base dir (zip-slip),
             // is absolute, or otherwise unsafe to materialize as a path.
             let Some(safe) = enclosed_name(&header.filename) else {
-                if has_image_ext(&header.filename) {
-                    // Surface only image-looking malicious entries as skips; a
-                    // stray unsafe non-image is expected noise, not user-visible.
-                    skipped += 1;
-                }
+                entries.push_unsafe_name(&header.filename);
                 continue;
             };
-            // Shared page-membership decision: flatten any image at any depth into a page
-            // (CBRs wrap pages in folders); the dir check stays ahead so it isn't miscounted.
-            match classify_entry(&safe, header.is_directory(), header.unpacked_size, max) {
-                EntryClass::Page => entries.push(EntryMeta {
-                    seq_index,
-                    name: safe.to_string_lossy().into_owned(),
-                }),
-                EntryClass::Skip => skipped += 1,
-                EntryClass::Ignore => {}
-            }
+            entries.push(
+                &safe,
+                safe.to_string_lossy().into_owned(),
+                false,
+                max,
+                || Some(header.unpacked_size),
+                seq_index,
+            );
         }
-        entries.sort_by(|a, b| natural_path_cmp(&a.name, &b.name));
         Ok(Self {
             path,
-            entries,
-            skipped,
+            entries: entries.finish(),
             truncated,
         })
     }
@@ -129,10 +106,7 @@ impl RarSource {
     /// it adds a hot-path write and second read, temp-file lifecycle handling,
     /// and `extract_to` can panic on a nul character in the destination path.
     fn read_entry(&self, index: usize, max: u64) -> Result<Vec<u8>, CoreError> {
-        let meta = self.entries.get(index).ok_or(CoreError::IndexOutOfRange {
-            index,
-            len: self.entries.len(),
-        })?;
+        let (&seq_index, name) = self.entries.get(index)?;
         // Re-open the archive in processing mode and walk forward to the target
         // entry's sequential position (RAR has no random access — see module doc).
         let mut archive = ::unrar::Archive::new(&self.path).open_for_processing()?;
@@ -145,21 +119,21 @@ impl RarSource {
                     label: self.path.display().to_string(),
                 });
             };
-            if seq == meta.seq_index {
+            if seq == seq_index {
                 // Postcondition guard: the reached entry's safe name MUST match the name
                 // recorded for this `seq_index`; a desync would silently return wrong bytes.
                 debug_assert_eq!(
                     enclosed_name(&cursor.entry().filename)
                         .map(|p| p.to_string_lossy().into_owned())
                         .as_deref(),
-                    Some(meta.name.as_str()),
+                    Some(name),
                     "seq_index desynchronized between listing and processing passes",
                 );
                 // Re-validate the declared `unpacked_size` against `max` in case the entry
                 // changed between passes (see read_entry doc — NOT a streaming `take` cap).
                 if cursor.entry().unpacked_size > max {
                     return Err(CoreError::EntryTooLarge {
-                        name: meta.name.clone(),
+                        name: name.to_owned(),
                         max,
                     });
                 }
@@ -167,7 +141,7 @@ impl RarSource {
                 // THIRD TIER: `unpacked_size` above was only the DECLARED size; verify the
                 // bytes we actually got against `max` before this buffer leaves the function.
                 let (data, _rest) = cursor.read()?;
-                return reject_over_actual(data, &meta.name, max);
+                return reject_over_actual(data, name, max);
             }
             archive = cursor.skip()?;
             seq += 1;
@@ -177,14 +151,11 @@ impl RarSource {
 
 impl PageSource for RarSource {
     fn list_pages(&self) -> Vec<PageEntry> {
-        self.entries
-            .iter()
-            .map(|m| PageEntry {
-                // RAR entries have no filesystem path; the flattened entry name is
-                // the page's identity. Bytes are retrieved via `read_bytes(index)`.
-                name: m.name.clone(),
-            })
-            .collect()
+        self.entries.page_entries()
+    }
+
+    fn page_count(&self) -> usize {
+        self.entries.len()
     }
 
     fn read_bytes(&self, index: usize) -> Result<Vec<u8>, CoreError> {
@@ -192,7 +163,7 @@ impl PageSource for RarSource {
     }
 
     fn skipped_count(&self) -> usize {
-        self.skipped
+        self.entries.skipped()
     }
 
     fn listing_truncated(&self) -> bool {
@@ -203,6 +174,7 @@ impl PageSource for RarSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ordering::natural_path_cmp;
     use crate::test_fixtures::{
         write_cbr, CORRUPT_TRAILING_CBR_B64, HOSTILE_CBR_B64, MACOS_METADATA_CBR_B64,
         SAMPLE_CBR_B64,
@@ -211,6 +183,15 @@ mod tests {
 
     fn names(src: &RarSource) -> Vec<String> {
         src.list_pages().into_iter().map(|p| p.name).collect()
+    }
+
+    #[test]
+    fn page_count_equals_list_pages_len() {
+        let cbr = write_cbr(SAMPLE_CBR_B64);
+        let source = RarSource::open(cbr.path()).unwrap();
+        let pages = source.list_pages();
+        assert_eq!(pages.len(), 4);
+        assert_eq!(source.page_count(), pages.len());
     }
 
     /// Fixture A: image pages are listed flattened (nested `sub/3.png` kept) in
