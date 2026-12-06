@@ -406,19 +406,6 @@ mod tests {
         assert!(!req.contains(&3) && !req.contains(&4));
     }
 
-    fn item(page: i32, loaded: bool, failed: bool) -> ThumbnailItem {
-        ThumbnailItem {
-            image: slint::Image::default(),
-            page,
-            loaded,
-            failed,
-        }
-    }
-
-    fn model(items: Vec<ThumbnailItem>) -> ModelRc<ThumbnailItem> {
-        ModelRc::new(VecModel::from(items))
-    }
-
     #[test]
     fn thumbnail_slot_at_covers_all_flag_combinations_and_missing_rows() {
         let pixels = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(1, 1);
@@ -431,10 +418,14 @@ mod tests {
             (0, true, true, (true, false, &image)),
             (5, true, false, (false, false, &blank)),
         ] {
-            let mut thumbnail = item(0, loaded, failed);
-            thumbnail.image = image.clone();
-            let (image, loaded, failed) =
-                thumbnail_slot_at(&model(vec![thumbnail]), page).into_parts();
+            let thumbnail = ThumbnailItem {
+                image: image.clone(),
+                page: 0,
+                loaded,
+                failed,
+            };
+            let model = ModelRc::new(VecModel::from(vec![thumbnail]));
+            let (image, loaded, failed) = thumbnail_slot_at(&model, page).into_parts();
             assert_eq!((loaded, failed, &image), expected);
         }
     }

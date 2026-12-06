@@ -118,7 +118,7 @@ mod tests {
     use super::*;
     use crate::cover_loader::test_window;
     use crate::ui_marshal::EpochCounter;
-    use slint::{ComponentHandle, Model, SharedPixelBuffer};
+    use slint::{ComponentHandle, SharedPixelBuffer};
 
     fn slots() -> [ImageSlot; 3] {
         [

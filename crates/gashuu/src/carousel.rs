@@ -16,10 +16,10 @@ use slint::{ModelRc, VecModel};
 use std::rc::Rc;
 
 /// Adapt a pure `CarouselData` row into the Slint `CarouselItem` the carousel
-/// renders. Runs on the UI thread (it builds a `slint::Image`). The cover field
-/// starts as a placeholder (`slint::Image::default()`); `CoverController` fills
-/// it in asynchronously via `invoke_from_event_loop` (hit and miss both stream
-/// in from background workers — a cache hit just arrives sooner).
+/// renders. Runs on the UI thread (it builds a `slint::Image`). The cover starts
+/// in the `ImageSlot::Loading` state; `CoverController` fills it in
+/// asynchronously via `invoke_from_event_loop` (hit and miss both stream in from
+/// background workers — a cache hit just arrives sooner).
 fn to_carousel_item(data: &CarouselData) -> CarouselItem {
     let (cover, cover_loaded, cover_failed) = ImageSlot::Loading.into_parts();
     CarouselItem {
