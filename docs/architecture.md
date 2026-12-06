@@ -1078,10 +1078,10 @@ Message-ID naming convention: [conventions.md](conventions.md), "Fluent catalog 
 
 The Slint-free `parse_page_jump(input: &str, total: PageCount) -> Option<usize>` in
 `page_jump.rs` converts a one-based page number to a zero-based index. It trims surrounding
-whitespace and accepts ASCII and full-width digits, optionally preceded by an ASCII plus sign.
-Empty or malformed input returns `None`. Zero selects the first page. Numbers past the end,
-including decimal overflow, select the last page. `PageCount` guarantees a nonempty book.
-The viewer wires the parsed index through
+whitespace and accepts only ASCII or full-width digits, including mixed widths.
+Empty input, any sign, or any other non-digit after trimming gives `None`. Zero selects the
+first page. Numbers past the end, including decimal overflow, select the last page.
+`PageCount` guarantees a nonempty book. The viewer wires the parsed index through
 `ViewerState::jump_to` (same "did it move → caller refreshes" convention as the scrubber).
 
 ### handlers
