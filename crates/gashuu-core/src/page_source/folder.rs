@@ -306,14 +306,12 @@ mod folder_source_tests {
         }
     }
 
-    /// Pins the load-bearing invariant of the refactor: after the natural-sort,
-    /// `read_bytes(i)` returns the bytes of the file whose `name` sits at position
-    /// `i` in `list_pages()`. WalkDir enumeration order is filesystem-dependent and
+    /// After natural sorting, `read_bytes(i)` must read the file named by
+    /// `list_pages()[i]`. WalkDir enumeration order is filesystem-dependent and
     /// differs from sorted order, so this test uses three files (`"2.png"`,
     /// `"10.png"`, `"1.png"`) whose natural order (`1, 2, 10`) diverges from their
     /// creation order. Each file has DISTINCT dimensions so identical bytes cannot
-    /// mask a path/name pairing bug. Guards against a future list_pages filter or
-    /// reorder that drifts out of sync with the internal `FolderEntry` ordering.
+    /// mask a path/name pairing bug.
     #[test]
     fn read_bytes_matches_list_pages_after_natural_sort() {
         // Write a tiny PNG with a unique pixel dimension for each file so the encoded
