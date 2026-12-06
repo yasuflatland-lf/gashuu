@@ -1070,11 +1070,8 @@ mod props {
                 }
                 Op::Resume(i, page) => {
                     let changed = self.book(&ids[i]).is_some_and(|book| {
-                        let old = book.recorded;
-                        if page != book.displayed() {
-                            book.recorded = page;
-                        }
-                        book.recorded != old
+                        page != book.displayed()
+                            && std::mem::replace(&mut book.recorded, page) != page
                     });
                     assert_eq!(lib.set_resume_page(&ids[i], page), changed);
                 }
@@ -1142,9 +1139,7 @@ mod props {
 
             prop_assert_eq!(lib.to_json().unwrap(), updated);
         }
-    }
 
-    proptest! {
         /// Each operation reports its effect and leaves the sorted shelf, progress and bookmark equal to the model.
         #[test]
         fn prop_library_matches_reference_model(ops in operations()) {

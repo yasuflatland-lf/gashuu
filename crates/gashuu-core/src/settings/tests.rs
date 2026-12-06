@@ -518,6 +518,11 @@ fn old_settings_with_key_bindings_still_load() {
 mod props {
     use super::*;
 
+    /// The raw cache fields a settings value stores.
+    fn cache_fields(settings: &Settings) -> (usize, usize) {
+        (settings.cache_capacity, settings.prefetch_radius)
+    }
+
     proptest! {
         /// Tracking retains the most recently pushed distinct paths in order, up to the history limit.
         #[test]
@@ -541,19 +546,20 @@ mod props {
         #[test]
         fn prop_cache_fields_load_and_set_through_cache_config(cap in 0usize..300, radius in 0usize..30) {
             let expected = CacheConfig::new(cap, radius);
+            let expected_fields = (expected.capacity(), expected.radius());
             for version in [0, SETTINGS_VERSION] {
                 let json = serde_json::json!({"version": version, "cache_size": cap, "preload_pages": radius});
                 let loaded = Settings::from_json(&json.to_string()).unwrap();
                 prop_assert_eq!(loaded.cache_config(), expected);
-                prop_assert_eq!((loaded.cache_capacity, loaded.prefetch_radius), (expected.capacity(), expected.radius()));
+                prop_assert_eq!(cache_fields(&loaded), expected_fields);
             }
             // Each setter also validates the other field, even in a hand-built settings value.
             let mut settings = Settings { prefetch_radius: radius, ..Settings::default() };
             prop_assert_eq!(settings.set_cache_capacity(cap), expected);
-            prop_assert_eq!((settings.cache_capacity, settings.prefetch_radius), (expected.capacity(), expected.radius()));
+            prop_assert_eq!(cache_fields(&settings), expected_fields);
             settings = Settings { cache_capacity: cap, ..Settings::default() };
             prop_assert_eq!(settings.set_prefetch_radius(radius), expected);
-            prop_assert_eq!((settings.cache_capacity, settings.prefetch_radius), (expected.capacity(), expected.radius()));
+            prop_assert_eq!(cache_fields(&settings), expected_fields);
             prop_assert_eq!(settings.cache_config(), expected);
             prop_assert_eq!(Settings::from_json(&settings.to_json().unwrap()).unwrap(), settings);
         }
@@ -567,7 +573,7 @@ mod props {
             let once = normalized.clone();
             normalized.normalize();
             prop_assert_eq!(&normalized, &once);
-            prop_assert_eq!((normalized.cache_capacity, normalized.prefetch_radius), (expected.capacity(), expected.radius()));
+            prop_assert_eq!(cache_fields(&normalized), (expected.capacity(), expected.radius()));
             let kept = raw.recent_sources.len().min(MAX_RECENT_SOURCES);
             prop_assert_eq!(normalized.recent_sources(), &raw.recent_sources[..kept]);
             raw.version = version;
