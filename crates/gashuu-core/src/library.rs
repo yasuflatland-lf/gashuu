@@ -220,6 +220,7 @@ pub struct OpenRegistration {
 }
 
 impl Library {
+    /// Build a library from raw parts as read from disk, without normalizing them.
     pub(crate) fn from_parts(books: Vec<Book>, last_opened: Option<BookId>) -> Self {
         Self { books, last_opened }
     }

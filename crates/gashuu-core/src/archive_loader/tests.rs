@@ -129,6 +129,14 @@ fn tiny_zip_bytes() -> Vec<u8> {
     buf
 }
 
+/// Raw bytes of the shared CBR fixture, for tests that write it under several names.
+fn sample_cbr_bytes() -> Vec<u8> {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD
+        .decode(SAMPLE_CBR_B64)
+        .expect("fixture base64 must decode")
+}
+
 #[test]
 fn accepted_fd02_zip_with_only_a_zip_slip_image_is_empty_book() {
     let file = tempfile::Builder::new().suffix(".cbz").tempfile().unwrap();
@@ -209,9 +217,14 @@ fn archive_kind_wire_round_trip() {
 
 #[test]
 fn detect_kind_table() {
-    let cases: [(&str, &[u8], Option<ArchiveKind>); 7] = [
+    let cases: [(&str, &[u8], Option<ArchiveKind>); 12] = [
         ("a.cbz", b"", Some(ArchiveKind::Zip)),
         ("A.CBR", b"", Some(ArchiveKind::Rar)),
+        ("x.cbr", b"", Some(ArchiveKind::Rar)),
+        ("x.rar", b"", Some(ArchiveKind::Rar)),
+        ("x.zip", b"", Some(ArchiveKind::Zip)),
+        ("x.txt", b"", None),
+        ("noext", b"", None),
         ("x.txt", b"PK\x03\x04", Some(ArchiveKind::Zip)),
         ("x", b"Rar!\x1A\x07\x00", Some(ArchiveKind::Rar)),
         ("x", b"PK", None),
@@ -269,41 +282,6 @@ fn probe_page_count_read_at_empty_zip_is_empty_book_with_name_label() {
 }
 
 #[test]
-fn kind_from_name_cbr_lowercase_is_rar() {
-    assert_eq!(kind_from_name("x.cbr"), Some(Kind::Rar));
-}
-
-#[test]
-fn kind_from_name_rar_lowercase_is_rar() {
-    assert_eq!(kind_from_name("x.rar"), Some(Kind::Rar));
-}
-
-#[test]
-fn kind_from_name_cbr_uppercase_is_rar() {
-    assert_eq!(kind_from_name("x.CBR"), Some(Kind::Rar));
-}
-
-#[test]
-fn kind_from_name_cbz_lowercase_is_zip() {
-    assert_eq!(kind_from_name("x.cbz"), Some(Kind::Zip));
-}
-
-#[test]
-fn kind_from_name_zip_lowercase_is_zip() {
-    assert_eq!(kind_from_name("x.zip"), Some(Kind::Zip));
-}
-
-#[test]
-fn kind_from_name_txt_is_none() {
-    assert_eq!(kind_from_name("x.txt"), None);
-}
-
-#[test]
-fn kind_from_name_no_extension_is_none() {
-    assert_eq!(kind_from_name("noext"), None);
-}
-
-#[test]
 fn detect_reads_magic_for_unknown_extensions() {
     for (head, expected) in [
         (RAR_MAGIC, Some(Kind::Rar)),
@@ -340,197 +318,91 @@ fn empty_directory_returns_folder_source_with_no_pages() {
 }
 
 #[test]
-fn cbz_extension_opens_zip_source() {
-    let mut f = tempfile::Builder::new()
-        .suffix(".cbz")
-        .tempfile()
-        .expect("tempfile");
-    f.write_all(&tiny_zip_bytes()).expect("write cbz");
-    f.flush().expect("flush");
-
-    let source = open(f.path()).expect("open .cbz");
-    assert!(
-        !source.list_pages().is_empty(),
-        "ZipSource should list page.png"
-    );
+fn open_routes_by_extension_then_magic() {
+    let dir = tempfile::tempdir().unwrap();
+    let zip = tiny_zip_bytes();
+    #[cfg(feature = "rar")]
+    let rar = sample_cbr_bytes();
+    let mut eocd = [0; 22];
+    eocd[..4].copy_from_slice(b"PK\x05\x06");
+    for (name, bytes, expected) in [
+        ("a.cbz", zip.as_slice(), Some((Kind::Zip, 1))),
+        ("a.zip", &zip, Some((Kind::Zip, 1))),
+        ("A.CBZ", &zip, Some((Kind::Zip, 1))),
+        ("noext", &zip, Some((Kind::Zip, 1))),
+        ("spoof.txt", &zip, Some((Kind::Zip, 1))),
+        ("eocd_only_zip", &eocd, Some((Kind::Zip, 0))),
+        #[cfg(feature = "rar")]
+        ("a.cbr", &rar, Some((Kind::Rar, 4))),
+        #[cfg(feature = "rar")]
+        ("a.rar", &rar, Some((Kind::Rar, 4))),
+        #[cfg(feature = "rar")]
+        ("A.CBR", &rar, Some((Kind::Rar, 4))),
+        #[cfg(feature = "rar")]
+        ("spoof.txt", &rar, Some((Kind::Rar, 4))),
+        ("a.txt", b"plain text", None),
+        ("noext", b"RIFF\0\0\0\0AVI ", None),
+        ("x.bin", b"PK", None),
+    ] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let result = open(path).map(|source| source.list_pages().len());
+        assert_eq!(
+            ArchiveLoader::detect_kind(name, bytes),
+            expected.map(|(kind, _)| kind),
+            "{name}"
+        );
+        match expected {
+            Some((_, pages)) => assert_eq!(
+                result.unwrap_or_else(|e| panic!("{name}: {e}")),
+                pages,
+                "{name}"
+            ),
+            None => assert!(
+                matches!(result, Err(CoreError::UnsupportedFormat { .. })),
+                "{name}: {result:?}"
+            ),
+        }
+    }
 }
 
 #[test]
-fn zip_extension_opens_zip_source() {
-    let mut f = tempfile::Builder::new()
-        .suffix(".zip")
-        .tempfile()
-        .expect("tempfile");
-    f.write_all(&tiny_zip_bytes()).expect("write zip");
-    f.flush().expect("flush");
+fn allow_rar_false_blocks_only_rar() {
+    let dir = tempfile::tempdir().unwrap();
+    let rar = sample_cbr_bytes();
+    for name in ["a.rar", "a.cbr", "spoof.bin"] {
+        std::fs::write(dir.path().join(name), &rar).unwrap();
+    }
+    std::fs::write(dir.path().join("a.cbz"), tiny_zip_bytes()).unwrap();
+    let folder = dir.path().join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("cover.png"), tiny_png()).unwrap();
 
-    let source = open(f.path()).expect("open .zip");
-    assert!(
-        !source.list_pages().is_empty(),
-        "ZipSource should list page.png"
-    );
-}
-
-#[test]
-fn cbz_extension_case_insensitive() {
-    let mut f = tempfile::Builder::new()
-        .suffix(".CBZ")
-        .tempfile()
-        .expect("tempfile");
-    f.write_all(&tiny_zip_bytes()).expect("write CBZ");
-    f.flush().expect("flush");
-
-    let source = open(f.path()).expect("open .CBZ");
-    assert!(!source.list_pages().is_empty());
-}
-
-#[test]
-fn no_extension_zip_magic_opens_zip_source() {
-    // Write real ZIP bytes to a file with no extension.
-    let mut f = tempfile::Builder::new()
-        .prefix("manga_no_ext_")
-        .tempfile()
-        .expect("tempfile");
-    f.write_all(&tiny_zip_bytes()).expect("write zip bytes");
-    f.flush().expect("flush");
-
-    let source = open(f.path()).expect("open no-ext zip by magic");
-    assert!(
-        !source.list_pages().is_empty(),
-        "magic-byte fallback should yield ZipSource pages"
-    );
-}
-
-#[test]
-fn spoofed_txt_extension_with_zip_magic_opens_zip_source() {
-    // A file named *.txt whose contents are a real ZIP should still open.
-    let mut f = tempfile::Builder::new()
-        .suffix(".txt")
-        .tempfile()
-        .expect("tempfile");
-    f.write_all(&tiny_zip_bytes()).expect("write zip bytes");
-    f.flush().expect("flush");
-
-    let source = open(f.path()).expect("open .txt with zip magic");
-    assert!(
-        !source.list_pages().is_empty(),
-        "magic-byte fallback should yield ZipSource pages for .txt with PK header"
-    );
-}
-
-#[test]
-fn eocd_magic_no_extension_opens_zip_source_with_empty_pages() {
-    // A bare 22-byte EOCD (starts with PK\x05\x06) with no zip extension must be
-    // detected via magic fallback; `zip` accepts it as a valid empty archive → [].
-    let mut f = tempfile::Builder::new()
-        .prefix("eocd_only_")
-        .tempfile()
-        .expect("tempfile");
-    // 22-byte minimal EOCD: signature (4) + 18 zero bytes
-    let mut eocd = [0u8; 22];
-    eocd[0..4].copy_from_slice(b"PK\x05\x06");
-    f.write_all(&eocd).expect("write EOCD");
-    f.flush().expect("flush");
-
-    let Ok(src) = open(f.path()) else {
-        panic!("expected ZipSource for bare EOCD file, got UnsupportedFormat");
-    };
-    assert!(
-        src.list_pages().is_empty(),
-        "empty ZIP (EOCD only) should yield no pages"
-    );
-}
-
-#[cfg(feature = "rar")]
-#[test]
-fn cbr_extension_opens_rar_source() {
-    let cbr = write_cbr_with_suffix(SAMPLE_CBR_B64, ".cbr");
-    let source = open(cbr.path()).expect("open .cbr");
-    assert_eq!(
-        source.list_pages().len(),
-        4,
-        "RarSource should list the 4 image pages from the CBR fixture"
-    );
-}
-
-#[cfg(feature = "rar")]
-#[test]
-fn rar_extension_opens_rar_source() {
-    let cbr = write_cbr_with_suffix(SAMPLE_CBR_B64, ".rar");
-    let source = open(cbr.path()).expect("open .rar");
-    assert_eq!(
-        source.list_pages().len(),
-        4,
-        "RarSource should list the 4 image pages from a .rar file"
-    );
-}
-
-#[cfg(feature = "rar")]
-#[test]
-fn cbr_extension_uppercase_opens_rar_source() {
-    let cbr = write_cbr_with_suffix(SAMPLE_CBR_B64, ".CBR");
-    let source = open(cbr.path()).expect("open .CBR");
-    assert_eq!(
-        source.list_pages().len(),
-        4,
-        "RarSource dispatch must be case-insensitive for .CBR"
-    );
-}
-
-#[cfg(feature = "rar")]
-#[test]
-fn spoofed_txt_extension_with_rar_magic_opens_rar_source() {
-    // A file named *.txt whose first bytes are the RAR magic must be
-    // dispatched to RarSource via the magic-byte fallback.
-    let cbr = write_cbr_with_suffix(SAMPLE_CBR_B64, ".txt");
-    let source = open(cbr.path()).expect("open .txt with rar magic");
-    assert_eq!(
-        source.list_pages().len(),
-        4,
-        "magic-byte RAR fallback should yield the 4 RarSource pages for .txt with Rar! header"
-    );
-}
-
-#[test]
-fn non_zip_txt_returns_unsupported_format() {
-    let mut f = tempfile::Builder::new()
-        .suffix(".txt")
-        .tempfile()
-        .expect("tempfile");
-    f.write_all(b"this is plain text, not a zip")
-        .expect("write text");
-    f.flush().expect("flush");
-
-    // `Arc<dyn PageSource>` does not implement `Debug`, so `expect_err` is
-    // unavailable; match on the result to extract the error instead.
-    let Err(err) = open(f.path()) else {
-        panic!("expected UnsupportedFormat error");
-    };
-    assert!(
-        matches!(err, CoreError::UnsupportedFormat { .. }),
-        "expected UnsupportedFormat, got: {err:?}"
-    );
-}
-
-#[test]
-fn non_zip_no_extension_returns_unsupported_format() {
-    let mut f = tempfile::Builder::new()
-        .prefix("notazip_")
-        .tempfile()
-        .expect("tempfile");
-    f.write_all(b"RIFF\x00\x00\x00\x00AVI ")
-        .expect("write non-zip bytes");
-    f.flush().expect("flush");
-
-    // `Arc<dyn PageSource>` does not implement `Debug`, so `expect_err` is
-    // unavailable; match on the result to extract the error instead.
-    let Err(err) = open(f.path()) else {
-        panic!("expected UnsupportedFormat error");
-    };
-    assert!(
-        matches!(err, CoreError::UnsupportedFormat { .. }),
-        "expected UnsupportedFormat, got: {err:?}"
-    );
+    for (name, disabled) in [
+        ("a.rar", true),
+        ("a.cbr", true),
+        ("spoof.bin", true),
+        ("a.cbz", false),
+        ("folder", false),
+    ] {
+        let result = ArchiveLoader::open_with_policy(
+            dir.path().join(name),
+            ArchivePolicy { allow_rar: false },
+        )
+        .map(|source| source.list_pages().len());
+        if disabled {
+            assert!(
+                matches!(result, Err(CoreError::FormatDisabled { .. })),
+                "{name}: {result:?}"
+            );
+        } else {
+            assert_eq!(
+                result.unwrap_or_else(|e| panic!("{name}: {e}")),
+                1,
+                "{name}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -551,26 +423,6 @@ fn unsupported_format_error_contains_path() {
     assert!(
         err.to_string().contains(&path_str),
         "error message should mention the path"
-    );
-}
-
-#[test]
-fn too_short_file_unknown_extension_returns_unsupported_format() {
-    // A 2-byte file with unknown extension must yield UnsupportedFormat, not an I/O
-    // error — magic detection treats partial reads as "no match".
-    let mut f = tempfile::Builder::new()
-        .suffix(".bin")
-        .tempfile()
-        .expect("tempfile");
-    f.write_all(b"AB").expect("write 2 bytes");
-    f.flush().expect("flush");
-
-    let Err(err) = open(f.path()) else {
-        panic!("expected UnsupportedFormat for a too-short file");
-    };
-    assert!(
-        matches!(err, CoreError::UnsupportedFormat { .. }),
-        "expected UnsupportedFormat, got: {err:?}"
     );
 }
 
@@ -721,7 +573,7 @@ fn probe_page_count_plain_text_file_returns_unsupported_format() {
 #[cfg(feature = "rar")]
 #[test]
 fn probe_page_count_cbr_fixture_returns_real_count() {
-    // SAMPLE_CBR_B64 contains 4 image pages (verified by cbr_extension_opens_rar_source).
+    // SAMPLE_CBR_B64 contains 4 image pages (pinned by open_routes_by_extension_then_magic).
     let cbr = write_cbr_with_suffix(SAMPLE_CBR_B64, ".cbr");
     let n = ArchiveLoader::probe_page_count_with_policy(cbr.path(), ArchivePolicy::default())
         .expect("probe cbr ok");
@@ -762,67 +614,4 @@ fn probe_page_count_cbr_is_format_disabled_without_rar_feature() {
             kind: ArchiveKind::Rar
         })
     ));
-}
-
-#[test]
-fn rar_extension_blocked_when_allow_rar_false() {
-    let cbr = write_cbr_with_suffix(SAMPLE_CBR_B64, ".rar");
-    let policy = ArchivePolicy { allow_rar: false };
-    let Err(err) = ArchiveLoader::open_with_policy(cbr.path(), policy) else {
-        panic!("expected FormatDisabled for .rar with allow_rar=false");
-    };
-    assert!(
-        matches!(err, CoreError::FormatDisabled { .. }),
-        "expected FormatDisabled, got: {err:?}"
-    );
-}
-
-#[test]
-fn cbr_extension_blocked_when_allow_rar_false() {
-    let cbr = write_cbr_with_suffix(SAMPLE_CBR_B64, ".cbr");
-    let policy = ArchivePolicy { allow_rar: false };
-    let Err(err) = ArchiveLoader::open_with_policy(cbr.path(), policy) else {
-        panic!("expected FormatDisabled for .cbr with allow_rar=false");
-    };
-    assert!(
-        matches!(err, CoreError::FormatDisabled { .. }),
-        "expected FormatDisabled, got: {err:?}"
-    );
-}
-
-#[test]
-fn rar_magic_blocked_when_allow_rar_false() {
-    // A file with RAR magic bytes but a .txt extension must also be blocked
-    // via the magic-byte fallback path.
-    let cbr = write_cbr_with_suffix(SAMPLE_CBR_B64, ".txt");
-    let policy = ArchivePolicy { allow_rar: false };
-    let Err(err) = ArchiveLoader::open_with_policy(cbr.path(), policy) else {
-        panic!("expected FormatDisabled for RAR magic + .txt with allow_rar=false");
-    };
-    assert!(
-        matches!(err, CoreError::FormatDisabled { .. }),
-        "expected FormatDisabled, got: {err:?}"
-    );
-}
-
-#[test]
-fn zip_still_opens_when_allow_rar_false() {
-    let mut f = tempfile::Builder::new()
-        .suffix(".cbz")
-        .tempfile()
-        .expect("tempfile");
-    f.write_all(&tiny_zip_bytes()).expect("write cbz");
-    f.flush().expect("flush");
-    let policy = ArchivePolicy { allow_rar: false };
-    let src = ArchiveLoader::open_with_policy(f.path(), policy).expect("cbz must open");
-    assert!(!src.list_pages().is_empty());
-}
-
-#[test]
-fn directory_still_opens_when_allow_rar_false() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("cover.png"), tiny_png()).expect("write png");
-    let policy = ArchivePolicy { allow_rar: false };
-    let src = ArchiveLoader::open_with_policy(dir.path(), policy).expect("dir must open");
-    assert!(!src.list_pages().is_empty());
 }
