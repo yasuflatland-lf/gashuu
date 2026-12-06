@@ -7,7 +7,58 @@ use std::{cmp::Ordering, fmt, path::Path};
 #[serde(transparent)]
 pub struct BookId(String);
 
+/// A browser-stored book relative to the OPFS root.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredBook<'a> {
+    uuid: &'a str,
+    name: &'a str,
+}
+
+impl<'a> StoredBook<'a> {
+    fn new(uuid: &'a str, name: &'a str) -> Option<Self> {
+        fn valid(segment: &str) -> bool {
+            !segment.is_empty() && !matches!(segment, "." | "..") && !segment.contains(['/', '\\'])
+        }
+        (valid(uuid) && valid(name) && !name.starts_with('.')).then_some(Self { uuid, name })
+    }
+
+    pub fn uuid(self) -> &'a str {
+        self.uuid
+    }
+    pub fn name(self) -> &'a str {
+        self.name
+    }
+}
+
 impl BookId {
+    /// Format a validated browser storage location.
+    pub fn for_stored_book(uuid: &str, name: &str) -> Option<Self> {
+        StoredBook::new(uuid, name)?;
+        Some(Self(format!("books/{uuid}/{name}")))
+    }
+
+    /// Parse the validated directory and file name relative to the OPFS root.
+    pub fn stored_book(&self) -> Option<StoredBook<'_>> {
+        let (uuid, name) = self.0.strip_prefix("books/")?.split_once('/')?;
+        StoredBook::new(uuid, name)
+    }
+
+    /// Desktop filesystem path or OPFS-relative location.
+    pub fn location(&self) -> &Path {
+        Path::new(&self.0)
+    }
+
+    /// Whether this ID names a legacy session-only demo entry.
+    pub fn is_session_only(&self) -> bool {
+        self.0.starts_with("gashuu-web:")
+    }
+
+    /// Derive a folder name or file stem from the location.
+    pub fn derived_title(&self, is_dir: bool) -> String {
+        crate::display_title(self.location(), is_dir)
+    }
+
+    /// Wrap a raw, unvalidated identity. Prefer a path or stored-book constructor.
     pub fn new(raw: impl Into<String>) -> Self {
         Self(raw.into())
     }
@@ -29,8 +80,8 @@ impl BookId {
 impl Ord for BookId {
     fn cmp(&self, other: &Self) -> Ordering {
         // Preserve desktop path order, breaking component ties to agree with string equality.
-        Path::new(self.as_str())
-            .cmp(Path::new(other.as_str()))
+        self.location()
+            .cmp(other.location())
             .then_with(|| self.0.cmp(&other.0))
     }
 }
@@ -79,11 +130,82 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn stored_book_round_trips() {
+        for name in ["a b.cbz", "漫画.cbz"] {
+            let id = BookId::for_stored_book("uuid", name).unwrap();
+            assert_eq!(id.as_str(), format!("books/uuid/{name}"));
+            let stored = id.stored_book().unwrap();
+            assert_eq!(stored.uuid(), "uuid");
+            assert_eq!(stored.name(), name);
+        }
+    }
+
+    #[test]
+    fn stored_book_rejects_invalid_ids() {
+        for raw in [
+            "books/../x",
+            "books/a",
+            "other/a/b.cbz",
+            r"books/a/b\c.cbz",
+            "books/a/.content-key",
+            "books//b.cbz",
+            "books/./b.cbz",
+            "books/a/b.cbz/extra",
+            "books/a/",
+            "/manga/books/a/b.cbz",
+        ] {
+            assert!(BookId::new(raw).stored_book().is_none(), "{raw}");
+        }
+    }
+
+    #[test]
+    fn for_stored_book_rejects_invalid_segments() {
+        for (uuid, name) in [
+            ("", "a.cbz"),
+            ("..", "a.cbz"),
+            ("u", ".content-key"),
+            ("u", "a/b.cbz"),
+            ("u", r"a\b.cbz"),
+        ] {
+            assert!(BookId::for_stored_book(uuid, name).is_none());
+        }
+    }
+
+    #[test]
+    fn session_only_ids() {
+        assert!(BookId::new("gashuu-web:session/a.cbz").is_session_only());
+        assert!(!BookId::new("books/uuid/a.cbz").is_session_only());
+        assert!(!BookId::new("/m/a.cbz").is_session_only());
+    }
+
+    #[test]
+    fn derived_title_follows_is_dir() {
+        let id = BookId::new("/manga/Series.1997");
+        assert_eq!(id.derived_title(true), "Series.1997");
+        assert_eq!(id.derived_title(false), "Series");
+        assert_eq!(
+            BookId::for_stored_book("u", "本.cbz")
+                .unwrap()
+                .derived_title(false),
+            "本"
+        );
+    }
+
     mod props {
         use super::*;
         use proptest::prelude::*;
 
         proptest! {
+            /// Formatting and parsing preserve both stored-book segments.
+            #[test]
+            fn prop_stored_book_parse_inverts_format(uuid in "[0-9a-f-]{1,36}", name in "[a-z0-9 本][a-z0-9 本.]{0,20}") {
+                let id = BookId::for_stored_book(&uuid,&name).unwrap();
+                let stored = id.stored_book().unwrap();
+                prop_assert_eq!(stored.uuid(), uuid);
+                prop_assert_eq!(stored.name(), name);
+            }
+
             /// Book IDs compare equal exactly when their raw strings match, and swapping IDs reverses the ordering.
             #[test]
             fn prop_book_id_order_agrees_with_equality(a in ".{0,40}", b in ".{0,40}") {
