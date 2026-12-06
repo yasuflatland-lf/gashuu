@@ -300,27 +300,27 @@ mod tests {
         values.sort_unstable();
         assert_eq!(values, (0..8).collect::<Vec<_>>());
     }
-}
 
-#[cfg(test)]
-mod props {
-    use super::*;
-    use proptest::prelude::*;
+    mod props {
+        use super::*;
 
-    proptest! {
-        #[test]
-        fn prop_epoch_crosses_slint_losslessly(raw in 1..=i32::MAX) {
-            prop_assert_eq!(Epoch::from_slint(raw).unwrap().to_slint(), raw);
-        }
-
-        #[test]
-        fn prop_only_the_latest_guard_is_current(n in 1usize..50) {
-            let epochs = EpochCounter::new();
-            let guards: Vec<_> = (0..n).map(|_| epochs.advance()).collect();
-            for (index, guard) in guards.iter().enumerate() {
-                prop_assert_eq!(guard.is_current(), index + 1 == n);
+        proptest! {
+            /// Every positive Slint `int` is a valid epoch and round-trips unchanged.
+            #[test]
+            fn prop_epoch_crosses_slint_losslessly(raw in 1..=i32::MAX) {
+                prop_assert_eq!(Epoch::from_slint(raw).unwrap().to_slint(), raw);
             }
-            prop_assert_eq!(epochs.current().epoch(), guards.last().unwrap().epoch());
+
+            /// Advancing the counter invalidates earlier guards and makes the latest epoch current.
+            #[test]
+            fn prop_only_the_latest_guard_is_current(n in 1usize..50) {
+                let epochs = EpochCounter::new();
+                let guards: Vec<_> = (0..n).map(|_| epochs.advance()).collect();
+                for (index, guard) in guards.iter().enumerate() {
+                    prop_assert_eq!(guard.is_current(), index + 1 == n);
+                }
+                prop_assert_eq!(epochs.current().epoch(), guards.last().unwrap().epoch());
+            }
         }
     }
 }

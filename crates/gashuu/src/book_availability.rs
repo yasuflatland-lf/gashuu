@@ -340,7 +340,7 @@ mod tests {
     }
 
     #[test]
-    fn superseded_guard_stops_the_worker() {
+    fn supersession_during_final_stat_drops_only_the_stale_job() {
         let epochs = EpochCounter::new();
         let (started, waiting) = mpsc::channel();
         let (release, blocked) = mpsc::channel();
@@ -357,13 +357,18 @@ mod tests {
             move |_, _| done.send(()).unwrap(),
         );
         waiting.recv_timeout(PROBE_TIMEOUT).unwrap();
-        epochs.advance();
+        let guard = epochs.advance();
         release.send(()).unwrap();
 
         assert_eq!(
             result.recv_timeout(PROBE_TIMEOUT),
             Err(mpsc::RecvTimeoutError::Disconnected)
         );
+
+        let epoch = guard.epoch();
+        let (done, result) = mpsc::channel();
+        prober.submit(guard, vec![], move |epoch, _| done.send(epoch).unwrap());
+        assert_eq!(result.recv_timeout(PROBE_TIMEOUT), Ok(epoch));
     }
 
     #[test]
