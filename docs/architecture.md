@@ -217,8 +217,10 @@ Intentionally not `Deserialize` (that would bypass the clamp). See
 ### spread
 
 `SpreadNavigation` is the public entry point for spread navigation. It owns
-`(total, spread_mode, cover_mode, viewport_aspect, index)` and keeps `index` at a valid leading
-page after every mutation. `set_page_count(Option<NonZeroUsize>)` resets `index` to 0.
+`(total, spread_mode, cover_mode, viewport_aspect, anchor)` and derives `index()` as the leading
+page of the spread containing the anchor. Jumps and successful next/previous moves set the anchor
+to the destination spread's leading page. Mode and viewport changes preserve it.
+`set_page_count(Option<NonZeroUsize>)` resets the anchor to 0.
 Jumps, next/previous, previews, and resume positions all use the same crate-private pairing
 functions (`spread_at`, `next_leading`, `prev_leading`, and `normalize_leading`). The crate-private
 `SpreadContext` bundles the page count, resolved layout, and cover mode for those calls. On a
@@ -674,7 +676,7 @@ The backend owns decoded pages throughout the session.
 
 The scrubber uses `scrub_fraction_to_page` to translate its fraction to a zero-based page
 in either reading direction. `preview_is_double` checks the effective layout without moving
-the reading position. Spread and cover changes normalize the position to a valid leading page.
+the reading position. Spread and cover changes derive the visible spread from the anchor page.
 Changing reading direction alters placement while preserving that page.
 
 ### ViewportState
