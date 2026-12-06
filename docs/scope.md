@@ -123,7 +123,7 @@ guidance about eviction, quota and adding the app to the Home Screen.
 
 ### Library search (#88)
 
-- Live filter in the glass-pill NavBar by title and filesystem path; 120ms trailing debounce keeps the carousel responsive while typing.
+- Live filter in the glass-pill NavBar by title; 120ms trailing debounce keeps the carousel responsive while typing.
 - Freshly-added books remain visible until the query changes (the library model appends before filtering, so newly added books are not hidden mid-session).
 - Filtered carousel rows map through a visible-index projection so open / move / add operations resolve the correct book even when only a subset is shown.
 - The Settings button in the same nav bar opens the existing `SettingsDialog` — no new entry points.

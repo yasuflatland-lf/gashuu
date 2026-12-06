@@ -73,8 +73,8 @@ were extracted from `folder.rs` so `FolderSource`/`ZipSource`/`RarSource` recogn
 identically. `enclosed_name` is the traversal/zip-slip guard rejecting absolute /
 root-or-prefix / any `..` paths, mirroring `zip`'s protection for RAR entries; `MAX_ENTRY_BYTES`
 lives here (neutral shared 500 MB archive-entry ceiling imported by
-both `zip.rs` and `rar.rs`). Filename ordering logic (`natural_cmp` and its helpers) was
-extracted to `ordering.rs` in #82. The pre-allocation bound (`INITIAL_READ_CAPACITY`,
+both `zip.rs` and `rar.rs`). Page sources share the `natural_path_cmp` comparator in
+`ordering.rs`. The pre-allocation bound (`INITIAL_READ_CAPACITY`,
 `initial_capacity`) and the post-materialization rejection (`reject_over_actual`) live here too —
 see the two paragraphs below.
 
@@ -101,12 +101,12 @@ bounds the blast radius — it is **not** parity with Zip/Folder. The format-spe
 
 ### ordering.rs
 
-`ordering.rs`. Shared numeric-aware natural-ordering comparator: `pub(crate) natural_cmp`
-plus private helpers `take_digits`/`cmp_numeric`. Numeric-aware so `vol 1 < vol 2 < vol 10`
-(digit runs are compared by numeric value, not lexicographically). Extracted from
-`page_source::entry_policy` (#82) so the comparator is reachable from both page-source filename
-sorting (`FolderSource`/`ZipSource`/`RarSource`) and `Library` book ordering — a private submodule
-helper in `entry_policy.rs` could not be reused across the crate.
+The library orders titles with `natural_cmp`, which compares digit runs by numeric value
+(`vol 2 < vol 10`) and breaks natural ties with the raw title. Folder, ZIP, and RAR
+page sources use `natural_path_cmp`. It splits paths on either slash style and compares
+each component with `natural_cmp`, so folders that differ in padding or case stay distinct.
+A shorter component sequence sorts before its extensions. Raw paths break ties when all
+components match.
 
 ### ArchiveLoader
 
@@ -174,14 +174,14 @@ propagates read and decode errors. It returns
 implementation, `FsThumbStore` in `thumbnail_cache.rs`, fingerprints the
 canonical path in a desktop book ID and the current source mtime. The resulting
 `BookFingerprint` is the FNV-1a state shared by that book's cover and page
-keys. `cache_key` and `page_cache_key` preserve the existing filename recipe.
+keys. `ThumbSlot::file_name` produces the persistent filename for both slots.
 `NullThumbStore` fingerprints the ID's UTF-8 bytes, always misses and reports
 zero removals.
 
 `FsThumbStore` stores files under the platform cache directory in `thumbnails/`.
 It writes QOI images atomically to `<key>.qoi`. A successful read refreshes the
-file's mtime. `prune(max_bytes)` evicts images in ascending (mtime, filename)
-order and reclaims legacy PNGs and stale temporary files. Both `clear` and
+file's mtime. `prune(max_bytes)` uses the shared `PrunePlan` to evict images in
+ascending (mtime, filename) order and reclaims legacy PNGs and stale temporary files. Both `clear` and
 `prune` report the bytes and files actually removed. The UI owns the retention
 limit of 256 MiB in `CoverCachePolicy::DEFAULT`.
 
@@ -218,11 +218,13 @@ Intentionally not `Deserialize` (that would bypass the clamp). See
 
 `SpreadNavigation` is the public entry point for spread navigation. It owns
 `(total, spread_mode, cover_mode, viewport_aspect, index)` and keeps `index` at a valid leading
-page after every mutation. Jumps, next/previous, previews, and resume positions all use the
-same crate-private pairing functions (`spread_at`, `next_leading`, `prev_leading`, and
-`normalize_leading`). The crate-private `SpreadContext` bundles the page count, resolved layout,
-and cover mode for those calls. A `Spread` contains a leading page index and an optional trailing
-index in reading order. Pairing is independent of reading direction and page placement.
+page after every mutation. `set_page_count(Option<NonZeroUsize>)` resets `index` to 0.
+Jumps, next/previous, previews, and resume positions all use the same crate-private pairing
+functions (`spread_at`, `next_leading`, `prev_leading`, and `normalize_leading`). The crate-private
+`SpreadContext` bundles the page count, resolved layout, and cover mode for those calls. On a
+`Spread`, `leading()` and `trailing()` return the leading and optional trailing page indices in
+reading order, `is_double()` reports whether the spread shows two pages, and `contains(page)`
+checks whether it shows that page. Pairing is independent of reading direction and page placement.
 
 `scrub_fraction_to_page(fraction, page_count, direction: ReadingDirection)` maps the on-screen
 scrub position to a raw page index. It reverses the fraction for right-to-left reading before
@@ -974,8 +976,8 @@ Message-ID naming convention: [conventions.md](conventions.md), "Fluent catalog 
 `page_jump.rs`. PURE (Slint-free, table-tested) parser for the `ViewerPill` page-jump field:
 `parse_page_jump(input: &str, total: usize) -> Option<usize>` maps a 1-based string input to a
 0-based page index. Returns `None` for empty / all-whitespace / non-numeric input and for
-`total == 0`; otherwise clamps the numeric value to `[1, total]` (treating `0` as `1`) and
-subtracts 1. Replaces the removed `page_counter.rs`. The viewer wires the parsed index through
+`total == 0`; otherwise clamps the numeric value to `[1, total]` (treating `0` as `1` and a value
+too large for `usize` as past the end) and subtracts 1. Replaces the removed `page_counter.rs`. The viewer wires the parsed index through
 `ViewerState::jump_to` (same "did it move → caller refreshes" convention as the scrubber).
 
 ### handlers
@@ -1076,7 +1078,8 @@ the `UpdateError {Http, Io, Verify}` glue error.
   persistence runs BEFORE the replacement process is spawned, and only then `exit(0)`. The order is
   load-bearing (the new instance reads `settings.json` / `library.json` at startup), and `exit(0)`
   still happens even when the spawn failed.
-- **`handlers/update.rs`** — `wire_update_handlers` + `start_update_check`. Every dialog arm asks
+- **`handlers/update.rs`** — `wire_update_handlers` + `start_update_check`. A UI-thread single-flight guard
+  lets startup and Settings requests share one fetch, with manual requests taking precedence. Every dialog arm asks
   `gashuu_core::is_action_allowed(action, ui.get_update_in_progress())` first, so the in-progress
   BLOCK is a core decision, not UI-local logic; and every dismissal arm calls the local
   `restore_focus_after_dialog`, which builds a `ModalStack` from the live `show-*` flags and maps
@@ -1113,9 +1116,11 @@ winit event handler and cannot collide with the single `on_winit_window_event` s
 Everything is in physical pixels (matching `gashuu_core::WindowGeometry`). `restore_geometry(ui,
 settings)` is a no-op when nothing was saved; otherwise it arms a zero-delay single-shot timer
 (`arm_apply`) that defers the apply until the lazily-created winit window exists (winit 0.30 creates
-it only after `run()` spins), re-arming up to ~30 ticks. `apply_geometry` always applies the clamped
-size (`WindowGeometry::floored_size`) and applies the saved position only when it still lands on a
-monitor (`is_position_visible`), else centers on the primary monitor (`center_in`).
+it only after `run()` spins), re-arming up to ~30 ticks. Capture and deserialization both use
+`WindowGeometry::new` to discard oversized frames and floor undersized dimensions.
+`WindowGeometry::restore_on` returns the validated size and keeps the saved position when its
+title-bar grab point falls on any monitor. Otherwise it centers the window on the primary monitor,
+or leaves placement to the OS if no monitors are known. `apply_geometry` applies that decision.
 `capture_geometry(ui, &mut settings)` snapshots the live `size()`/`position()` into
 `settings.window` after `run()` returns, or from the relaunch bridge just before the self-update
 `exit(0)`. `monitor_rects` enumerates monitor bounds (primary first) via `with_winit_window`,
@@ -1373,8 +1378,10 @@ startup and after inventory changes; desktop does not construct this status.
 
 ### Web cover persistence
 
-The worker stores QOI covers at `covers/<cover_key>.qoi` in OPFS alongside `books/`.
+The worker stores QOI covers in the OPFS `covers/` directory alongside `books/`,
+using the filename from `ThumbSlot::Cover.file_name(..)`.
 The OPFS bridge preloads cover bytes before dispatch and applies the writes and removals
 queued by the staged `ThumbStore`. Reads and writes are best-effort. At startup, the
-worker prunes the oldest cover files to a 64 MiB budget. A `DeleteBook` request purges
+worker uses the same `PrunePlan` as desktop to prune covers to a 64 MiB budget.
+Only successful removals count toward that budget. A `DeleteBook` request purges
 the carousel cover at `COVER_MAX_SIDE`, the same size the UI requests.
