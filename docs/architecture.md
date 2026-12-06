@@ -400,8 +400,9 @@ or `ViewOverride::resolve(ResolvedView) -> ResolvedView` (the single definition 
 write-back (`Some` only for fields that differ from global), with the round-trip invariant
 `differences_from(view, global).resolve(global) == view`. Re-exported from the crate root
 (`pub use view_override::{ResolvedView, ViewOverride}`).
-The UI installs this view through `RuntimeView::apply`. See [ADR-0007](ADRs/0007-per-book-view-overrides.md) for the design
-decision and [patterns.md](patterns.md) ("Partial/total override pair") for the value-object flavor.
+The UI installs this view through `RuntimeView::apply`. See
+[ADR-0007](ADRs/0007-per-book-view-overrides.md) for the design decision and
+[patterns.md](patterns.md) ("Partial/total override pair") for the value-object flavor.
 
 ### Library aggregate
 
@@ -840,15 +841,15 @@ save-injection seam used by `OpenBookUseCase` and exit staging; `persist` suppli
 stored `LibraryStoreHandle` for production handler calls.
 
 `LeavePointService::persist(route)` is the ONE leave-point persistence chokepoint. The service owns
-the state, runtime view, dialog session, settings, library, and store handles once; `persist` delegates
-to `persist_with` by injecting `save_library(&library_store, …)`. The transaction stages the
-applicable position write-back, delegates view-mode routing
+the state, runtime view, dialog session, settings, library, and store handles once; `persist`
+delegates to `persist_with` by injecting `save_library(&library_store, …)`. The transaction stages
+the applicable position write-back, delegates view-mode routing
 to `stage_view_modes_to_sink`, and saves the library at most once. `stage_view_modes_to_sink`'s
 `match route` selects the sink: `DialogClosedOnLibrary` → global reconcile;
 `DialogClosedOnViewer` / `LeaveViewer` / `OpenDifferentBook` → per-book write-back; `AppExit` →
-per-book write-back first, then a global reconcile when `RuntimeView::has_open_book` is false. `Suspend` uses the
-same view-mode sinks when no dialog is open. With an active dialog, suspend writes back the reading
-position and preserves the dialog session and its unconfirmed edits
+per-book write-back first, then a global reconcile when `RuntimeView::has_open_book` is false.
+`Suspend` uses the same view-mode sinks when no dialog is open. With an active dialog, suspend
+writes back the reading position and preserves the dialog session and its unconfirmed edits
 ([issue #664](https://github.com/yasuflatland-lf/gashuu/issues/664)).
 The global sink runs on Library-dialog close and when no book is open at exit or dialog-free
 suspend. Both the global sink and a Library-scope `DialogSession::end` use
@@ -859,12 +860,16 @@ the shared `Settings` handle to stage only fields that differ from global. The p
 is `view_override_to_write_back(open_book, view, global, inherit_pending)`; pending inherit keeps
 priority and emits `ViewOverride::none()` outright. The predicate is derived from runtime equality,
 so mode setters do not participate in its maintenance.
+
+See [Per-book view overrides: write-back-at-leave-point + screen-scoped dialog routing](patterns.md#per-book-view-overrides-write-back-at-leave-point--screen-scoped-dialog-routing-per-book-view-overrides).
+
 ### runtime_view
 
 `runtime_view.rs`. `RuntimeView` is the shared read and write path for a complete runtime
 `ResolvedView`. Direction, spread, and cover live in `ViewerState`. Fit lives in `ViewportState`.
-`apply` sets the direction, normalizes the spread once for the new spread and cover modes, and
-sets fit, resetting zoom. `apply_global` reads the defaults from `Settings` and installs them.
+`apply` sets direction, spread, and cover while preserving the anchor page. The visible spread
+is derived on read under the new modes. It then sets fit, resetting zoom.
+`apply_global` reads the defaults from `Settings` and installs them.
 `store_as_global` copies the current view into those defaults. `close_open_book` closes the
 viewer and releases its backend session, restores the global view, and clears the pending reset
 intent. Both empty-book rejection and removal of the open book use this operation.
@@ -1303,11 +1308,6 @@ vertical-only — over `struct ThumbnailItem { image, page, loaded, failed }`. #
 per-cell markup with the shared `ThumbnailCell` component (border ring / background / radius /
 loaded-loading-failed-highlighted states now live there).
 
-**`ui_marshal.rs`** provides the `EpochCounter` and `EpochGuard` used to drop superseded
-UI completions. `Epoch` fits in a positive Slint `int`, so open and add can pass it
-through their finalize callbacks. Finalize handlers reject nonpositive values and
-drain only a started, current generation.
-
 **`thumbnail_strip.rs`** owns the strip model on desktop and web. On open it creates one
 placeholder per page and requests the first 16 pages (or the whole book if shorter) via
 `BookBackend::thumbnail`.
@@ -1450,7 +1450,7 @@ the same asynchronous page decoder as strip thumbnails to decode page zero and
 passes the resulting cover to `CoverContext::store`.
 The OPFS bridge preloads cover bytes before dispatch and applies the writes and removals
 queued by the staged `ThumbStore`. A staged purge reports zero files removed
-because the OPFS bridge performs the deletion later. Reads and writes are best-effort. At startup, the
-worker uses the same `PrunePlan` as desktop to prune covers to a 64 MiB budget.
+because the OPFS bridge performs the deletion later. Reads and writes are
+best-effort. At startup, the worker uses the same `PrunePlan` as desktop to prune covers to a 64 MiB budget.
 Only successful removals count toward that budget. A `DeleteBook` request purges
 the carousel cover at `COVER_MAX_SIDE`, the same size the UI requests.

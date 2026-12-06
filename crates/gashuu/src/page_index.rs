@@ -28,10 +28,14 @@ pub(crate) fn display_number(index: usize) -> usize {
     index.saturating_add(1)
 }
 
+/// Convert a reader-facing page number to a zero-based index.
+pub(crate) fn from_display_number(number: usize) -> usize {
+    number.saturating_sub(1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gashuu_core::PageCount;
     use proptest::prelude::*;
 
     #[test]
@@ -71,6 +75,7 @@ mod tests {
     mod props {
         use super::*;
         proptest! {
+            /// Representable indices survive conversion to Slint and back unchanged.
             #[test]
             fn prop_from_slint_inverts_to_slint(i in 0usize..=i32::MAX as usize) {
                 prop_assert_eq!(from_slint(to_slint(i)), Some(i));

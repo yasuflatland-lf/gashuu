@@ -64,7 +64,7 @@ pub(crate) enum OpenOutcome {
     },
     /// The source opened cleanly but has zero pages, so the book must NOT be
     /// entered in the viewer. The book has been removed from the library (if it
-    /// was present) and the library re-saved. the carousel open handler stays on the Library
+    /// was present) and the library re-saved. The carousel open handler stays on the Library
     /// screen, rebuilds the carousel, and shows a notice built from this data.
     ///
     /// `title` is the removed book's display title (looked up from the stored
@@ -186,9 +186,9 @@ impl OpenBookUseCase {
             Err(error) => return OpenOutcome::Error(error),
         };
         let id = self.state.borrow().open_book().cloned();
-        // `page_count_opt()` returns a `Copy` `Option<PageCount>`; the `borrow()` drops at
+        // `page_count()` returns a `Copy` `Option<PageCount>`; the `borrow()` drops at
         // the `;` so it cannot conflict with the `borrow_mut()`s the later steps take.
-        let page_count = self.state.borrow().page_count_opt();
+        let page_count = self.state.borrow().page_count();
         // Reject an empty book HERE, before `register_opened` and before the recents push, so
         // a zero-page source bypasses both (spec-pinned, ADR-0009). Deliberately an early
         // return rather than a single exit point.
@@ -404,7 +404,6 @@ pub(crate) fn notices_content(
 mod tests {
     use super::*;
     use crate::viewport::ViewportState;
-
     use gashuu_core::{
         CoverMode, FitMode, LibraryStore, ReadingDirection, SettingsStore, SpreadMode, ViewOverride,
     };
@@ -1073,7 +1072,7 @@ mod tests {
                 ..Settings::default()
             };
             let mut seeded = Library::new();
-            seeded.register_opened(&canonical, "book", gashuu_core::PageCount::new(total));
+            seeded.register_opened(&canonical, "book", PageCount::new(total));
             assert!(seeded.set_resume_page(&canonical, resume));
             assert!(seeded.set_overrides(
                 &canonical,
@@ -1128,7 +1127,7 @@ mod tests {
             ..Settings::default()
         };
         let mut seeded = Library::new();
-        seeded.register_opened(&canonical, "book", gashuu_core::PageCount::new(5));
+        seeded.register_opened(&canonical, "book", PageCount::new(5));
         assert!(seeded.set_resume_page(&canonical, 2));
         assert!(seeded.set_overrides(
             &canonical,
@@ -1168,7 +1167,7 @@ mod tests {
             ..Settings::default()
         };
         let mut seeded = Library::new();
-        seeded.register_opened(&canonical, "book", gashuu_core::PageCount::new(5));
+        seeded.register_opened(&canonical, "book", PageCount::new(5));
         assert!(seeded.set_overrides(
             &canonical,
             ViewOverride {
@@ -1449,7 +1448,7 @@ mod tests {
         );
         let state = state.borrow();
         assert!(state.open_book().is_none());
-        assert_eq!(state.page_count(), 0);
+        assert_eq!(state.page_count(), None);
         assert!(state.session().is_none());
     }
 
@@ -1495,7 +1494,7 @@ mod tests {
         );
         let state = state.borrow();
         assert!(state.open_book().is_none());
-        assert_eq!(state.page_count(), 0);
+        assert_eq!(state.page_count(), None);
         drop(state);
         assert!(
             library
@@ -1696,7 +1695,7 @@ mod tests {
             fit_mode: Some(FitMode::Whole),
         };
         let mut seeded = Library::new();
-        seeded.register_opened(&canonical_a, "book", gashuu_core::PageCount::new(3));
+        seeded.register_opened(&canonical_a, "book", PageCount::new(3));
         assert!(seeded.set_overrides(&canonical_a, book_a_override));
         let library = Rc::new(RefCell::new(seeded));
         let parts = use_case_parts(

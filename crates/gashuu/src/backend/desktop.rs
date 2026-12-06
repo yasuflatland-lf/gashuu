@@ -4,10 +4,10 @@ use super::{
     BackendError, BookBackend, CountResult, Done, ImageResult, OpenedBook, SessionId, SpreadPages,
 };
 use crate::book_path::locate;
-use gashuu_core::PageCount;
 use gashuu_core::{
-    canonical_identity, generate_one_thumbnail, ArchiveLoader, ArchivePolicy, BookId, CacheConfig,
-    CoverContext, DecodedImage, ImageCache, OpenedSource, PageSource, PageThumbContext, ThumbStore,
+    canonical_identity, generate_cover, generate_one_thumbnail, ArchiveLoader, ArchivePolicy,
+    BookId, CacheConfig, CoverContext, DecodedImage, ImageCache, OpenedSource, PageCount,
+    PageSource, PageThumbContext, ThumbStore,
 };
 use std::collections::HashMap;
 use std::path::Path;
@@ -184,7 +184,7 @@ impl Inner {
         key: String,
     ) -> Result<(Arc<DecodedImage>, PageCount), BackendError> {
         let book = cover_open(path, policy)?;
-        let image = gashuu_core::generate_cover(&book, ctx.max_side())
+        let image = generate_cover(&book, ctx.max_side())
             .inspect_err(|error| {
                 tracing::warn!(path = %path.display(), %error, "cover: generate failed");
             })
