@@ -458,8 +458,6 @@ fn close_is_idempotent_from_boot_state() {
     assert_eq!(state.status_content().kind, StatusKind::NoFolder);
 }
 
-// ---- page_count() (DDD Wave 1) --------------------------------------
-
 #[test]
 fn install_opened_returns_superseded_session() {
     let mut state = ViewerState::new();
