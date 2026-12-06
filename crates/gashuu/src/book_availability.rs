@@ -20,18 +20,18 @@ pub(crate) fn is_available(book: &Book) -> bool {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop {
+    use crate::ui_marshal::{Epoch, EpochCounter, EpochGuard};
     use gashuu_core::BookId;
-    use std::cell::{Cell, RefCell};
+    use std::cell::RefCell;
     use std::collections::HashMap;
     use std::rc::Rc;
-    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     use std::sync::{mpsc, Arc, OnceLock};
     use std::thread;
 
     #[derive(Default)]
     pub(crate) struct DesktopAvailability {
         cache: RefCell<HashMap<BookId, bool>>,
-        generation: Cell<u64>,
+        checks: EpochCounter,
     }
 
     impl DesktopAvailability {
@@ -39,18 +39,16 @@ mod desktop {
             self.cache.borrow().get(id).copied().unwrap_or(true)
         }
 
-        pub(crate) fn begin_check(&self) -> u64 {
-            let generation = self.generation.get() + 1;
-            self.generation.set(generation);
-            generation
+        pub(crate) fn begin_check(&self) -> EpochGuard {
+            self.checks.advance()
         }
 
         pub(crate) fn apply(
             &self,
-            generation: u64,
+            epoch: Epoch,
             results: Vec<(BookId, bool)>,
         ) -> Option<Vec<(BookId, bool)>> {
-            if generation != self.generation.get() {
+            if !self.checks.is_current(epoch) {
                 return None;
             }
 
@@ -73,24 +71,21 @@ mod desktop {
         INVENTORY.with(Rc::clone)
     }
 
-    type CheckDone = Box<dyn FnOnce(u64, Vec<(BookId, bool)>) + Send>;
+    type CheckDone = Box<dyn FnOnce(Epoch, Vec<(BookId, bool)>) + Send>;
 
     struct Job {
-        generation: u64,
+        guard: EpochGuard,
         ids: Vec<BookId>,
         done: CheckDone,
     }
 
     pub(super) struct AvailabilityProber {
         jobs: mpsc::Sender<Job>,
-        latest: Arc<AtomicU64>,
     }
 
     impl AvailabilityProber {
         pub(super) fn with_stat(stat: Arc<dyn Fn(&BookId) -> bool + Send + Sync>) -> Self {
             let (jobs, pending) = mpsc::channel::<Job>();
-            let latest = Arc::new(AtomicU64::new(0));
-            let worker_latest = Arc::clone(&latest);
             thread::Builder::new()
                 .name("gashuu-availability".into())
                 .spawn(move || {
@@ -101,31 +96,30 @@ mod desktop {
 
                         let mut results = Vec::with_capacity(job.ids.len());
                         for id in job.ids {
-                            if worker_latest.load(Relaxed) != job.generation {
+                            if !job.guard.is_current() {
                                 continue 'jobs;
                             }
                             let available = stat(&id);
                             results.push((id, available));
                         }
                         // A newer request may arrive during the final stat.
-                        if worker_latest.load(Relaxed) == job.generation {
-                            (job.done)(job.generation, results);
+                        if job.guard.is_current() {
+                            (job.done)(job.guard.epoch(), results);
                         }
                     }
                 })
                 .expect("spawn book availability worker");
-            Self { jobs, latest }
+            Self { jobs }
         }
 
         pub(super) fn submit(
             &self,
-            generation: u64,
+            guard: EpochGuard,
             ids: Vec<BookId>,
-            done: impl FnOnce(u64, Vec<(BookId, bool)>) + Send + 'static,
+            done: impl FnOnce(Epoch, Vec<(BookId, bool)>) + Send + 'static,
         ) {
-            self.latest.store(generation, Relaxed);
             let job = Job {
-                generation,
+                guard,
                 ids,
                 done: Box::new(done),
             };
@@ -136,9 +130,9 @@ mod desktop {
     }
 
     pub(crate) fn request_check(
-        generation: u64,
+        guard: EpochGuard,
         ids: Vec<BookId>,
-        done: impl FnOnce(u64, Vec<(BookId, bool)>) + Send + 'static,
+        done: impl FnOnce(Epoch, Vec<(BookId, bool)>) + Send + 'static,
     ) {
         static PROBER: OnceLock<AvailabilityProber> = OnceLock::new();
         let prober = PROBER.get_or_init(|| {
@@ -146,7 +140,7 @@ mod desktop {
                 crate::book_path::exists(&crate::book_path::locate(id))
             }))
         });
-        prober.submit(generation, ids, done);
+        prober.submit(guard, ids, done);
     }
 }
 
@@ -206,6 +200,7 @@ pub(crate) use is_available as book_path_exists;
 mod tests {
     use super::desktop::{AvailabilityProber, DesktopAvailability};
     use super::*;
+    use crate::ui_marshal::EpochCounter;
     use gashuu_core::{BookId, Library};
     use std::sync::{mpsc, Arc, Barrier};
     use std::thread;
@@ -218,10 +213,10 @@ mod tests {
         let inventory = DesktopAvailability::default();
         let id = BookId::new("/manga/missing.cbz");
 
-        let generation = inventory.begin_check();
+        let epoch = inventory.begin_check().epoch();
         assert!(inventory.is_available(&id));
         assert_eq!(
-            inventory.apply(generation, vec![(id.clone(), false)]),
+            inventory.apply(epoch, vec![(id.clone(), false)]),
             Some(vec![(id.clone(), false)])
         );
         assert!(!inventory.is_available(&id));
@@ -235,10 +230,13 @@ mod tests {
         let current = inventory.begin_check();
 
         assert_eq!(
-            inventory.apply(current, vec![(id.clone(), false)]),
+            inventory.apply(current.epoch(), vec![(id.clone(), false)]),
             Some(vec![(id.clone(), false)])
         );
-        assert_eq!(inventory.apply(stale, vec![(id.clone(), true)]), None);
+        assert_eq!(
+            inventory.apply(stale.epoch(), vec![(id.clone(), true)]),
+            None
+        );
         assert!(!inventory.is_available(&id));
     }
 
@@ -248,10 +246,10 @@ mod tests {
         let present = BookId::new("/manga/present.cbz");
         let missing = BookId::new("/manga/missing.cbz");
         let restored = BookId::new("/manga/restored.cbz");
-        let generation = inventory.begin_check();
+        let epoch = inventory.begin_check().epoch();
         assert_eq!(
             inventory.apply(
-                generation,
+                epoch,
                 vec![
                     (present.clone(), true),
                     (missing.clone(), false),
@@ -261,10 +259,10 @@ mod tests {
             Some(vec![(missing.clone(), false), (restored.clone(), false)])
         );
 
-        let generation = inventory.begin_check();
+        let epoch = inventory.begin_check().epoch();
         assert_eq!(
             inventory.apply(
-                generation,
+                epoch,
                 vec![(present, true), (missing, false), (restored.clone(), true),],
             ),
             Some(vec![(restored.clone(), true)])
@@ -282,8 +280,10 @@ mod tests {
         }));
         let (done, result) = mpsc::channel();
 
+        let guard = EpochCounter::new().advance();
+        let epoch = guard.epoch();
         prober.submit(
-            1,
+            guard,
             vec![present.clone(), missing.clone()],
             move |gen, results| {
                 done.send((gen, results)).unwrap();
@@ -292,7 +292,7 @@ mod tests {
 
         assert_eq!(
             result.recv_timeout(PROBE_TIMEOUT).unwrap(),
-            (1, vec![(present, true), (missing, false)])
+            (epoch, vec![(present, true), (missing, false)])
         );
     }
 
@@ -320,20 +320,55 @@ mod tests {
         let (old_done, old_result) = mpsc::channel();
         let (new_done, new_result) = mpsc::channel();
 
-        prober.submit(1, vec![old, skipped], move |gen, _| {
+        let epochs = EpochCounter::new();
+        prober.submit(epochs.advance(), vec![old, skipped], move |gen, _| {
             old_done.send(gen).unwrap();
         });
         waiting.recv_timeout(PROBE_TIMEOUT).unwrap();
-        prober.submit(2, vec![new.clone()], move |gen, results| {
+        let guard = epochs.advance();
+        let epoch = guard.epoch();
+        prober.submit(guard, vec![new.clone()], move |gen, results| {
             new_done.send((gen, results)).unwrap();
         });
         barrier.wait();
 
         assert_eq!(
             new_result.recv_timeout(PROBE_TIMEOUT).unwrap(),
-            (2, vec![(new, true)])
+            (epoch, vec![(new, true)])
         );
         assert_eq!(old_result.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    }
+
+    #[test]
+    fn supersession_during_final_stat_drops_only_the_stale_job() {
+        let epochs = EpochCounter::new();
+        let (started, waiting) = mpsc::channel();
+        let (release, blocked) = mpsc::channel();
+        let blocked = std::sync::Mutex::new(blocked);
+        let prober = AvailabilityProber::with_stat(Arc::new(move |_| {
+            started.send(()).unwrap();
+            blocked.lock().unwrap().recv_timeout(PROBE_TIMEOUT).unwrap();
+            true
+        }));
+        let (done, result) = mpsc::channel();
+        prober.submit(
+            epochs.advance(),
+            vec![BookId::new("/manga/old.cbz")],
+            move |_, _| done.send(()).unwrap(),
+        );
+        waiting.recv_timeout(PROBE_TIMEOUT).unwrap();
+        let guard = epochs.advance();
+        release.send(()).unwrap();
+
+        assert_eq!(
+            result.recv_timeout(PROBE_TIMEOUT),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
+
+        let epoch = guard.epoch();
+        let (done, result) = mpsc::channel();
+        prober.submit(guard, vec![], move |epoch, _| done.send(epoch).unwrap());
+        assert_eq!(result.recv_timeout(PROBE_TIMEOUT), Ok(epoch));
     }
 
     #[test]
@@ -345,7 +380,11 @@ mod tests {
             true
         }));
 
-        prober.submit(1, vec![BookId::new("/manga/book.cbz")], |_, _| {});
+        prober.submit(
+            EpochCounter::new().advance(),
+            vec![BookId::new("/manga/book.cbz")],
+            |_, _| {},
+        );
 
         assert_ne!(recorded.recv_timeout(PROBE_TIMEOUT).unwrap(), caller);
     }

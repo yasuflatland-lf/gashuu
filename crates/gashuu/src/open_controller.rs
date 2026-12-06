@@ -1,6 +1,6 @@
 //! Routes backend open completions to the current generation and reclaims stale sessions.
 use crate::backend::{BackendError, BookBackend, OpenedBook, SessionId};
-use crate::ui_marshal::Generation;
+use crate::ui_marshal::{Epoch, Generation};
 use crate::ViewerWindow;
 use gashuu_core::{ArchivePolicy, BookId, CacheConfig};
 use std::rc::Rc;
@@ -65,9 +65,9 @@ impl OpenController {
         cache: CacheConfig,
     ) {
         self.close_orphans();
-        let notify = move |epoch| {
+        let notify = move |epoch: Epoch| {
             if let Some(ui) = weak.upgrade() {
-                ui.invoke_open_finalize(epoch as i32);
+                ui.invoke_open_finalize(epoch.to_slint());
             }
         };
         self.start_with(request, policy, cache, notify);
@@ -78,7 +78,7 @@ impl OpenController {
         request: BookId,
         policy: ArchivePolicy,
         cache: CacheConfig,
-        notify: impl FnOnce(usize) + Send + 'static,
+        notify: impl FnOnce(Epoch) + Send + 'static,
     ) {
         let ticket = self.generation.begin();
         let orphans = self.orphans.clone();
@@ -98,12 +98,12 @@ impl OpenController {
                     guard,
                 };
                 let _ = ticket.deliver(|slot| *slot = Some(pending));
-                notify(ticket.id());
+                notify(ticket.epoch());
             }),
         );
     }
 
-    pub(crate) fn take_outcome(&self, epoch: usize) -> Option<PendingOpen> {
+    pub(crate) fn take_outcome(&self, epoch: Epoch) -> Option<PendingOpen> {
         self.close_orphans();
         self.generation.take(epoch).flatten()
     }
@@ -113,6 +113,13 @@ impl OpenController {
 mod tests {
     use super::*;
     use crate::backend::fake::{Call, FakeBackend};
+
+    #[test]
+    fn take_outcome_before_any_open_is_none() {
+        assert!(OpenController::new(FakeBackend::new())
+            .take_outcome(Epoch::from_slint(1).unwrap())
+            .is_none());
+    }
 
     #[test]
     fn superseded_completion_notifies_with_its_own_epoch() {
@@ -137,7 +144,10 @@ mod tests {
                 is_dir: true,
             }),
         );
-        assert_eq!(*notifications.lock().unwrap(), [1]);
+        assert_eq!(
+            *notifications.lock().unwrap(),
+            [Epoch::from_slint(2).unwrap()]
+        );
     }
 
     #[test]
@@ -165,8 +175,14 @@ mod tests {
                 is_dir: true,
             }),
         );
-        assert_eq!(*notifications.lock().unwrap(), [2]);
-        let (request, result) = ctrl.take_outcome(2).unwrap().into_result();
+        assert_eq!(
+            *notifications.lock().unwrap(),
+            [Epoch::from_slint(3).unwrap()]
+        );
+        let (request, result) = ctrl
+            .take_outcome(Epoch::from_slint(3).unwrap())
+            .unwrap()
+            .into_result();
         assert_eq!(request, b);
         assert_eq!(result.unwrap().session, current);
 
@@ -182,7 +198,10 @@ mod tests {
                 is_dir: true,
             }),
         );
-        assert_eq!(*notifications.lock().unwrap(), [2, 1]);
+        assert_eq!(
+            *notifications.lock().unwrap(),
+            [Epoch::from_slint(3).unwrap(), Epoch::from_slint(2).unwrap()]
+        );
         let epoch = notifications.lock().unwrap()[1];
         assert!(ctrl.take_outcome(epoch).is_none());
         assert_eq!(
@@ -193,7 +212,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [Call::Close(old)]
         );
-        assert!(ctrl.take_outcome(2).is_none());
+        assert!(ctrl.take_outcome(Epoch::from_slint(3).unwrap()).is_none());
     }
 
     #[test]
@@ -221,13 +240,19 @@ mod tests {
                 is_dir: true,
             }),
         );
-        assert_eq!(*notifications.lock().unwrap(), [1]);
+        assert_eq!(
+            *notifications.lock().unwrap(),
+            [Epoch::from_slint(2).unwrap()]
+        );
         let epoch = notifications.lock().unwrap()[0];
         let (request, result) = ctrl.take_outcome(epoch).unwrap().into_result();
         assert_eq!(request, id);
         assert_eq!(result.unwrap().session, session);
         assert!(ctrl.take_outcome(epoch).is_none());
-        assert_eq!(*notifications.lock().unwrap(), [1]);
+        assert_eq!(
+            *notifications.lock().unwrap(),
+            [Epoch::from_slint(2).unwrap()]
+        );
         assert!(!backend
             .calls()
             .iter()
@@ -251,7 +276,10 @@ mod tests {
                 detail: "gone".into(),
             }),
         );
-        assert_eq!(*notifications.lock().unwrap(), [1]);
+        assert_eq!(
+            *notifications.lock().unwrap(),
+            [Epoch::from_slint(2).unwrap()]
+        );
         assert!(ctrl.orphans.lock().unwrap().is_empty());
         let epoch = notifications.lock().unwrap()[0];
         assert!(ctrl.take_outcome(epoch).is_none());
@@ -290,13 +318,16 @@ mod tests {
                 }),
             );
         }
-        assert!(ctrl.take_outcome(1).is_none());
-        let (request, result) = ctrl.take_outcome(2).unwrap().into_result();
+        assert!(ctrl.take_outcome(Epoch::from_slint(2).unwrap()).is_none());
+        let (request, result) = ctrl
+            .take_outcome(Epoch::from_slint(3).unwrap())
+            .unwrap()
+            .into_result();
         let opened = result.unwrap();
         assert_eq!(request, b);
         assert_eq!(opened.session, current);
         assert_eq!(opened.page_count, 0);
-        assert!(ctrl.take_outcome(2).is_none());
+        assert!(ctrl.take_outcome(Epoch::from_slint(3).unwrap()).is_none());
         assert_eq!(
             backend
                 .calls()
@@ -349,8 +380,11 @@ mod tests {
                 is_dir: false,
             }),
         );
-        assert!(ctrl.take_outcome(1).is_none());
-        let (request, result) = ctrl.take_outcome(2).unwrap().into_result();
+        assert!(ctrl.take_outcome(Epoch::from_slint(2).unwrap()).is_none());
+        let (request, result) = ctrl
+            .take_outcome(Epoch::from_slint(3).unwrap())
+            .unwrap()
+            .into_result();
         let opened = result.unwrap();
         assert_eq!(request, next);
         assert_eq!(opened.id, next);
@@ -358,7 +392,7 @@ mod tests {
         assert_eq!(opened.page_count, 5);
         assert_eq!(opened.skipped, 1);
         assert!(opened.listing_truncated);
-        assert!(ctrl.take_outcome(2).is_none());
+        assert!(ctrl.take_outcome(Epoch::from_slint(3).unwrap()).is_none());
         assert_eq!(
             backend
                 .calls()
@@ -386,7 +420,10 @@ mod tests {
             }),
         );
         assert!(matches!(
-            ctrl.take_outcome(1).unwrap().into_result().1,
+            ctrl.take_outcome(Epoch::from_slint(2).unwrap())
+                .unwrap()
+                .into_result()
+                .1,
             Err(BackendError::Missing { .. })
         ));
     }

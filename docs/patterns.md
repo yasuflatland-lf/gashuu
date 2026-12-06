@@ -567,9 +567,9 @@ event-loop thread. The backend checks the session or cover generation again
 just before delivery so `close` and `cancel_covers` also suppress results
 already queued for the UI.
 
-Use `ui_done` to guard controller state with the current epoch and the
-window's weak handle. It executes the body in the completion on the same
-event-loop turn. A stale epoch or a closed window drops the UI update.
+Use an `EpochCounter` for each controller's async stream. Pass its `EpochGuard`
+and the window's weak handle to `ui_done`. It executes the body on the same
+event-loop turn if the guard is current and the window is alive.
 
 Controller tests can inject `FakeBackend`, inspect the recorded calls and use
 `complete_*` to choose when each result reaches the test thread. Complete
@@ -595,12 +595,13 @@ cannot apply.
 ### Session lifetime and thumbnail generations
 
 Closing a backend session suppresses pending thumbnail deliveries, including results already
-queued for the UI. Each strip start also advances the epoch. The `ui_done` callback checks
-that epoch and upgrades the weak window before converting the image and updating its row.
+queued for the UI. Starting or clearing the strip advances its `EpochCounter`. Each
+thumbnail completion carries the guard issued for its strip generation. The `ui_done`
+callback checks that guard and upgrades the weak window before updating its row.
 
 When deletion or an empty-book rejection closes the open session without a replacement,
 `clear_closed_book_view` releases both page images, resets the page dispatch target and
-reservations, and clears the thumbnail rows while advancing the strip epoch. It clears the
+reservations, and clears the thumbnail rows while advancing the strip counter. It clears the
 title and synchronizes the page controls from the closed state. The caller owns the Library
 status line so the deletion or empty-book notice remains visible.
 
@@ -608,12 +609,13 @@ status line so the deletion or empty-book notice remains visible.
 
 A carousel rebuild resolves focus against the new visible rows before dispatching covers, so the focused book is requested first.
 
-`CoverController` calls `backend.cancel_covers()` before dispatching each generation.
-Its `ui_done` callbacks also check the epoch for cover and count results. The controller
+`CoverController` calls `backend.cancel_covers()` and advances its `EpochCounter`
+before dispatching each generation. Its `ui_done` callbacks check the resulting
+`EpochGuard` for both cover and count results. The controller
 fetches the model and builds the `slint::Image` on the UI thread.
 
 Leaving the Library suspends the stream, cancels pending requests and advances the
-epoch before clearing loaded images in place. The row count and focused index stay
+counter before clearing loaded images in place. The row count and focused index stay
 valid. A rebuild while reading (for example, after a settings change or a completed
 add or removal) creates loading rows and persists resolved counts without dispatching
 covers. Returning to the Library resumes the stream before the usual rebuild.
@@ -643,7 +645,7 @@ also removes it from the next request list.
 
 RACE IDEMPOTENCY via the mutator's bool: open-time removal (`OpenBookUseCase::run`) and cover-time removal (`on_empty_book_detected`) can race for the same book. `Library::remove` is idempotent and returns `bool` (`false` when the book was already absent); BOTH paths gate the notice on `removed == true`, so the loser of the race stays SILENT (no double-remove, no double-notice) but still rebuilds the carousel to stay consistent. Edge case needing NO new code: `Library::remove` already clears `last_opened` when it pointed at the removed book (verified at recon — see architecture.md "Library aggregate"), so a continue-reading bookmark cannot dangle at a removed book.
 
-### Worker → UI ACTION that carries a COLLECTION: hold the `Send` accumulator in the controller, pass only an epoch token through the callback (issue 206, bulk-add probe)
+### Worker → UI ACTION that carries a COLLECTION: hold the `Send` accumulator in the controller, pass only an `Epoch` through the callback (issue 206, bulk-add probe)
 
 The add controller holds one `Generation<Vec<ProbeOutcome>>` per batch. It converts each desktop
 path to a request ID and asks the backend to probe it. The completion retains the original path
@@ -654,10 +656,11 @@ For a browser upload, the controller uses the imported ID, title and page count 
 
 Each completion pushes its outcome through its generation ticket on the UI thread. The number
 of accumulated outcomes supplies the progress tick. When the batch is full, the controller
-invokes `add-finalize(epoch)` once. An empty pick invokes it immediately. A superseded ticket
-cannot update progress or finalize the newer batch.
+invokes `add-finalize` with the ticket's `Epoch::to_slint()` value. An empty pick
+invokes it immediately. A superseded ticket cannot update progress or finalize the newer batch.
 
-The finalize handler uses `take_outcomes(epoch)` to drain the current batch in input order.
+The finalize handler decodes the Slint `int` with `Epoch::from_slint`, which rejects zero and
+negative values. It uses `take_outcomes(epoch)` to drain the current batch in input order.
 This keeps insertion, focus and skip reporting deterministic even when probes finish out of
 order. The library mutation, save, carousel rebuild and notice all run in that handler.
 

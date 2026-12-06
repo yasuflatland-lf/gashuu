@@ -1,7 +1,7 @@
 //! Tracks in-flight spread requests and applies the current target's pages together.
 
 use crate::backend::{BookBackend, SessionId, SpreadPages};
-use crate::ui_marshal::ui_done;
+use crate::ui_marshal::{ui_done, Epoch, EpochCounter};
 use crate::{apply_spread_images, to_slint_image, ViewerWindow};
 use gashuu_core::DecodedImage;
 use std::cell::RefCell;
@@ -9,8 +9,6 @@ use std::collections::HashSet;
 #[cfg(not(target_arch = "wasm32"))]
 use std::marker::PhantomData;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use std::sync::Arc;
 
 /// Owns viewer page-decode dispatch bookkeeping.
 ///
@@ -18,7 +16,7 @@ use std::sync::Arc;
 /// decode dispatches for a page while a result is in flight, and handlers clear
 /// it when the corresponding scalar callback is applied.
 pub struct PageController {
-    epoch: Arc<AtomicUsize>,
+    epoch: EpochCounter,
     dispatched: RefCell<HashSet<usize>>,
     target: RefCell<Option<SpreadTarget>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -37,7 +35,7 @@ impl PageController {
     pub fn new(backend: Rc<dyn BookBackend>) -> Self {
         Self {
             backend,
-            epoch: Arc::default(),
+            epoch: EpochCounter::new(),
             dispatched: RefCell::default(),
             target: RefCell::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -48,25 +46,25 @@ impl PageController {
         self.backend.as_ref()
     }
 
-    /// Current generation number.
-    pub fn current_epoch(&self) -> usize {
-        self.epoch.load(Relaxed)
+    /// Current generation.
+    pub fn current_epoch(&self) -> Epoch {
+        self.epoch.current().epoch()
     }
 
     /// Start a fresh page-result generation and clear all dispatch reservations.
     ///
     /// Use this when the currently targeted spread/source changes and late
     /// marshals from the previous generation must be ignored.
-    pub fn begin_generation(&self) -> usize {
+    pub fn begin_generation(&self) -> Epoch {
         self.dispatched.borrow_mut().clear();
-        self.epoch.fetch_add(1, Relaxed).wrapping_add(1)
+        self.epoch.advance().epoch()
     }
 
     /// Reset the controller for a different opened book/source.
     ///
     /// Opening a new source must both clear dispatch dedup state and advance the
     /// epoch so any late marshals from the previous book are dropped.
-    pub fn reset_for_source(&self) -> usize {
+    pub fn reset_for_source(&self) -> Epoch {
         *self.target.borrow_mut() = None;
         self.begin_generation()
     }
@@ -78,7 +76,7 @@ impl PageController {
         leading_idx: usize,
         trailing_idx: Option<usize>,
         single: bool,
-    ) -> usize {
+    ) -> Epoch {
         let next = SpreadTarget {
             leading_idx,
             trailing_idx,
@@ -95,7 +93,7 @@ impl PageController {
 
     /// Clear the current target and advance the epoch once if a spread was
     /// active. Used when the viewer has no displayable source.
-    pub fn clear_target(&self) -> usize {
+    pub fn clear_target(&self) -> Epoch {
         let had_target = self.target.borrow_mut().take().is_some();
         if had_target {
             self.begin_generation()
@@ -174,12 +172,9 @@ impl PageController {
             session,
             request.leading.index,
             request.trailing.as_ref().map(|slot| slot.index),
-            ui_done(
-                ui_weak,
-                self.epoch.clone(),
-                self.current_epoch(),
-                move |ui, pages| finish_decode_spread(ui, pages, request.single),
-            ),
+            ui_done(ui_weak, self.epoch.current(), move |ui, pages| {
+                finish_decode_spread(ui, pages, request.single)
+            }),
         );
         status
     }
@@ -301,6 +296,7 @@ mod tests {
     use proptest::prelude::*;
     use slint::ComponentHandle;
     use std::cell::RefCell;
+    use std::sync::Arc;
 
     fn headless_window() -> ViewerWindow {
         struct HeadlessPlatform;
@@ -343,8 +339,8 @@ mod tests {
             let controller = PageController::new(FakeBackend::new());
             let mut reserved = HashSet::new();
             let mut target = None;
-            let mut epoch = 0;
-            prop_assert_eq!(controller.current_epoch(), epoch);
+            let mut changes = 0;
+            prop_assert_eq!(controller.current_epoch().get(), 1 + changes);
             for op in ops {
                 match op {
                     DispatchOp::Reserve(page) => {
@@ -357,20 +353,20 @@ mod tests {
                     DispatchOp::SetTarget(leading, trailing) => {
                         let next = Some((leading, trailing));
                         if target != next {
-                            epoch += 1;
+                            changes += 1;
                             reserved.clear();
                             target = next;
                         }
-                        prop_assert_eq!(controller.set_target(leading, trailing, trailing.is_none()), epoch);
+                        prop_assert_eq!(controller.set_target(leading, trailing, trailing.is_none()).get(), 1 + changes);
                     }
                     DispatchOp::ResetSource => {
-                        epoch += 1;
+                        changes += 1;
                         target = None;
                         reserved.clear();
-                        prop_assert_eq!(controller.reset_for_source(), epoch);
+                        prop_assert_eq!(controller.reset_for_source().get(), 1 + changes);
                     }
                 }
-                prop_assert_eq!(controller.current_epoch(), epoch);
+                prop_assert_eq!(controller.current_epoch().get(), 1 + changes);
                 prop_assert_eq!(&*controller.dispatched.borrow(), &reserved);
             }
         }
@@ -396,13 +392,13 @@ mod tests {
         let epoch = controller.current_epoch();
 
         let first = controller.set_target(1, None, true);
-        assert!(first > epoch);
+        assert_ne!(first, epoch);
         assert_eq!(controller.set_target(1, None, true), first);
 
         assert!(controller.reserve_dispatch(1));
         let second = controller.set_target(2, Some(3), false);
 
-        assert!(second > first);
+        assert_ne!(second, first);
         assert!(!controller.dispatched.borrow().contains(&1));
     }
 
@@ -453,7 +449,7 @@ mod tests {
                 missing: true,
             }),
         );
-        assert!(pages.set_target(1, None, true) > epoch);
+        assert!(pages.set_target(1, None, true).get() > epoch.get());
         assert!(pages.reserve_dispatch(1));
         backend.complete_spread(
             0,
