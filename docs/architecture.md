@@ -1309,6 +1309,10 @@ drain only a started, current generation.
 that state to the Slint fields of thumbnail and carousel rows. `patch_row` and
 `patch_vec_row` update rows by position. `image_row_done` uses `ui_done` to guard the
 completion before converting decoded pixels and patching the current model on the UI thread.
+`ImageSlot`, `patch_row` and `image_row_done` supersede the scrubber guidance (`ThumbState`,
+`thumb_state_at`) and loader-failure guidance (`ThumbCell`, `apply_loaded_cover`,
+`set_cover_failed`, `mark_cover_failed`) in [patterns.md](patterns.md) and
+[test-audit-ui.md](test-audit-ui.md) (full documentation update deferred to #865).
 
 **`thumbnail_strip.rs`** owns the strip model on desktop and web. On open it creates one
 placeholder per page and requests the first 16 pages (or the whole book if shorter) via

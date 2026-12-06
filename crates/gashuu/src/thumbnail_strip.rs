@@ -81,9 +81,10 @@ pub(crate) fn thumbnail_slot_at(model: &ModelRc<ThumbnailItem>, page: usize) -> 
             // `page` is outside the thumbnail model (strip/page_count desync): fall back to
             // the neutral loading placeholder, but log so the desync is diagnosable.
             tracing::warn!(
+                target: "gashuu::carousel",
                 page,
                 row_count = model.row_count(),
-                "thumb_state_at: page outside thumbnail model (strip/page_count desync)"
+                "thumbnail_slot_at: page outside thumbnail model (strip/page_count desync)"
             );
             ImageSlot::Loading
         }

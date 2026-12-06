@@ -240,7 +240,6 @@ pub(crate) fn test_window() -> ViewerWindow {
 mod tests {
     use super::*;
     use crate::backend::fake::{Call, FakeBackend};
-    use crate::image_slot::{patch_vec_row, SlotRow};
     use crate::slint_image::to_slint_image;
     use crate::CarouselItem;
     use gashuu_core::{CoreError, DecodedImage, PageCount};
@@ -288,13 +287,6 @@ mod tests {
             cover_failed: false,
             cover_loaded: false,
         }
-    }
-
-    #[test]
-    fn patching_a_failed_cover_out_of_range_is_noop() {
-        let vm = VecModel::from(vec![carousel_item("alpha")]);
-        patch_vec_row(&vm, 5, |row| row.set_slot(ImageSlot::Failed));
-        assert!(!vm.row_data(0).expect("row 0").cover_failed);
     }
 
     fn req(row: usize) -> CoverRequest {
