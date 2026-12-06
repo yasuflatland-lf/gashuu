@@ -23,9 +23,13 @@ caller receives the fallback error.
 ### PageSource trait
 
 Requires `Send + Sync` so `Arc<dyn PageSource>` can be shared with rayon worker threads during
-prefetch. `skipped_count(&self)->usize` is a TRAIT method — default `0`, overridden by
-`FolderSource`/`ZipSource`/`RarSource` so the `Arc<dyn PageSource>` from `ArchiveLoader` exposes
-it uniformly and `MockPageSource`/future sources need no change.
+prefetch. `list_pages()` returns the page names in stable display order. `page_count()` defaults
+to the length of that list. Folder, ZIP, and RAR sources override it to read the length of their
+frozen listing directly, without allocating a list or cloning names.
+`read_bytes(index)` returns `IndexOutOfRange` when the index is at or beyond the count.
+
+`skipped_count()` defaults to zero. Folder, ZIP, and RAR sources return the count accumulated
+during listing.
 
 `listing_truncated(&self) -> bool` sits beside it with the same defaulting discipline — `false` on
 the trait, `false` for `FolderSource`/`ZipSource` (their walks are resumable), `true` only for
@@ -41,7 +45,8 @@ isolation of RAR/CBR and AVIF decoders.
 
 ### FolderSource
 
-Top-level directory walk with natural filename ordering (`max_depth(1)`, no recursion).
+Top-level directory walk with natural filename ordering (`max_depth(1)`). The walk admits only
+regular files, and the membership rule checks macOS metadata against the full entry path.
 
 ### ZipSource
 
@@ -65,6 +70,14 @@ nested images like `ZipSource`. Lock-free via reopen + sequential-skip (RAR has 
 each `read_bytes` opens its OWN `::unrar::Archive` + `open_for_processing()`, then
 `read_header()`/`skip()` walks forward to the target's `seq_index` before `read()`.
 
+### Shared page listing
+
+`page_source/listing.rs` contains `ListingBuilder` and `PageListing`. Each source feeds its
+enumerated entries to the builder, which applies the membership policy, reads size only for image
+candidates, and counts unreadable entries and unsafe image names. The builder sorts by display
+path with `natural_path_cmp`. The resulting listing owns page names, format-specific metadata,
+and the skip count. It serves page counts, names, and checked index lookups.
+
 ### entry_policy.rs
 
 Shared image-extension recognition (`IMAGE_EXTS`, `has_image_ext`) and archive-entry path
@@ -73,17 +86,14 @@ were extracted from `folder.rs` so `FolderSource`/`ZipSource`/`RarSource` recogn
 identically. `enclosed_name` is the traversal/zip-slip guard rejecting absolute /
 root-or-prefix / any `..` paths, mirroring `zip`'s protection for RAR entries; `MAX_ENTRY_BYTES`
 lives here (neutral shared 500 MB archive-entry ceiling imported by
-both `zip.rs` and `rar.rs`). Page sources share the `natural_path_cmp` comparator in
-`ordering.rs`. The pre-allocation bound (`INITIAL_READ_CAPACITY`,
+the three sources). The pre-allocation bound (`INITIAL_READ_CAPACITY`,
 `initial_capacity`) and the post-materialization rejection (`reject_over_actual`) live here too —
 see the two paragraphs below.
 
-Two shared archive-entry helpers also live here so the rule is single-owned rather than
-open-coded (and drifting) in each source. `classify_entry(name, is_dir, declared_size, max) ->
-EntryClass {Page, Skip, Ignore}` is the page-membership decision both `ZipSource` and `RarSource`
-make after `enclosed_name`: directories / non-images / macOS metadata are `Ignore`d as expected
-noise, an oversized image is a counted `Skip`, everything else is a `Page` (the membership check
-precedes the size check). `cap_or_reject(src, name, max, capacity_hint)` is the read-time streaming
+`classify_entry(name, is_dir, declared_size, max)` is the page-membership decision shared by all
+three sources. `is_page_candidate` filters out directories, non-images, and macOS metadata. An image
+over the size ceiling is a counted `Skip`, and an image within the ceiling is a `Page`.
+`cap_or_reject(src, name, max, capacity_hint)` is the read-time streaming
 size cap (`take(max + 1)` + length check → `EntryTooLarge`) shared by `FolderSource` and
 `ZipSource`. Its `capacity_hint` is a BOUNDED growth hint, never the defense: `ZipSource` derives it
 via `initial_capacity(entry.size())`, which clamps the declared size to `INITIAL_READ_CAPACITY`
@@ -115,12 +125,16 @@ components match.
 `.rar` select `Rar`. For an unknown extension, a single read of up to six bytes checks the ZIP
 signatures and the RAR prefix `Rar!\x1A\x07`. Unrecognized files return `UnsupportedFormat`.
 `detect_kind(name, head)` applies the same extension and magic rules to supplied data.
+`detect_kind_by_content(head)` checks magic bytes alone. The worker uses it to identify RAR
+content during upload probing.
 
 `open_read_at(name, src)` opens ZIP sources through `ReadAt` and returns
 `Arc<dyn PageSource>`. It returns `FormatDisabled { kind: ArchiveKind::Rar }` for RAR.
-`probe_page_count_read_at(name, src)` and `probe_page_count_with_policy(path, policy)` share
-the check that a successfully opened book contains at least one image page. Both return
-`PageCount` or `CoreError::EmptyBook { label }`, and propagate open errors unchanged. The label
+`probe_page_count_read_at(name, src)` and `probe_page_count_with_policy(path, policy)` use
+`PageSource::page_count()` to check that a successfully opened book contains at least one image
+page. Both return `PageCount` or `CoreError::EmptyBook { label }`, and propagate open errors.
+Zero pages yields `EmptyBook` even when all image entries were skipped or a damaged RAR header
+truncated the listing. The label
 in `EmptyBook` or `UnsupportedFormat` is the supplied name or the path's display string. See
 [ADR-0009](ADRs/0009-reject-empty-books.md) and [patterns.md](patterns.md).
 
