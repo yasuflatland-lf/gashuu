@@ -466,10 +466,10 @@ pub(crate) fn format_notices(
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn storage_text(
     loader: &FluentLanguageLoader,
-    status: &crate::storage_status::StorageStatus,
-    guidance: &crate::storage_status::Guidance,
+    status: &crate::platform::web::storage_status::StorageStatus,
+    guidance: &crate::platform::web::storage_status::Guidance,
 ) -> (String, String, String, String) {
-    use crate::storage_status::{format_bytes, format_usage, Guidance};
+    use crate::platform::web::storage_status::{format_bytes, format_usage, Guidance};
     let unknown = fl!(loader, "storage-unknown");
     let (usage, percent) = status
         .usage

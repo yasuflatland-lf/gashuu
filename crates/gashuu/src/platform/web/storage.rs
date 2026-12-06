@@ -1,4 +1,4 @@
-use crate::storage_status::StorageStatus;
+use crate::platform::web::storage_status::StorageStatus;
 use js_sys::Reflect;
 use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
@@ -37,7 +37,7 @@ pub(crate) async fn read_status() -> StorageStatus {
         usage: number("usage"),
         quota: number("quota"),
         standalone,
-        ios_family: crate::web_ios::is_ios_family(
+        ios_family: crate::platform::web::ios::is_ios_family(
             &navigator.user_agent().unwrap_or_default(),
             navigator.max_touch_points() as u32,
         ),

@@ -1,27 +1,24 @@
 use super::report_save_error;
 use crate::add_controller::AddController;
+use crate::backend::BookServices;
 use crate::dialog_session::{DialogScope, DialogSession};
 use crate::enum_adapters::{
     cover_mode_to_index, fit_mode_to_index, index_to_cover_mode, index_to_fit_mode,
     index_to_language, index_to_reading_direction, index_to_spread_mode, language_to_index,
     reading_direction_to_index, spread_mode_to_index,
 };
-use crate::library_model::{LibrarySearchState, LibrarySelectionState};
 use crate::runtime_view::RuntimeView;
-use crate::stores::{save_library, save_settings, LibraryStoreHandle, SettingsStoreHandle};
+use crate::stores::PersistenceContext;
 use crate::ui_marshal::with_ui;
 use crate::viewer_presenter::ViewerPresenter;
-use crate::viewer_state::ViewerState;
-use crate::viewport::ViewportState;
 use crate::{
-    cover_loader, i18n, push_selection_toolbar_state, refresh_library_carousel, CarouselRefresh,
-    LeavePointService, ViewModeRoute, ViewerWindow,
+    i18n, push_selection_toolbar_state, refresh_library_carousel, CarouselRefresh, ViewModeRoute,
+    ViewerWindow,
 };
-use gashuu_core::{Library, Settings, ThumbStore, ViewOverride};
+use gashuu_core::{ThumbStore, ViewOverride};
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
 
 fn clear_storage_after_library_save(
     library_save_succeeded: bool,
@@ -60,59 +57,24 @@ fn clear_storage_after_library_save(
 /// Registers the settings/shortcuts dialog lifecycle callbacks (open, close,
 /// shortcuts overlay open/close, reset overrides,
 /// and the immediate data-clearing actions) onto `ui`.
-/// Panel constraint (#151): explicit handle list IS the dependency list — no AppState bundle.
-/// `covers`/`search`/`selection` are threaded in for the clear-reading-history
-/// refresh, which rebuilds the library carousel after emptying the library.
-#[allow(clippy::too_many_arguments)]
+/// Wiring dependencies follow the Wiring contexts section in docs/conventions.md.
 pub(crate) fn wire_settings_handlers(
     ui: &ViewerWindow,
     viewer: &ViewerPresenter,
-    state: &Rc<RefCell<ViewerState>>,
-    viewport: &Rc<RefCell<ViewportState>>,
-    settings: &Rc<RefCell<Settings>>,
+    carousel: &CarouselRefresh,
+    persistence: &PersistenceContext,
+    services: &BookServices,
     dialog_session: &Rc<RefCell<DialogSession>>,
-    library: &Rc<RefCell<Library>>,
-    leave_point: &Rc<LeavePointService>,
-    covers: &Rc<cover_loader::CoverController>,
-    search: &Rc<RefCell<LibrarySearchState>>,
-    selection: &Rc<RefCell<LibrarySelectionState>>,
-    localizer: &Rc<i18n::Localizer>,
-    settings_store: &SettingsStoreHandle,
-    library_store: &LibraryStoreHandle,
-    importer: Option<Rc<dyn crate::backend::BookImporter>>,
     adder: &Rc<AddController>,
-    thumbs: Arc<dyn ThumbStore>,
 ) {
-    let state = Rc::clone(state);
-    let viewport = Rc::clone(viewport);
-    let settings = Rc::clone(settings);
-    let dialog_session = Rc::clone(dialog_session);
-    let library = Rc::clone(library);
-    let leave_point = Rc::clone(leave_point);
-    let covers = Rc::clone(covers);
-    let search = Rc::clone(search);
-    let selection = Rc::clone(selection);
-    let localizer = Rc::clone(localizer);
-    let settings_store = Rc::clone(settings_store);
-    let library_store = Rc::clone(library_store);
-    // One carousel-refresh bundle for this fn's callbacks; each callback captures a clone.
-    let carousel = CarouselRefresh {
-        library: Rc::clone(&library),
-        library_store: Rc::clone(&library_store),
-        covers,
-        search: Rc::clone(&search),
-        selection: Rc::clone(&selection),
-        localizer: Rc::clone(&localizer),
-    };
-
     // Open the settings dialog. Display modes are read from the RUNTIME source of truth
     // so it never shows a stale value. Cache, preload and tracking come from Settings.
     {
         let ui_weak = ui.as_weak();
-        let settings = Rc::clone(&settings);
-        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
-        let localizer = Rc::clone(&localizer);
-        let dialog_session = Rc::clone(&dialog_session);
+        let persistence = persistence.clone();
+        let runtime = RuntimeView::new(Rc::clone(viewer.state()), Rc::clone(viewer.viewport()));
+        let carousel = carousel.clone();
+        let dialog_session = Rc::clone(dialog_session);
         ui.on_open_settings(move || {
             with_ui(&ui_weak, |ui| {
                 // screen 1 = Viewer (per-book), screen 0 = Library (global defaults).
@@ -122,8 +84,10 @@ pub(crate) fn wire_settings_handlers(
                     DialogScope::Library
                 };
                 let per_book = scope == DialogScope::Viewer;
-                dialog_session.borrow_mut().open(scope, &runtime, &settings);
-                let s = settings.borrow();
+                dialog_session
+                    .borrow_mut()
+                    .open(scope, &runtime, &persistence.settings);
+                let s = persistence.settings.borrow();
                 let view = runtime.current();
                 ui.set_reading_direction_index(reading_direction_to_index(view.reading_direction));
                 ui.set_spread_mode_index(spread_mode_to_index(view.spread_mode));
@@ -141,7 +105,7 @@ pub(crate) fn wire_settings_handlers(
                 ui.set_settings_update_status(Default::default());
                 ui.set_language_index(language_to_index(s.language));
                 ui.set_key_bindings_text(
-                    crate::i18n::dynamic::shortcuts_help(localizer.loader()).into(),
+                    crate::i18n::dynamic::shortcuts_help(carousel.localizer.loader()).into(),
                 );
                 ui.set_settings_per_book(per_book);
                 ui.set_show_settings(true);
@@ -153,12 +117,10 @@ pub(crate) fn wire_settings_handlers(
     // restore focus to the matching FocusScope (screen 0 Library, 1 Viewer) or keys die.
     {
         let ui_weak = ui.as_weak();
-        let settings = Rc::clone(&settings);
-        let runtime = RuntimeView::new(Rc::clone(&state), Rc::clone(&viewport));
-        let leave_point = Rc::clone(&leave_point);
-        let localizer = Rc::clone(&localizer);
-        let dialog_session = Rc::clone(&dialog_session);
-        let settings_store = Rc::clone(&settings_store);
+        let persistence = persistence.clone();
+        let runtime = RuntimeView::new(Rc::clone(viewer.state()), Rc::clone(viewer.viewport()));
+        let carousel = carousel.clone();
+        let dialog_session = Rc::clone(dialog_session);
         ui.on_close_settings(move || {
             with_ui(&ui_weak, |ui| {
                 ui.set_show_settings(false);
@@ -172,43 +134,53 @@ pub(crate) fn wire_settings_handlers(
 
                 match scope {
                     DialogScope::Library => {
-                        if let Err(e) = leave_point.persist(ViewModeRoute::DialogClosedOnLibrary) {
+                        if let Err(e) = persistence
+                            .leave_point
+                            .persist(ViewModeRoute::DialogClosedOnLibrary)
+                        {
                             report_save_error(
                                 &ui,
-                                localizer.loader(),
+                                carousel.localizer.loader(),
                                 super::SaveTarget::Library,
                                 &e,
                                 "failed to save library from dialog",
                             );
                         }
-                        if let Err(e) = save_settings(&settings_store, &settings.borrow()) {
+                        if let Err(e) = persistence.save_settings() {
                             report_save_error(
                                 &ui,
-                                localizer.loader(),
+                                carousel.localizer.loader(),
                                 super::SaveTarget::Settings,
                                 &e,
                                 "failed to save settings from dialog",
                             );
                         }
-                        dialog_session.borrow_mut().end(&runtime, &settings);
+                        dialog_session
+                            .borrow_mut()
+                            .end(&runtime, &persistence.settings);
                     }
                     DialogScope::Viewer => {
-                        dialog_session.borrow_mut().end(&runtime, &settings);
+                        dialog_session
+                            .borrow_mut()
+                            .end(&runtime, &persistence.settings);
                         // Persist the four view modes to this book's override.
                         // cache/preload/track are global, so save Settings too.
-                        if let Err(e) = leave_point.persist(ViewModeRoute::DialogClosedOnViewer) {
+                        if let Err(e) = persistence
+                            .leave_point
+                            .persist(ViewModeRoute::DialogClosedOnViewer)
+                        {
                             report_save_error(
                                 &ui,
-                                localizer.loader(),
+                                carousel.localizer.loader(),
                                 super::SaveTarget::Library,
                                 &e,
                                 "failed to save library from dialog",
                             );
                         }
-                        if let Err(e) = save_settings(&settings_store, &settings.borrow()) {
+                        if let Err(e) = persistence.save_settings() {
                             report_save_error(
                                 &ui,
-                                localizer.loader(),
+                                carousel.localizer.loader(),
                                 super::SaveTarget::Settings,
                                 &e,
                                 "failed to save settings from dialog",
@@ -258,21 +230,21 @@ pub(crate) fn wire_settings_handlers(
     {
         let viewer = viewer.clone();
         let ui_weak = ui.as_weak();
-        let settings = Rc::clone(&settings);
+        let persistence = persistence.clone();
         let runtime = RuntimeView::new(Rc::clone(viewer.state()), Rc::clone(viewer.viewport()));
-        let dialog_session = Rc::clone(&dialog_session);
-        let library = Rc::clone(&library);
-        let library_store = Rc::clone(&library_store);
+        let dialog_session = Rc::clone(dialog_session);
+        let carousel = carousel.clone();
         ui.on_reset_overrides(move || {
             with_ui(&ui_weak, |ui| {
                 if let Some(id) = viewer.state().borrow().open_book().cloned() {
-                    let changed = library
+                    let changed = carousel
+                        .library
                         .borrow_mut()
                         .set_overrides(&id, ViewOverride::none());
                     if !changed {
                         tracing::warn!(id = %id, "reset override: open book not found in library");
                     }
-                    if let Err(e) = save_library(&library_store, &library.borrow()) {
+                    if let Err(e) = persistence.save_library(&carousel.library.borrow()) {
                         report_save_error(
                             &ui,
                             viewer.localizer().loader(),
@@ -284,7 +256,7 @@ pub(crate) fn wire_settings_handlers(
                 }
                 dialog_session
                     .borrow_mut()
-                    .reset_to_global(&runtime, &settings);
+                    .reset_to_global(&runtime, &persistence.settings);
                 viewer.refresh(&ui);
                 // Sync the open dialog's combos to the now-global values.
                 let view = runtime.current();
@@ -300,26 +272,20 @@ pub(crate) fn wire_settings_handlers(
     // recent-files, persists, rebuilds the carousel IN PLACE; the open viewer is untouched.
     {
         let ui_weak = ui.as_weak();
-        let settings = Rc::clone(&settings);
-        let library = Rc::clone(&library);
-        let search = Rc::clone(&search);
-        let selection = Rc::clone(&selection);
-        let localizer = Rc::clone(&localizer);
-        let settings_store = Rc::clone(&settings_store);
-        let library_store = Rc::clone(&library_store);
         let carousel = carousel.clone();
+        let persistence = persistence.clone();
+        let services = services.clone();
         let adder = Rc::clone(adder);
-        let thumbs = Arc::clone(&thumbs);
         ui.on_clear_reading_history(move || {
             with_ui(&ui_weak, |ui| {
                 // Mutate then save under tight borrow scopes that drop before the
                 // refresh below (which re-borrows library/search/selection/settings).
-                library.borrow_mut().clear();
-                settings.borrow_mut().recent_sources.clear();
+                carousel.library.borrow_mut().clear();
+                persistence.settings.borrow_mut().recent_sources.clear();
                 // Save library and settings INDEPENDENTLY so each failure is diagnosed
                 // distinctly (a partial success is correctly reported).
-                let lib_err = save_library(&library_store, &library.borrow()).err();
-                let set_err = save_settings(&settings_store, &settings.borrow()).err();
+                let lib_err = persistence.save_library(&carousel.library.borrow()).err();
+                let set_err = persistence.save_settings().err();
                 if let Some(ref e) = lib_err {
                     tracing::error!(error = %e, "failed to persist library while clearing reading history");
                 }
@@ -330,8 +296,8 @@ pub(crate) fn wire_settings_handlers(
                 let sweep_ui = ui.as_weak();
                 if clear_storage_after_library_save(
                     lib_err.is_none(),
-                    thumbs.as_ref(),
-                    importer.as_deref(),
+                    services.thumb_store.as_ref(),
+                    services.importer.as_deref(),
                     &adder,
                     Box::new(move || {
                         #[cfg(target_arch = "wasm32")]
@@ -347,11 +313,11 @@ pub(crate) fn wire_settings_handlers(
                 // empty below, and stale decoded entries are harmless and LRU-evicted.
                 // Recompute the (now empty) search projection, drop the selection, and
                 // project into the carousel. In-memory state is cleared regardless of save.
-                search
+                carousel.search
                     .borrow_mut()
-                    .set_query(String::new(), &library.borrow());
+                    .set_query(String::new(), &carousel.library.borrow());
                 ui.set_library_search_query("".into());
-                selection.borrow_mut().clear();
+                carousel.selection.borrow_mut().clear();
                 refresh_library_carousel(
                     &ui,
                     &carousel,
@@ -360,9 +326,9 @@ pub(crate) fn wire_settings_handlers(
                 // Show failure status if either save failed; success only when both
                 // persisted cleanly.
                 let status = if lib_err.is_some() || set_err.is_some() {
-                    i18n::dynamic::reading_history_clear_failed(localizer.loader())
+                    i18n::dynamic::reading_history_clear_failed(carousel.localizer.loader())
                 } else {
-                    i18n::dynamic::reading_history_cleared(localizer.loader())
+                    i18n::dynamic::reading_history_cleared(carousel.localizer.loader())
                 };
                 ui.set_data_action_status(status.into());
             })
@@ -372,7 +338,9 @@ pub(crate) fn wire_settings_handlers(
     // Clear persistent cover files and show status without rebuilding the carousel.
     {
         let ui_weak = ui.as_weak();
-        let localizer = Rc::clone(&localizer);
+        let carousel = carousel.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        let services = services.clone();
         ui.on_clear_cover_cache(move || {
             with_ui(&ui_weak, |ui| {
                 #[cfg(target_arch = "wasm32")]
@@ -381,9 +349,9 @@ pub(crate) fn wire_settings_handlers(
                     None
                 };
                 #[cfg(not(target_arch = "wasm32"))]
-                let report = Some(thumbs.clear());
+                let report = Some(services.thumb_store.clear());
                 ui.set_data_action_status(
-                    i18n::dynamic::cover_cache_cleared(localizer.loader(), report).into(),
+                    i18n::dynamic::cover_cache_cleared(carousel.localizer.loader(), report).into(),
                 );
             })
         });
@@ -392,22 +360,13 @@ pub(crate) fn wire_settings_handlers(
 
 /// Registers the view-mode and preference setter callbacks (reading direction,
 /// spread, cover, fit, cache size, preload, recents tracking, language) onto `ui`.
-/// Panel constraint (#151): explicit handle list IS the dependency list — no AppState bundle.
+/// Wiring dependencies follow the Wiring contexts section in docs/conventions.md.
 pub(crate) fn wire_view_mode_handlers(
     ui: &ViewerWindow,
     viewer: &ViewerPresenter,
-    state: &Rc<RefCell<ViewerState>>,
-    settings: &Rc<RefCell<Settings>>,
-    library: &Rc<RefCell<Library>>,
-    search: &Rc<RefCell<LibrarySearchState>>,
-    selection: &Rc<RefCell<LibrarySelectionState>>,
+    carousel: &CarouselRefresh,
+    persistence: &PersistenceContext,
 ) {
-    let state = Rc::clone(state);
-    let settings = Rc::clone(settings);
-    let library = Rc::clone(library);
-    let search = Rc::clone(search);
-    let selection = Rc::clone(selection);
-
     // Settings setters (one per control). Mode/cover/direction are idempotent via their
     // "changed" bool; fit uses an equality guard. borrow_mut in the `if` drops before refresh.
     {
@@ -468,56 +427,56 @@ pub(crate) fn wire_view_mode_handlers(
         });
     }
     {
-        let state = Rc::clone(&state);
-        let settings = Rc::clone(&settings);
+        let persistence = persistence.clone();
+        let viewer = viewer.clone();
         // Cache size applies to newly opened books; no refresh of the current view.
         ui.on_set_cache_size(move |v| {
-            let cfg = settings
+            let cfg = persistence
+                .settings
                 .borrow_mut()
                 .set_cache_capacity(usize::try_from(v).unwrap_or(0));
-            state.borrow_mut().set_cache_config(cfg);
+            viewer.state().borrow_mut().set_cache_config(cfg);
         });
     }
     {
         let ui_weak = ui.as_weak();
-        let state = Rc::clone(&state);
-        let settings = Rc::clone(&settings);
+        let persistence = persistence.clone();
+        let viewer = viewer.clone();
         // Prefetch radius applies to newly opened books and may raise the cache size.
         ui.on_set_preload_pages(move |v| {
-            let cfg = settings
+            let cfg = persistence
+                .settings
                 .borrow_mut()
                 .set_prefetch_radius(usize::try_from(v).unwrap_or(0));
-            state.borrow_mut().set_cache_config(cfg);
+            viewer.state().borrow_mut().set_cache_config(cfg);
             with_ui(&ui_weak, |ui| ui.set_cache_size(cfg.capacity() as i32));
         });
     }
     {
-        let settings = Rc::clone(&settings);
+        let persistence = persistence.clone();
         ui.on_set_track_recent(move |b| {
-            settings.borrow_mut().track_recent_sources = b;
+            persistence.settings.borrow_mut().track_recent_sources = b;
         });
     }
     {
-        let settings = Rc::clone(&settings);
+        let persistence = persistence.clone();
         ui.on_set_allow_rar_archives(move |b| {
-            settings.borrow_mut().allow_rar_archives = b;
+            persistence.settings.borrow_mut().allow_rar_archives = b;
         });
     }
     {
         let viewer = viewer.clone();
         let ui_weak = ui.as_weak();
-        let settings = Rc::clone(&settings);
-        let library = Rc::clone(&library);
-        let search = Rc::clone(&search);
-        let selection = Rc::clone(&selection);
+        let persistence = persistence.clone();
+        let carousel = carousel.clone();
         ui.on_set_language(move |i| {
             with_ui(&ui_weak, |ui| {
                 let lang = index_to_language(i);
                 // Ignore the dropdown's callback for the current language.
-                if settings.borrow().language == lang {
+                if persistence.settings.borrow().language == lang {
                     return;
                 }
-                settings.borrow_mut().language = lang;
+                persistence.settings.borrow_mut().language = lang;
                 // Reload the Fluent catalog. Loud-panic policy: embedded catalogs +
                 // exhaustive langid_for make load failure unreachable; a panic surfaces bugs.
                 viewer.localizer().switch(lang);
@@ -531,19 +490,13 @@ pub(crate) fn wire_view_mode_handlers(
                 );
                 viewer.refresh(&ui);
                 // Recompose the selection-toolbar strings in the new language.
-                push_selection_toolbar_state(
-                    &ui,
-                    viewer.localizer(),
-                    &selection,
-                    &search,
-                    &library,
-                );
+                push_selection_toolbar_state(&ui, &carousel);
                 // Recompose the library-count label too: the language switch skips
                 // `refresh_library_carousel`, so re-push it from the current book count.
                 ui.set_library_count_text(
                     crate::i18n::dynamic::library_count_text(
                         viewer.localizer().loader(),
-                        library.borrow().books().len(),
+                        carousel.library.borrow().books().len(),
                     )
                     .into(),
                 );
@@ -556,7 +509,7 @@ pub(crate) fn wire_view_mode_handlers(
 mod tests {
     use super::*;
     use crate::recording_thumb_store::{Call, RecordingThumbStore};
-    use gashuu_core::FsThumbStore;
+    use gashuu_core::{FsThumbStore, Library};
 
     #[test]
     fn clearing_history_discards_an_in_flight_import_batch() {

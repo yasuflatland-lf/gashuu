@@ -1,9 +1,9 @@
-use crate::stores::{save_settings, SettingsStoreHandle};
+use crate::stores::PersistenceContext;
 use crate::{
-    backend, book_availability, i18n, refresh_library_carousel, storage_status, web_storage,
-    CarouselFocus, CarouselRefresh, ViewerWindow,
+    backend, book_availability, i18n,
+    platform::web::{storage as web_storage, storage_status},
+    refresh_library_carousel, CarouselFocus, CarouselRefresh, ViewerWindow,
 };
-use gashuu_core::Settings;
 use slint::ComponentHandle;
 use std::{cell::RefCell, rc::Rc};
 
@@ -13,21 +13,22 @@ use std::{cell::RefCell, rc::Rc};
 pub(crate) fn wire_storage_status(
     ui: &ViewerWindow,
     carousel: &CarouselRefresh,
-    settings: &Rc<RefCell<Settings>>,
-    settings_store: &SettingsStoreHandle,
+    persistence: &PersistenceContext,
 ) {
     let current_kind = Rc::new(RefCell::new(None::<String>));
     let epochs = crate::ui_marshal::EpochCounter::new();
     ui.on_storage_notice_dismissed({
         let weak = ui.as_weak();
         let current_kind = Rc::clone(&current_kind);
-        let settings = Rc::clone(settings);
-        let store = Rc::clone(settings_store);
+        let persistence = persistence.clone();
         move || {
             if let Some(kind) = current_kind.borrow().as_ref() {
-                let mut settings = settings.borrow_mut();
-                settings.web_guidance_dismissed.insert(kind.clone());
-                if let Err(error) = save_settings(&store, &settings) {
+                persistence
+                    .settings
+                    .borrow_mut()
+                    .web_guidance_dismissed
+                    .insert(kind.clone());
+                if let Err(error) = persistence.save_settings() {
                     tracing::warn!(%error, "failed to save storage notice dismissal");
                 }
             }
@@ -39,15 +40,13 @@ pub(crate) fn wire_storage_status(
     ui.on_storage_inventory_changed({
         let weak = ui.as_weak();
         let carousel = carousel.clone();
-        let settings = Rc::clone(settings);
-        let store = Rc::clone(settings_store);
+        let persistence = persistence.clone();
         let current_kind = Rc::clone(&current_kind);
         move || {
             let guard = epochs.advance();
             let weak = weak.clone();
             let carousel = carousel.clone();
-            let settings = Rc::clone(&settings);
-            let store = Rc::clone(&store);
+            let persistence = persistence.clone();
             let current_kind = Rc::clone(&current_kind);
             wasm_bindgen_futures::spawn_local(async move {
                 let status = web_storage::read_status().await;
@@ -67,12 +66,17 @@ pub(crate) fn wire_storage_status(
                     .count();
                 let guidance = storage_status::guidance(&status, missing);
                 *current_kind.borrow_mut() = guidance.kind().map(str::to_owned);
-                let mut settings = settings.borrow_mut();
-                let before = settings.web_guidance_dismissed.clone();
-                let visible =
-                    storage_status::notice_visible(&guidance, &mut settings.web_guidance_dismissed);
-                if before != settings.web_guidance_dismissed {
-                    if let Err(error) = save_settings(&store, &settings) {
+                let (visible, changed) = {
+                    let mut settings = persistence.settings.borrow_mut();
+                    let before = settings.web_guidance_dismissed.clone();
+                    let visible = storage_status::notice_visible(
+                        &guidance,
+                        &mut settings.web_guidance_dismissed,
+                    );
+                    (visible, before != settings.web_guidance_dismissed)
+                };
+                if changed {
+                    if let Err(error) = persistence.save_settings() {
                         tracing::warn!(%error, "failed to reset storage notice dismissal");
                     }
                 }

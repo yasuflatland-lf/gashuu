@@ -28,6 +28,7 @@ mod page_count_prefetch;
 mod page_jump;
 mod page_loader;
 mod picker;
+mod platform;
 #[cfg(test)]
 mod recording_thumb_store;
 mod remove_books;
@@ -35,8 +36,6 @@ mod runtime_view;
 mod screen_nav;
 mod selection_projection;
 mod slint_image;
-#[cfg(any(test, target_arch = "wasm32"))]
-mod storage_status;
 mod stores;
 mod thumbnail_strip;
 mod ui_marshal;
@@ -46,22 +45,6 @@ mod view_sync;
 mod viewer_presenter;
 mod viewer_state;
 mod viewport;
-#[cfg(any(target_arch = "wasm32", test))]
-mod web_blob_store;
-#[cfg(target_arch = "wasm32")]
-mod web_font;
-#[cfg(any(target_arch = "wasm32", test))]
-mod web_ios;
-#[cfg(target_arch = "wasm32")]
-mod web_lifecycle;
-#[cfg(target_arch = "wasm32")]
-mod web_picker;
-#[cfg(any(target_arch = "wasm32", test))]
-mod web_pointer;
-#[cfg(target_arch = "wasm32")]
-mod web_storage;
-#[cfg(target_arch = "wasm32")]
-mod web_viewport;
 #[cfg(not(target_arch = "wasm32"))]
 mod window_state;
 
@@ -79,17 +62,19 @@ use gashuu_core::{LibraryStore, SettingsStore};
 use library_model::{LibrarySearchState, LibrarySelectionState};
 use navigation::{screen_to_index, NavState};
 use page_loader::PageController;
+#[cfg(target_arch = "wasm32")]
+use platform::web::blob_store::{KvBlobStore, LocalStorageKv};
 use runtime_view::RuntimeView;
+use screen_nav::ScreenNav;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use stores::PersistenceContext;
 use thumbnail_strip::ThumbnailController;
 pub(crate) use view_sync::{current_book_name, LeavePointService, ViewModeRoute};
 use viewer_presenter::ViewerPresenter;
 use viewer_state::ViewerState;
 use viewport::ViewportState;
-#[cfg(target_arch = "wasm32")]
-use web_blob_store::{KvBlobStore, LocalStorageKv};
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> color_eyre::Result<()> {
@@ -160,11 +145,11 @@ fn run_app(boot: Bootstrap) -> Result<(), slint::PlatformError> {
     } = boot;
     let ui = ViewerWindow::new()?;
     #[cfg(target_arch = "wasm32")]
-    web_font::load_japanese_fallback(ui.as_weak());
+    platform::web::font::load_japanese_fallback(ui.as_weak());
     #[cfg(target_arch = "wasm32")]
-    web_viewport::follow_browser_viewport(&ui);
+    platform::web::viewport::follow_browser_viewport(&ui);
     #[cfg(target_arch = "wasm32")]
-    web_pointer::apply_pointer_mode(&ui);
+    platform::web::pointer::apply_pointer_mode(&ui);
     // Boot the Fluent localizer with the persisted language; `apply()` pushes
     // every static string into the Strings global before the first paint.
     let localizer = Rc::new(i18n::Localizer::new(settings.language));
@@ -250,7 +235,7 @@ fn run_app(boot: Bootstrap) -> Result<(), slint::PlatformError> {
     let open_book = Rc::new(open_book::OpenBookUseCase::new(
         Rc::clone(&state),
         Rc::clone(&settings),
-        runtime.clone(),
+        runtime,
         Rc::clone(&dialog_session),
         Rc::clone(&library),
         Rc::clone(&leave_point),
@@ -267,20 +252,43 @@ fn run_app(boot: Bootstrap) -> Result<(), slint::PlatformError> {
         Arc::clone(&thumb_store),
     ));
 
+    let persistence = PersistenceContext {
+        settings,
+        settings_store,
+        library_store: Rc::clone(&library_store),
+        leave_point,
+    };
+    let services = backend::BookServices {
+        backend,
+        importer,
+        thumb_store,
+    };
+    let open = handlers::OpenFlow {
+        open_book,
+        open_ctrl,
+        thumbs,
+        dialog_session: Rc::clone(&dialog_session),
+    };
+
     // Seed the carousel from the persisted library so boot shows saved books. This is
     // the single build+bind+focus-reset+cover-start path; cover streaming starts once here.
     let carousel = CarouselRefresh {
-        library: Rc::clone(&library),
-        library_store: Rc::clone(&library_store),
-        covers: Rc::clone(&covers),
-        search: Rc::clone(&search),
-        selection: Rc::clone(&selection),
+        library,
+        library_store,
+        covers,
+        search,
+        selection,
         localizer: Rc::clone(&localizer),
     };
     #[cfg(target_arch = "wasm32")]
-    handlers::storage::wire_storage_status(&ui, &carousel, &settings, &settings_store);
+    handlers::storage::wire_storage_status(&ui, &carousel, &persistence);
     #[cfg(target_arch = "wasm32")]
-    handlers::storage::wire_startup_sweep(&ui, &carousel, importer.as_deref(), library_loaded);
+    handlers::storage::wire_startup_sweep(
+        &ui,
+        &carousel,
+        services.importer.as_deref(),
+        library_loaded,
+    );
     refresh_library_carousel(&ui, &carousel, CarouselFocus::LastOpened);
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -288,7 +296,7 @@ fn run_app(boot: Bootstrap) -> Result<(), slint::PlatformError> {
         // One startup sweep keeps the cover cache under its size cap + reclaims orphans
         // (issue 143). Dispatched AFTER the initial stream so visible covers get workers first.
         backend::desktop::spawn_thumb_prune(
-            Arc::clone(&thumb_store),
+            Arc::clone(&services.thumb_store),
             cover_loader::CoverCachePolicy::DEFAULT.max_bytes,
         );
     }
@@ -297,10 +305,11 @@ fn run_app(boot: Bootstrap) -> Result<(), slint::PlatformError> {
     backend::web::prune_covers(WEB_COVER_CACHE_MAX_BYTES);
 
     // Top-level screen state machine (boots to Library). `Rc<RefCell<…>>` so carousel
-    // callbacks and the Viewer's GoToLibrary arm can flip it via the seam functions.
+    // callbacks and the Viewer's GoToLibrary arm share screen transitions.
     let nav = Rc::new(RefCell::new(NavState::new()));
     // Push the initial screen so the window shows the Library on boot.
     ui.set_screen(screen_to_index(nav.borrow().screen()));
+    let screens = ScreenNav::new(nav, carousel.clone());
 
     // The centered title-bar name starts blank — nothing is open yet — and is
     // set to the folder/archive name on a successful open (see the open handlers).
@@ -318,122 +327,59 @@ fn run_app(boot: Bootstrap) -> Result<(), slint::PlatformError> {
         );
     }
 
-    // Wire all event handlers onto the window (handlers/, #151).
-    handlers::wire_open_handlers(
-        &ui,
-        &picker,
-        importer.clone(),
-        &settings,
-        &library,
-        &covers,
-        &adder,
-        &search,
-        &selection,
-        &localizer,
-        &library_store,
-    );
-    handlers::wire_carousel_handlers(
-        &ui,
-        &viewer,
-        &state,
-        &dialog_session,
-        &library,
-        &nav,
-        &settings,
-        &open_book,
-        &open_ctrl,
-        &covers,
-        &thumbs,
-        &search,
-        &selection,
-        &localizer,
-        &library_store,
-    );
+    // Wire all event handlers onto the window.
+    handlers::wire_open_handlers(&ui, &picker, &adder, &carousel, &persistence, &services);
+    handlers::wire_carousel_handlers(&ui, &viewer, &carousel, &screens, &persistence, &open);
     handlers::wire_selection_handlers(
         &ui,
         &viewer,
-        &state,
+        &carousel,
+        &persistence,
+        &services,
         &dialog_session,
-        &settings,
-        &library,
-        &covers,
-        &thumbs,
-        &search,
-        &selection,
-        &localizer,
-        &library_store,
-        backend,
-        importer.clone(),
-        Arc::clone(&thumb_store),
+        &open.thumbs,
     );
     handlers::wire_viewer_input_handlers(&ui, &viewer);
     handlers::wire_settings_handlers(
         &ui,
         &viewer,
-        &state,
-        &viewport,
-        &settings,
+        &carousel,
+        &persistence,
+        &services,
         &dialog_session,
-        &library,
-        &leave_point,
-        &covers,
-        &search,
-        &selection,
-        &localizer,
-        &settings_store,
-        &library_store,
-        importer,
         &adder,
-        thumb_store,
     );
-    handlers::wire_view_mode_handlers(
-        &ui, &viewer, &state, &settings, &library, &search, &selection,
-    );
+    handlers::wire_view_mode_handlers(&ui, &viewer, &carousel, &persistence);
     handlers::wire_viewport_handlers(&ui, &viewer);
-    handlers::wire_nav_handlers(
-        &ui,
-        &viewer,
-        &library,
-        &leave_point,
-        &nav,
-        &covers,
-        &search,
-        &selection,
-        &localizer,
-        &library_store,
-    );
+    handlers::wire_nav_handlers(&ui, &viewer, &screens, &persistence);
     #[cfg(not(target_arch = "wasm32"))]
     {
         // File/folder drag-and-drop onto the Library screen, feeding the same bulk-add
         // pipeline as the Add buttons (handlers/drag_drop.rs).
-        handlers::wire_drag_drop_handlers(&ui, &settings, &adder);
+        handlers::wire_drag_drop_handlers(&ui, &persistence.settings, &adder);
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
         // GitHub Releases update checker: wire the dialog/settings callbacks, then kick off
         // a throttled, non-forced background check. Reuses the shared settings cell.
-        handlers::wire_update_handlers(&ui, &settings, &settings_store);
+        handlers::wire_update_handlers(&ui, &persistence.settings, &persistence.settings_store);
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
         lifecycle::wire_relaunch_persistence(
             &ui,
-            &covers,
-            &runtime,
+            &viewer,
+            &carousel,
             &dialog_session,
-            &settings,
-            &library,
-            &leave_point,
-            &settings_store,
-            &library_store,
+            &persistence,
         );
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
         handlers::start_update_check(
             &ui,
-            &settings,
-            &settings_store,
+            &persistence.settings,
+            &persistence.settings_store,
             handlers::CheckRequest::Automatic,
         );
     }
@@ -442,33 +388,16 @@ fn run_app(boot: Bootstrap) -> Result<(), slint::PlatformError> {
     {
         // Restore the last window size + position before the first paint. No-op on a
         // fresh install; off-screen positions are dropped in favor of centering.
-        window_state::restore_geometry(&ui, &settings.borrow());
+        window_state::restore_geometry(&ui, &persistence.settings.borrow());
     }
 
     #[cfg(target_arch = "wasm32")]
-    lifecycle::wire_suspend_persistence(
-        covers.clone(),
-        library.clone(),
-        library_store.clone(),
-        leave_point.clone(),
-        settings.clone(),
-        settings_store.clone(),
-    );
+    lifecycle::wire_suspend_persistence(&carousel, &persistence);
 
     ui.run()?;
     #[cfg(not(target_arch = "wasm32"))]
     {
-        lifecycle::run_exit_persistence(
-            &ui,
-            &covers,
-            &runtime,
-            &dialog_session,
-            &settings,
-            &library,
-            &leave_point,
-            &settings_store,
-            &library_store,
-        );
+        lifecycle::run_exit_persistence(&ui, &viewer, &carousel, &dialog_session, &persistence);
     }
     Ok(())
 }

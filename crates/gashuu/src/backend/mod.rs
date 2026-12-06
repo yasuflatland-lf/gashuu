@@ -25,6 +25,14 @@ pub(crate) mod web;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod web_client;
 
+/// Book access, import, and thumbnail storage shared by UI wiring.
+#[derive(Clone)]
+pub(crate) struct BookServices {
+    pub(crate) backend: Rc<dyn BookBackend>,
+    pub(crate) importer: Option<Rc<dyn BookImporter>>,
+    pub(crate) thumb_store: Arc<dyn ThumbStore>,
+}
+
 /// Every `Done` passed to a backend is:
 /// - invoked **at most once**;
 /// - invoked **on the UI thread** (the Slint event-loop thread);

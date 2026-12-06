@@ -110,11 +110,8 @@ pub(crate) struct OpenBookUseCase {
 }
 
 impl OpenBookUseCase {
-    // Explicit collaborators and persistence effects (#151 explicit-handle policy:
-    // named params, not an AppState bundle). The list is one over clippy's default
-    // ceiling because the leave-point service is a SEVENTH collaborator, not a
-    // replacement: every cell below is still read directly by one of the private
-    // steps, so folding them behind the service would make it a state bundle.
+    // Use-case constructors list their collaborators and persistence effects explicitly.
+    // Callback wiring takes contexts as described in docs/conventions.md.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         state: Rc<RefCell<ViewerState>>,
