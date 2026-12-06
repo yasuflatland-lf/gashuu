@@ -975,8 +975,8 @@ Message-ID naming convention: [conventions.md](conventions.md), "Fluent catalog 
 `page_jump.rs`. PURE (Slint-free, table-tested) parser for the `ViewerPill` page-jump field:
 `parse_page_jump(input: &str, total: usize) -> Option<usize>` maps a 1-based string input to a
 0-based page index. Returns `None` for empty / all-whitespace / non-numeric input and for
-`total == 0`; otherwise clamps the numeric value to `[1, total]` (treating `0` as `1`) and
-subtracts 1. Replaces the removed `page_counter.rs`. The viewer wires the parsed index through
+`total == 0`; otherwise clamps the numeric value to `[1, total]` (treating `0` as `1` and a value
+too large for `usize` as past the end) and subtracts 1. Replaces the removed `page_counter.rs`. The viewer wires the parsed index through
 `ViewerState::jump_to` (same "did it move → caller refreshes" convention as the scrubber).
 
 ### handlers
