@@ -1403,7 +1403,7 @@ the same asynchronous page decoder as strip thumbnails to decode page zero and
 passes the resulting cover to `CoverContext::store`.
 The OPFS bridge preloads cover bytes before dispatch and applies the writes and removals
 queued by the staged `ThumbStore`. A staged purge reports zero files removed
-because the OPFS bridge performs the deletion later. Reads and writes are best-effort. At startup, the
-worker uses the same `PrunePlan` as desktop to prune covers to a 64 MiB budget.
+because the OPFS bridge performs the deletion later. Reads and writes are
+best-effort. At startup, the worker uses the same `PrunePlan` as desktop to prune covers to a 64 MiB budget.
 Only successful removals count toward that budget. A `DeleteBook` request purges
 the carousel cover at `COVER_MAX_SIDE`, the same size the UI requests.
