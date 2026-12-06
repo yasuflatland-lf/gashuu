@@ -192,13 +192,13 @@ mod tests {
     #[test]
     fn apply_global_installs_view_defaults() {
         let runtime = from_settings(&Settings::default());
-        let globals = Settings {
+        let mut globals = Settings::default();
+        globals.set_view_defaults(ResolvedView {
             reading_direction: ReadingDirection::Ltr,
             spread_mode: SpreadMode::Double,
             cover_mode: CoverMode::Paired,
             fit_mode: FitMode::Actual,
-            ..Settings::default()
-        };
+        });
         let expected = globals.view_defaults();
 
         runtime.apply_global(&RefCell::new(globals));

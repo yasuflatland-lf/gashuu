@@ -98,12 +98,15 @@ impl ViewerState {
     pub fn from_settings(settings: &Settings) -> Self {
         Self {
             session: None,
-            nav: SpreadNavigation::new(settings.spread_mode, settings.cover_mode),
+            nav: SpreadNavigation::new(
+                settings.view_defaults().spread_mode,
+                settings.view_defaults().cover_mode,
+            ),
             cache_config: platform_cache_config(
                 settings.cache_config(),
                 cfg!(target_arch = "wasm32"),
             ),
-            reading_direction: settings.reading_direction,
+            reading_direction: settings.view_defaults().reading_direction,
             last_open_skipped: 0,
             last_open_truncated: false,
             open_book: None,

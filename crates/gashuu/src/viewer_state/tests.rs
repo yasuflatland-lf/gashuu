@@ -1,15 +1,18 @@
 use super::*;
+use gashuu_core::ResolvedView;
 use proptest::prelude::*;
 
 /// Build a Double-mode state (Standalone cover, Ltr) via `from_settings`,
 /// since the mode fields are private.
 fn double_state() -> ViewerState {
-    ViewerState::from_settings(&Settings {
+    let mut settings = Settings::default();
+    settings.set_view_defaults(ResolvedView {
+        reading_direction: ReadingDirection::Ltr,
         spread_mode: SpreadMode::Double,
         cover_mode: CoverMode::Standalone,
-        reading_direction: ReadingDirection::Ltr,
         ..Default::default()
-    })
+    });
+    ViewerState::from_settings(&settings)
 }
 
 #[test]
@@ -121,14 +124,16 @@ fn with_cache_config_defaults_to_single_standalone_ltr() {
 
 #[test]
 fn from_settings_copies_all_modes_and_cache_config() {
-    let state = ViewerState::from_settings(&Settings {
-        cache_capacity: 11,
-        prefetch_radius: 2,
+    let mut settings = Settings::default();
+    settings.set_view_defaults(ResolvedView {
+        reading_direction: ReadingDirection::Rtl,
         spread_mode: SpreadMode::Double,
         cover_mode: CoverMode::Paired,
-        reading_direction: ReadingDirection::Rtl,
         ..Default::default()
     });
+    settings.set_prefetch_radius(2);
+    settings.set_cache_capacity(11);
+    let state = ViewerState::from_settings(&settings);
     assert_eq!(state.cache_config().capacity(), 11);
     assert_eq!(state.cache_config().radius(), 2);
     assert_eq!(state.spread_mode(), SpreadMode::Double);
@@ -199,12 +204,14 @@ proptest::proptest! {
                     (ReadingDirection::Ltr, ReadingDirection::Rtl),
                     (ReadingDirection::Rtl, ReadingDirection::Ltr),
                 ] {
-                    let mut viewer = ViewerState::from_settings(&Settings {
+                    let mut settings = Settings::default();
+                    settings.set_view_defaults(ResolvedView {
+                        reading_direction: direction,
                         spread_mode,
                         cover_mode,
-                        reading_direction: direction,
-                        ..Settings::default()
+                        ..Default::default()
                     });
+                    let mut viewer = ViewerState::from_settings(&settings);
                     if spread_mode == SpreadMode::Auto {
                         viewer.set_viewport_size(1.0, 2.0);
                     }
@@ -244,11 +251,13 @@ fn toggles_are_noop_safe_with_no_folder() {
 
 #[test]
 fn toggle_cover_twice_returns_to_the_same_spread() {
-    let mut state = ViewerState::from_settings(&Settings {
+    let mut settings = Settings::default();
+    settings.set_view_defaults(ResolvedView {
         spread_mode: SpreadMode::Double,
         cover_mode: CoverMode::Paired,
         ..Default::default()
     });
+    let mut state = ViewerState::from_settings(&settings);
     state.install_test_book(8);
     assert!(state.jump_to(6));
 
@@ -285,12 +294,14 @@ fn status_text_double_standalone_cover_is_single_form() {
 
 #[test]
 fn status_text_reflects_rtl_label() {
-    let mut state = ViewerState::from_settings(&Settings {
+    let mut settings = Settings::default();
+    settings.set_view_defaults(ResolvedView {
+        reading_direction: ReadingDirection::Rtl,
         spread_mode: SpreadMode::Double,
         cover_mode: CoverMode::Standalone,
-        reading_direction: ReadingDirection::Rtl,
         ..Default::default()
     });
+    let mut state = ViewerState::from_settings(&settings);
     state.install_test_book(6);
     state.apply(NavAction::Next);
     let c = state.status_content();
@@ -306,12 +317,14 @@ fn status_text_reflects_rtl_label() {
 
 /// Build an Auto-mode state (Standalone cover, Ltr) via `from_settings`.
 fn auto_state() -> ViewerState {
-    ViewerState::from_settings(&Settings {
+    let mut settings = Settings::default();
+    settings.set_view_defaults(ResolvedView {
+        reading_direction: ReadingDirection::Ltr,
         spread_mode: SpreadMode::Auto,
         cover_mode: CoverMode::Standalone,
-        reading_direction: ReadingDirection::Ltr,
         ..Default::default()
-    })
+    });
+    ViewerState::from_settings(&settings)
 }
 #[test]
 fn toggle_spread_cycles_single_double_auto() {

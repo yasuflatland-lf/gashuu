@@ -79,17 +79,17 @@ pub(crate) fn wire_settings_handlers(
                     .open(scope, &runtime, &persistence.settings);
                 let s = persistence.settings.borrow();
                 push_view_mode_indices(&ui, &viewer);
-                ui.set_cache_size(s.cache_capacity as i32);
-                ui.set_preload_pages(s.prefetch_radius as i32);
-                ui.set_track_recent(s.track_recent_sources);
-                ui.set_allow_rar_archives(s.allow_rar_archives);
+                ui.set_cache_size(s.cache_config().capacity() as i32);
+                ui.set_preload_pages(s.cache_config().radius() as i32);
+                ui.set_track_recent(s.track_recent_sources());
+                ui.set_allow_rar_archives(s.archive_policy().allow_rar);
                 // Clear any stale data-clearing status from a prior open so the
                 // feedback line starts hidden each time the dialog opens.
                 ui.set_data_action_status("".into());
                 // Clear the manual "Check for updates now" feedback line too, else a stale
                 // "You're on the latest version." would persist across close/reopen.
                 ui.set_settings_update_status(Default::default());
-                ui.set_language_index(language_to_index(s.language));
+                ui.set_language_index(language_to_index(s.language()));
                 ui.set_key_bindings_text(
                     crate::i18n::dynamic::shortcuts_help(carousel.localizer.loader()).into(),
                 );
@@ -391,13 +391,16 @@ pub(crate) fn wire_view_mode_handlers(
     {
         let persistence = persistence.clone();
         ui.on_set_track_recent(move |b| {
-            persistence.settings.borrow_mut().track_recent_sources = b;
+            persistence
+                .settings
+                .borrow_mut()
+                .set_track_recent_sources(b);
         });
     }
     {
         let persistence = persistence.clone();
         ui.on_set_allow_rar_archives(move |b| {
-            persistence.settings.borrow_mut().allow_rar_archives = b;
+            persistence.settings.borrow_mut().set_allow_rar_archives(b);
         });
     }
     {
@@ -409,10 +412,9 @@ pub(crate) fn wire_view_mode_handlers(
             with_ui(&ui_weak, |ui| {
                 let lang = index_to_language(i);
                 // Ignore the dropdown's callback for the current language.
-                if persistence.settings.borrow().language == lang {
+                if !persistence.settings.borrow_mut().set_language(lang) {
                     return;
                 }
-                persistence.settings.borrow_mut().language = lang;
                 // Reload the Fluent catalog. Loud-panic policy: embedded catalogs +
                 // exhaustive langid_for make load failure unreachable; a panic surfaces bugs.
                 viewer.localizer().switch(lang);

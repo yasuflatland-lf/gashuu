@@ -4,8 +4,9 @@ use crate::archive_loader::ArchivePolicy;
 use crate::cache::{DEFAULT_CAPACITY, DEFAULT_PREFETCH_RADIUS};
 use crate::cache_config::CacheConfig;
 use crate::error::CoreError;
+use crate::locale::Language;
 use crate::persist;
-use crate::view_modes::{CoverMode, FitMode, KeyBindings, Language, ReadingDirection, SpreadMode};
+use crate::view_modes::KeyBindings;
 use crate::view_override::ResolvedView;
 use crate::window_geometry::WindowGeometry;
 use serde::{Deserialize, Serialize};
@@ -22,41 +23,35 @@ pub const MAX_RECENT_SOURCES: usize = 10;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default = "default_version")]
-    pub version: u32,
-    #[serde(default)]
-    pub reading_direction: ReadingDirection,
-    #[serde(default)]
-    pub spread_mode: SpreadMode,
-    #[serde(default)]
-    pub cover_mode: CoverMode,
-    #[serde(default)]
-    pub fit_mode: FitMode,
+    version: u32,
+    #[serde(flatten)]
+    view: ResolvedView,
     #[serde(default = "default_cache_capacity", rename = "cache_size")]
-    pub cache_capacity: usize,
+    cache_capacity: usize,
     #[serde(default = "default_prefetch_radius", rename = "preload_pages")]
-    pub prefetch_radius: usize,
+    prefetch_radius: usize,
     #[serde(default)]
-    pub key_bindings: KeyBindings,
+    key_bindings: KeyBindings,
     /// Record recently opened sources (files or folders). Off by default
     /// (privacy); `recent_sources` is only updated when this is true. The on-disk
     /// key stays `track_recent_files` for byte-compatibility (`serde(rename)`).
     #[serde(default, rename = "track_recent_files")]
-    pub track_recent_sources: bool,
+    track_recent_sources: bool,
     /// Recently opened sources (files or folders), most-recent first. Capped at
     /// `MAX_RECENT_SOURCES`. The on-disk key stays `recent_files` for
     /// byte-compatibility (`serde(rename)`).
     #[serde(default, rename = "recent_files")]
-    pub recent_sources: Vec<PathBuf>,
+    recent_sources: Vec<PathBuf>,
     /// UI display language. `#[serde(default)]` so settings.json files written
     /// before this field existed load as `Language::En` (English).
     #[serde(default)]
-    pub language: Language,
+    language: Language,
     /// When `true` (the default), RAR/CBR archives are opened directly; set to
     /// `false` to reject them at open time. `#[serde(default = "default_allow_rar")]`
     /// ensures both fresh installs and settings files written before this field
     /// existed load as `true`, while a user's explicit `false` is preserved.
     #[serde(default = "default_allow_rar")]
-    pub allow_rar_archives: bool,
+    allow_rar_archives: bool,
     /// Last window geometry (size + position, physical pixels). `None` on a fresh
     /// install → the Slint `preferred-*` boot size applies. `skip_serializing_if`
     /// keeps a `None` out of the document, so the default snapshot is unchanged.
@@ -65,21 +60,21 @@ pub struct Settings {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "crate::window_geometry::deserialize_validated"
     )]
-    pub window: Option<WindowGeometry>,
+    window: Option<WindowGeometry>,
     /// When `true` (the default), check GitHub Releases for a newer version on
     /// startup (throttled to once per 24h). `default_true` so files written
     /// before this field existed adopt the enabled default.
     #[serde(default = "default_true")]
-    pub auto_update_check: bool,
+    auto_update_check: bool,
     /// A version the user chose to skip; that version is never re-notified.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub skipped_version: Option<String>,
+    skipped_version: Option<String>,
     /// UNIX seconds of the last automatic update check (for the 24h throttle).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_update_check: Option<i64>,
+    last_update_check: Option<i64>,
     /// Browser storage guidance kinds dismissed by the user.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub web_guidance_dismissed: BTreeSet<String>,
+    web_guidance_dismissed: BTreeSet<String>,
 }
 
 fn default_version() -> u32 {
@@ -102,10 +97,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             version: SETTINGS_VERSION,
-            reading_direction: ReadingDirection::default(),
-            spread_mode: SpreadMode::default(),
-            cover_mode: CoverMode::default(),
-            fit_mode: FitMode::default(),
+            view: ResolvedView::default(),
             cache_capacity: DEFAULT_CAPACITY,
             prefetch_radius: DEFAULT_PREFETCH_RADIUS,
             key_bindings: KeyBindings::default(),
@@ -125,20 +117,12 @@ impl Default for Settings {
 impl Settings {
     /// The global view-mode defaults a per-book `ViewOverride` inherits from.
     pub fn view_defaults(&self) -> ResolvedView {
-        ResolvedView {
-            reading_direction: self.reading_direction,
-            spread_mode: self.spread_mode,
-            cover_mode: self.cover_mode,
-            fit_mode: self.fit_mode,
-        }
+        self.view
     }
 
     /// Replace all four global view defaults with a resolved view.
     pub fn set_view_defaults(&mut self, view: ResolvedView) {
-        self.reading_direction = view.reading_direction;
-        self.spread_mode = view.spread_mode;
-        self.cover_mode = view.cover_mode;
-        self.fit_mode = view.fit_mode;
+        self.view = view;
     }
 
     /// Derive the archive-open policy from these settings.
@@ -146,6 +130,75 @@ impl Settings {
         ArchivePolicy {
             allow_rar: self.allow_rar_archives,
         }
+    }
+
+    pub fn set_allow_rar_archives(&mut self, allow: bool) {
+        self.allow_rar_archives = allow;
+    }
+
+    pub fn language(&self) -> Language {
+        self.language
+    }
+
+    /// Returns true when the language changed.
+    pub fn set_language(&mut self, language: Language) -> bool {
+        std::mem::replace(&mut self.language, language) != language
+    }
+
+    pub fn track_recent_sources(&self) -> bool {
+        self.track_recent_sources
+    }
+
+    pub fn set_track_recent_sources(&mut self, on: bool) {
+        self.track_recent_sources = on;
+    }
+
+    pub fn recent_sources(&self) -> &[PathBuf] {
+        &self.recent_sources
+    }
+
+    pub fn clear_recent_sources(&mut self) {
+        self.recent_sources.clear();
+    }
+
+    pub fn window(&self) -> Option<WindowGeometry> {
+        self.window
+    }
+
+    pub fn set_window(&mut self, window: Option<WindowGeometry>) {
+        self.window = window;
+    }
+
+    pub fn auto_update_check(&self) -> bool {
+        self.auto_update_check
+    }
+
+    pub fn set_auto_update_check(&mut self, on: bool) {
+        self.auto_update_check = on;
+    }
+
+    pub fn last_update_check(&self) -> Option<i64> {
+        self.last_update_check
+    }
+
+    pub fn record_update_check(&mut self, now_secs: i64) {
+        self.last_update_check = Some(now_secs);
+    }
+
+    pub fn skipped_version(&self) -> Option<&str> {
+        self.skipped_version.as_deref()
+    }
+
+    pub fn skip_version(&mut self, version: String) {
+        self.skipped_version = Some(version);
+    }
+
+    pub fn web_guidance_dismissed(&self) -> &BTreeSet<String> {
+        &self.web_guidance_dismissed
+    }
+
+    pub fn set_web_guidance_dismissed(&mut self, kinds: BTreeSet<String>) {
+        self.web_guidance_dismissed = kinds;
     }
 
     /// Serialize to pretty JSON (also used by the snapshot test).

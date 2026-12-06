@@ -22,6 +22,7 @@ mod hex;
 pub mod image_ops;
 pub mod library;
 pub mod library_store;
+pub mod locale;
 pub(crate) mod ordering;
 mod page_count;
 pub mod page_decode;
@@ -64,6 +65,7 @@ pub use library::{
     canonical_identity, display_title, Book, Library, OpenRegistration, RemovalReport,
 };
 pub use library_store::{LibraryStore, LIBRARY_VERSION};
+pub use locale::Language;
 pub use page_count::PageCount;
 pub use page_decode::{
     decode_with_fallback, DecodeFuture, Decoded, ImageCratePageDecoder, PageDecoder,
@@ -98,7 +100,7 @@ pub use update::packaging::{detect_packaging, Packaging, UpdateStrategy};
 pub use update::release::{parse_latest_release, Asset, ReleaseInfo};
 pub use update::verify::{is_verified, parse_sha256sums, sha256_hex};
 pub use update::version::{is_update_available, should_notify};
-pub use view_modes::{CoverMode, FitMode, KeyBindings, Language, ReadingDirection, SpreadMode};
+pub use view_modes::{CoverMode, FitMode, KeyBindings, ReadingDirection, SpreadMode};
 pub use view_override::{ResolvedView, ViewOverride};
 pub use viewport::{
     anchored_zoom, centered_offset, clamp_offset, clamp_zoom, fit_scale, ViewPoint, ViewSize,

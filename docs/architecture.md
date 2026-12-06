@@ -250,10 +250,11 @@ and `anchored_zoom` keeps the point under the cursor fixed during zoom.
 ### Settings
 
 `settings.rs`. The persistent user-settings domain model and its JSON representation.
-`SettingsStore` is an alias for `DocumentStore<Settings>`. The view-mode vocabulary it persists
-(`reading_direction`/`spread_mode`/`cover_mode`/`fit_mode`/`language`/`key_bindings`) now lives in
-`view_modes.rs` (see below); `Settings` is just one consumer. `Settings::view_defaults()`
-projects its four global view modes into a `ResolvedView` for per-book override resolution.
+`SettingsStore` is an alias for `DocumentStore<Settings>`.
+All fields are private. Callers use named operations to change view defaults, cache settings,
+recents, language, archive policy, window geometry, update checks and web guidance.
+`view_defaults()` returns the stored `ResolvedView`. Serde flattens its four fields into the
+existing top-level keys immediately after `version`.
 `recent_sources` is most-recent-first and capped on both write and load by
 `MAX_RECENT_SOURCES = 10`.
 
@@ -349,7 +350,8 @@ See the amendments in [ADR-0005](ADRs/0005-settings-persistence.md).
 ### view-mode vocabulary (`view_modes.rs`)
 
 `view_modes.rs` (extracted from `settings.rs`) defines `ReadingDirection`, `SpreadMode`,
-`CoverMode`, `FitMode`, `Language`, and the `KeyBindings` value object.
+`CoverMode`, `FitMode`, and the `KeyBindings` value object.
+`locale.rs` defines the UI display language, re-exported as `gashuu_core::Language`.
 `SpreadNavigation` calls the crate-private `SpreadMode::resolve(aspect: f32) -> SpreadLayout`.
 The crate-private `SpreadLayout` has only `Single` and `Double` variants and is never persisted.
 `Settings` (in `settings.rs`) is one consumer, and the pure modules
@@ -392,8 +394,8 @@ slint/tracing).
 PERSISTED, partial form `ViewOverride { reading_direction, spread_mode, cover_mode, fit_mode }` —
 each an `Option<Enum>` where `None` means INHERIT the global default (an active choice, NOT
 "unknown"); `Copy`, immutable, `Default`/`none()` == all-`None`, `is_empty()` == all-`None` (the
-serde `skip_serializing_if` predicate on `Book::overrides`). The TRANSIENT, total form
-`ResolvedView` — every field concrete, never persisted, produced by `Settings::view_defaults()`
+serde `skip_serializing_if` predicate on `Book::overrides`). The total form
+`ResolvedView` has four concrete modes, returned by `Settings::view_defaults()`
 or `ViewOverride::resolve(ResolvedView) -> ResolvedView` (the single definition of the per-field
 `unwrap_or(global)` fallback). The public inverse
 `ViewOverride::differences_from(ResolvedView, ResolvedView) -> ViewOverride` produces the minimal

@@ -157,7 +157,7 @@ fn run_app(boot: Bootstrap) -> Result<(), slint::PlatformError> {
     platform::web::pointer::apply_pointer_mode(&ui);
     // Boot the Fluent localizer with the persisted language; `apply()` pushes
     // every static string into the Strings global before the first paint.
-    let localizer = Rc::new(i18n::Localizer::new(settings.language));
+    let localizer = Rc::new(i18n::Localizer::new(settings.language()));
     localizer.push_strings_to_ui(&ui);
     // macOS picks files and folders in one panel. The web picker supports files only.
     let picker = picker::platform_picker();

@@ -3,9 +3,9 @@
 //! `ViewOverride` is the PERSISTED, partial form: each field is `Some(v)` when the
 //! user has set that preference for one book, or `None` to inherit the global
 //! `Settings` default. `None` here means "inherit the global default" — an active
-//! choice, NOT "unknown" (contrast `ReadingProgress::total`). `ResolvedView` is the
-//! derived, transient form with every field concrete; it is produced by
-//! `ViewOverride::resolve(ResolvedView)` and never persisted. The merge rule and its
+//! choice, NOT "unknown" (contrast `ReadingProgress::total`). `Settings` persists
+//! the four global defaults as a `ResolvedView`. Applying `ViewOverride::resolve`
+//! to those defaults produces a transient per-book `ResolvedView`. The merge rule and its
 //! inverse live together in exactly one place (`resolve` and `differences_from`) so
 //! the per-field fallback and minimal write-back are each unit-tested once.
 //!
@@ -75,9 +75,11 @@ impl ViewOverride {
 }
 
 /// Fully resolved view preferences for one open book: every field concrete (no
-/// `Option`). Derived via `ViewOverride::resolve`; transient (never persisted).
+/// `Option`). Derived via `ViewOverride::resolve`. Also stores the global view
+/// defaults in `Settings`, where serde flattens it into the top-level keys.
 /// The UI installs all four modes via `RuntimeView::apply`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ResolvedView {
     pub reading_direction: ReadingDirection,
     pub spread_mode: SpreadMode,

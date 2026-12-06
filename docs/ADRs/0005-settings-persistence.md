@@ -56,6 +56,9 @@ Chose JSON + a version field for simplicity, human readability, and easy migrati
 
 ## Implementation notes (as-built deltas)
 
+`Settings` fields are private. Named operations update preferences, and the four global view
+defaults serialize from a flattened `ResolvedView`. The JSON keys, order and defaults are unchanged.
+
 - The schema has grown well beyond the design doc's example while staying forward/backward-compatible
   via `#[serde(default)]`: it now includes `reading_direction`, `spread_mode` (incl. `Auto`),
   `cover_mode`, `fit_mode`, `cache_size`, `preload_pages`, `track_recent_files`, `recent_files`,

@@ -376,7 +376,7 @@ mod tests {
         let fake = FakeBackend::new();
         let settings = Rc::new(RefCell::new(Settings::default()));
         let controller = CoverController::new(fake.clone(), Rc::clone(&settings));
-        settings.borrow_mut().allow_rar_archives = false;
+        settings.borrow_mut().set_allow_rar_archives(false);
         controller.start(
             ui.as_weak(),
             &RefCell::new(Library::new()),
