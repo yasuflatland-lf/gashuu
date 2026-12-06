@@ -204,6 +204,11 @@ mod tests {
 
         proptest! {
             /// Later positions never move the display page or reading fraction backwards.
+            /// The fraction stays in `[0, 1]` and starts at zero except in a one-page book.
+            /// With a known total, `current() == position.min(total - 1) + 1`. For totals
+            /// of at least two, the fraction is 1.0 exactly when `current() == total`.
+            /// With an unknown total, `last_viewed()` and `recorded()` preserve the position,
+            /// `current()` is `position + 1`, and the fraction is 0.0.
             #[test]
             fn prop_progress_reads_stay_in_the_book_and_grow_with_the_position(
                 count in prop::option::weighted(0.75, 1usize..=100_000),
@@ -215,6 +220,7 @@ mod tests {
                 let progress = |position| ReadingProgress::new(position, total);
                 prop_assert!(progress(lo).fraction() <= progress(hi).fraction());
                 prop_assert!(progress(lo).current() <= progress(hi).current());
+                // A one-page book starts complete (see fraction_one_page_book_is_complete).
                 if total != Some(PageCount::ONE) {
                     prop_assert_eq!(progress(0).fraction(), 0.0);
                 }

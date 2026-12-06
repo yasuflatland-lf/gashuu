@@ -158,7 +158,7 @@ mod props {
             prop_assert!(spread_at(total, layout, cover, lead).contains(idx.min(total - 1)));
             prop_assert_eq!(normalize_leading(total, layout, cover, lead), lead);
             if layout == SpreadLayout::Single {
-                prop_assert_eq!(spread_at(total, layout, cover, idx).leading(), idx.min(total - 1));
+                prop_assert_eq!(spread_at(total, layout, cover, idx), sp(idx.min(total - 1), None));
             }
         }
 
@@ -181,6 +181,11 @@ mod props {
                 prev_leading(total, layout, cover, idx),
                 leads[k.saturating_sub(1)]
             );
+            let prev = |idx| prev_leading(total.max(3), SpreadLayout::Double, CoverMode::Standalone, idx);
+            prop_assert_eq!(prev(2), 0);
+            if total >= 5 {
+                prop_assert_eq!(prev(4), 1);
+            }
         }
 
         /// After any reader action, previewing or resuming the visible spread reopens it.
