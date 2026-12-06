@@ -366,7 +366,7 @@ mod tests {
         let id = BookId::new(format!("/manga/{row}.cbz"));
         CoverRequest {
             row,
-            path: PathBuf::from(id.as_str()),
+            path: id.location().to_path_buf(),
             id,
             needs_count: false,
         }
@@ -387,7 +387,7 @@ mod tests {
             let ordered = prioritize_by_focus(requests, focus);
             let mut actual = Vec::new();
             for request in ordered {
-                let index = request.id.as_str().strip_prefix("/request/").unwrap()
+                let index = request.id.location().strip_prefix("/request").unwrap().to_str().unwrap()
                     .parse::<usize>().unwrap();
                 proptest::prop_assert_eq!(&request.path, &req(request.row).path);
                 proptest::prop_assert_eq!(request.needs_count, index % 2 == 0);

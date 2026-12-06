@@ -66,7 +66,7 @@ fn upload(key: u32) -> UploadHandle {
 
 fn imported(key: u32) -> ImportedBook {
     ImportedBook {
-        id: BookId::new(format!("books/{key}/book.cbz")),
+        id: BookId::for_stored_book(&key.to_string(), "book.cbz").unwrap(),
         title: format!("Book {key}"),
         page_count: PageCount::ONE,
         duplicate: false,

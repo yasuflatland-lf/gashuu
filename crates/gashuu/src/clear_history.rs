@@ -271,7 +271,8 @@ mod tests {
         );
         let imported = |number| ImportedBook {
             duplicate: false,
-            id: BookId::new(format!("books/upload-{number}/{number}.cbz")),
+            id: BookId::for_stored_book(&format!("upload-{number}"), &format!("{number}.cbz"))
+                .unwrap(),
             title: format!("Book {number}"),
             page_count: PageCount::ONE,
         };

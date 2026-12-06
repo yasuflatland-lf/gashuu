@@ -1,6 +1,7 @@
 //! JSON metadata shared by the main thread and worker.
 
 use crate::wire_error::WireError;
+use gashuu_core::BookId;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 /// Allocated by the main thread, with wrapping arithmetic.
@@ -22,7 +23,7 @@ pub enum WorkerRequest {
     Open {
         req: ReqId,
         session: u64,
-        id: String,
+        id: BookId,
         allow_rar: bool,
     },
     /// Applied out-of-band, with no response.
@@ -42,7 +43,7 @@ pub enum WorkerRequest {
     Cover {
         req: ReqId,
         gen: u64,
-        id: String,
+        id: BookId,
         max_side: u32,
         want_count: bool,
     },
@@ -60,15 +61,15 @@ pub enum WorkerRequest {
     /// Prune persisted covers to a byte budget, with no response.
     PruneCovers { max_bytes: u64 },
     /// Remove the book directory, with no response.
-    DeleteBook { id: String },
+    DeleteBook { id: BookId },
     Sweep {
         req: ReqId,
-        keep: Vec<String>,
+        keep: Vec<BookId>,
         now_ms: Option<f64>,
     },
     ProbePageCount {
         req: ReqId,
-        id: String,
+        id: BookId,
         allow_rar: bool,
     },
 }
@@ -109,7 +110,7 @@ pub enum WorkerResponse {
         removed: u32,
         skipped_recent: u32,
         skipped_locked: u32,
-        present: Vec<String>,
+        present: Vec<BookId>,
     },
     Imported {
         req: ReqId,
@@ -124,7 +125,7 @@ pub enum WorkerResponse {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OpenedMeta {
-    pub id: String,
+    pub id: BookId,
     pub page_count: u32,
     pub skipped: u32,
     pub listing_truncated: bool,
@@ -133,7 +134,7 @@ pub struct OpenedMeta {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ImportedMeta {
     pub duplicate: bool,
-    pub id: String,
+    pub id: BookId,
     pub title: String,
     pub page_count: u32,
 }

@@ -1,7 +1,7 @@
 use crate::{
-    book_path::{parse, BookPath},
     dispatcher::{Dispatcher, Lane, Reply},
     import::fits_in_quota,
+    lifecycle::ContentKey,
     protocol::{
         decode, encode, ImageMeta, OpenedMeta, ReqId, WireResult, WorkerRequest as Request,
         WorkerResponse as Response,
@@ -9,7 +9,8 @@ use crate::{
     wire_error::WireError,
 };
 use gashuu_core::{
-    ArchiveKind, CoreError, DecodeFuture, DecodedImage, ImageCratePageDecoder, PageDecoder, ReadAt,
+    ArchiveKind, BookId, CoreError, DecodeFuture, DecodedImage, ImageCratePageDecoder, PageDecoder,
+    ReadAt,
 };
 use image::{ImageFormat, Rgba, RgbaImage};
 use std::{
@@ -27,6 +28,33 @@ use std::{
 };
 use zip::{write::SimpleFileOptions, ZipWriter};
 
+#[test]
+fn content_key_of_samples_is_lower_hex_sha256() {
+    assert_eq!(
+        ContentKey::of_samples(3, b"abc", b"").as_str(),
+        "ce91dc5eec0139adf091900d225971d6ad246a845bad791b5693a9d0d55dd391"
+    );
+}
+
+#[test]
+fn content_key_parse_accepts_only_64_lower_hex() {
+    assert!(ContentKey::parse(&"a".repeat(64)).is_some());
+    for invalid in ["a".repeat(63), "A".repeat(64), "g".repeat(64)] {
+        assert!(ContentKey::parse(&invalid).is_none());
+    }
+}
+
+#[test]
+fn protocol_ids_keep_their_json_shape() {
+    let request = Request::DeleteBook {
+        id: BookId::new("books/uuid/本.cbz"),
+    };
+    assert_eq!(
+        encode(&request),
+        r#"{"t":"DeleteBook","id":"books/uuid/本.cbz"}"#
+    );
+}
+
 const ID: &str = "books/uuid/漫画.cbz";
 const REQ: ReqId = ReqId(3);
 const SESSION: u64 = u64::MAX;
@@ -35,7 +63,7 @@ fn open_request(session: u64) -> Request {
     Request::Open {
         req: REQ,
         session,
-        id: ID.into(),
+        id: BookId::new(ID),
         allow_rar: false,
     }
 }
@@ -62,7 +90,7 @@ fn cover(gen: u64, want_count: bool) -> Request {
     Request::Cover {
         req: REQ,
         gen,
-        id: ID.into(),
+        id: BookId::new(ID),
         max_side: 2,
         want_count,
     }
@@ -71,7 +99,7 @@ fn cover(gen: u64, want_count: bool) -> Request {
 fn probe() -> Request {
     Request::ProbePageCount {
         req: REQ,
-        id: ID.into(),
+        id: BookId::new(ID),
         allow_rar: false,
     }
 }
@@ -116,7 +144,7 @@ fn all_responses_round_trip() {
         Response::Opened {
             req: REQ,
             result: Ok(OpenedMeta {
-                id: ID.into(),
+                id: BookId::new(ID),
                 page_count: 2,
                 skipped: 1,
                 listing_truncated: false,
@@ -207,36 +235,6 @@ fn maps_core_errors() {
     }
 }
 
-#[test]
-fn parses_valid_book_paths() {
-    for name in ["a b.cbz", "漫画.cbz"] {
-        assert_eq!(
-            parse(&format!("books/uuid/{name}")),
-            Ok(BookPath {
-                uuid: "uuid".into(),
-                name: name.into()
-            })
-        );
-    }
-}
-
-#[test]
-fn rejects_invalid_book_paths() {
-    for id in [
-        "books/../x",
-        "books/a",
-        "other/a/b.cbz",
-        "books/a/b\\c.cbz",
-        "books/a/.content-key",
-        "books//b.cbz",
-        "books/./b.cbz",
-        "books/a/b.cbz/extra",
-        "books/a/",
-    ] {
-        assert_eq!(parse(id), Err(WireError::Missing { id: id.into() }));
-    }
-}
-
 fn png(width: u32, height: u32, color: [u8; 4]) -> Vec<u8> {
     let mut bytes = Cursor::new(Vec::new());
     RgbaImage::from_pixel(width, height, Rgba(color))
@@ -299,7 +297,7 @@ fn open_reports_count_skipped_and_echoes_id() {
     assert_eq!(
         opened(&mut dispatcher(), SESSION, reader),
         OpenedMeta {
-            id: ID.into(),
+            id: BookId::new(ID),
             page_count: 1,
             skipped: 1,
             listing_truncated: false
@@ -501,7 +499,7 @@ fn close_is_out_of_band() {
     assert!(worker.apply_control(&close(SESSION)));
     assert!(worker.is_obsolete(&queued));
     assert!(run(worker.handle(queued, None)).is_empty());
-    assert!(worker.reader_for(ID).is_none());
+    assert!(worker.reader_for(&BookId::new(ID)).is_none());
 }
 
 #[test]
@@ -605,7 +603,7 @@ fn assert_archive_failure(id: &str, reader: Option<WireResult<Arc<dyn ReadAt>>>,
             Request::Open {
                 req: REQ,
                 session: SESSION,
-                id: id.into(),
+                id: BookId::new(id),
                 allow_rar: false,
             },
             reader.clone(),
@@ -621,7 +619,7 @@ fn assert_archive_failure(id: &str, reader: Option<WireResult<Arc<dyn ReadAt>>>,
             Request::Cover {
                 req: REQ,
                 gen: 0,
-                id: id.into(),
+                id: BookId::new(id),
                 max_side: 2,
                 want_count: true,
             },
@@ -636,7 +634,7 @@ fn assert_archive_failure(id: &str, reader: Option<WireResult<Arc<dyn ReadAt>>>,
         run(worker.handle(
             Request::ProbePageCount {
                 req: REQ,
-                id: id.into(),
+                id: BookId::new(id),
                 allow_rar: false,
             },
             reader,
@@ -705,16 +703,16 @@ fn reader_is_shared_and_released_when_last_session_closes() {
     });
     let mut worker = dispatcher();
     opened(&mut worker, SESSION, reader.clone());
-    let shared = worker.reader_for(ID).unwrap();
+    let shared = worker.reader_for(&BookId::new(ID)).unwrap();
     assert!(Arc::ptr_eq(&reader, &shared));
     opened(&mut worker, 2, shared);
     drop(reader);
     assert!(worker.apply_control(&close(SESSION)));
     assert_eq!(drops.load(Ordering::Relaxed), 0);
-    assert!(worker.reader_for(ID).is_some());
+    assert!(worker.reader_for(&BookId::new(ID)).is_some());
     assert!(worker.apply_control(&close(2)));
     assert_eq!(drops.load(Ordering::Relaxed), 1);
-    assert!(worker.reader_for(ID).is_none());
+    assert!(worker.reader_for(&BookId::new(ID)).is_none());
 }
 
 #[test]
@@ -891,8 +889,8 @@ fn sanitised_name_parses_as_a_stored_book_id() {
     let cases = upload_name_cases().into_iter().map(|(raw, _)| raw);
     for raw in cases.chain(["a ".repeat(65), format!("{}.cbz", "a ".repeat(100))]) {
         let out = sanitise_upload_name(&raw);
-        let id = format!("books/{uuid}/{out}");
-        assert!(parse(&id).is_ok(), "{id:?}");
+        let id = BookId::for_stored_book(uuid, &out).unwrap();
+        assert!(id.stored_book().is_some(), "{id:?}");
     }
 }
 
@@ -942,7 +940,7 @@ mod props {
 #[test]
 fn import_protocol_round_trips_metadata_without_file_bytes() {
     use crate::protocol::ImportedMeta;
-    let id = "books/uuid/本.cbz".to_string();
+    let id = BookId::new("books/uuid/本.cbz");
     for request in [
         Request::Import {
             req: ReqId(4),
@@ -1118,7 +1116,7 @@ fn failed_cover_write_does_not_prevent_reply() {
 
 #[test]
 fn upload_fingerprint_and_ranges() {
-    use crate::lifecycle::{content_key, head_tail_ranges};
+    use crate::lifecycle::head_tail_ranges;
     use sha2::{Digest, Sha256};
     let m = 1u64 << 20;
     for size in [0, 1, m, m + m / 2, 2 * m, 2 * m + 1, 300 * m] {
@@ -1127,23 +1125,23 @@ fn upload_fingerprint_and_ranges() {
             (0..size.min(m), size.saturating_sub(m)..size)
         );
     }
-    let key = content_key(3, b"abc", b"abc");
+    let key = ContentKey::of_samples(3, b"abc", b"abc");
     let expected = Sha256::digest([&3u64.to_le_bytes()[..], b"abc", b"abc"].concat());
     assert_eq!(
-        key,
+        key.as_str(),
         "e136556635f1d57a963ab93138ba92ab824e9f39f3df1705bc2a7f4822364449"
     );
     assert_eq!(
         expected.as_slice(),
         (0..64)
             .step_by(2)
-            .map(|i| u8::from_str_radix(&key[i..i + 2], 16).unwrap())
+            .map(|i| u8::from_str_radix(&key.as_str()[i..i + 2], 16).unwrap())
             .collect::<Vec<_>>()
     );
     for other in [
-        content_key(4, b"abc", b"abc"),
-        content_key(3, b"xbc", b"abc"),
-        content_key(3, b"abc", b"abx"),
+        ContentKey::of_samples(4, b"abc", b"abc"),
+        ContentKey::of_samples(3, b"xbc", b"abc"),
+        ContentKey::of_samples(3, b"abc", b"abx"),
     ] {
         assert_ne!(other, key);
     }
@@ -1151,13 +1149,11 @@ fn upload_fingerprint_and_ranges() {
 
 #[test]
 fn validates_content_key() {
-    use crate::lifecycle::is_content_key;
-
     let key = "0123456789abcdef".repeat(4);
-    assert!(is_content_key(&key));
-    assert!(!is_content_key(&key.to_ascii_uppercase()));
-    assert!(!is_content_key(&key[..63]));
-    assert!(!is_content_key(&format!("{key}0")));
+    assert!(ContentKey::parse(&key).is_some());
+    assert!(ContentKey::parse(&key.to_ascii_uppercase()).is_none());
+    assert!(ContentKey::parse(&key[..63]).is_none());
+    assert!(ContentKey::parse(&format!("{key}0")).is_none());
 }
 
 #[test]
@@ -1166,7 +1162,10 @@ fn content_index_remains_usable_after_a_stored_key_error() {
 
     let mut index = std::collections::HashMap::new();
     for (id, key) in [
-        ("books/a/first.cbz", Ok("first".into())),
+        (
+            "books/a/first.cbz",
+            Ok(ContentKey::of_samples(0, b"first", b"")),
+        ),
         (
             "books/b/locked.cbz",
             Err(WireError::Other {
@@ -1179,15 +1178,24 @@ fn content_index_remains_usable_after_a_stored_key_error() {
                 id: "books/c/missing.cbz".into(),
             }),
         ),
-        ("books/d/last.cbz", Ok("last".into())),
+        (
+            "books/d/last.cbz",
+            Ok(ContentKey::of_samples(0, b"last", b"")),
+        ),
     ] {
-        index_stored_key(&mut index, id.into(), key);
+        index_stored_key(&mut index, BookId::new(id), key);
     }
     assert_eq!(
         index,
         [
-            ("first".into(), "books/a/first.cbz".into()),
-            ("last".into(), "books/d/last.cbz".into())
+            (
+                ContentKey::of_samples(0, b"first", b""),
+                BookId::new("books/a/first.cbz")
+            ),
+            (
+                ContentKey::of_samples(0, b"last", b""),
+                BookId::new("books/d/last.cbz")
+            )
         ]
         .into()
     );
@@ -1195,19 +1203,21 @@ fn content_index_remains_usable_after_a_stored_key_error() {
 
 struct SweepPlan {
     delete: Vec<String>,
-    present: Vec<String>,
+    present: Vec<BookId>,
 }
 
 fn plan_sweep(
     dirs: &[(String, Option<String>, Option<f64>)],
-    keep: &HashSet<String>,
+    keep: &HashSet<BookId>,
     now_ms: Option<f64>,
 ) -> (SweepPlan, u32) {
     let mut inventory = crate::lifecycle::SweepInventory::default();
     let mut delete = Vec::new();
     for (uuid, name, modified) in dirs {
-        let id = name.as_ref().map(|name| format!("books/{uuid}/{name}"));
-        if inventory.should_delete(id.as_deref(), *modified, keep, now_ms) {
+        let id = name
+            .as_ref()
+            .and_then(|name| BookId::for_stored_book(uuid, name));
+        if inventory.should_delete(id.as_ref(), *modified, keep, now_ms) {
             delete.push(uuid.clone());
         }
     }
@@ -1233,10 +1243,13 @@ fn startup_and_clear_sweep() {
         ("c".into(), Some("book".into()), Some(1.)),
         ("d".into(), None, Some(0.)),
     ];
-    let (plan, recent) = plan_sweep(&dirs, &["books/a/book".into()].into(), now);
+    let (plan, recent) = plan_sweep(&dirs, &[BookId::new("books/a/book")].into(), now);
     assert_eq!(recent, 1);
     assert_eq!(plan.delete, ["b", "d"]);
-    assert_eq!(plan.present, ["books/a/book", "books/c/book"]);
+    assert_eq!(
+        plan.present,
+        ["books/a/book", "books/c/book"].map(BookId::new)
+    );
     let (plan, recent) = plan_sweep(&dirs, &Default::default(), None);
     assert_eq!(plan.delete, ["a", "b", "c", "d"]);
     assert!(plan.present.is_empty());
@@ -1271,14 +1284,14 @@ fn startup_sweep_retains_fileless_directories_with_recent_or_unknown_age() {
 #[test]
 fn sweep_inventory_includes_locked_books_and_counts_empty_locked_directories() {
     let mut inventory = crate::lifecycle::SweepInventory::default();
-    let keep = ["books/a/book".into()].into();
+    let keep = [BookId::new("books/a/book")].into();
     for (uuid, outcome) in [
         ("a", "keep"),
         ("b", "recent"),
         ("c", "locked"),
         ("d", "deleted"),
     ] {
-        let id = format!("books/{uuid}/book");
+        let id = BookId::for_stored_book(uuid, "book").unwrap();
         let candidate = inventory.should_delete(
             Some(&id),
             Some(if outcome == "recent" { 1. } else { 0. }),
@@ -1293,7 +1306,7 @@ fn sweep_inventory_includes_locked_books_and_counts_empty_locked_directories() {
     inventory.locked(None);
     assert_eq!(
         inventory.present,
-        ["books/a/book", "books/b/book", "books/c/book"]
+        ["books/a/book", "books/b/book", "books/c/book"].map(BookId::new)
     );
     assert_eq!((inventory.skipped_recent, inventory.skipped_locked), (1, 2));
 }

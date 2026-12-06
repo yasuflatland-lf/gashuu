@@ -162,17 +162,12 @@ pub(crate) fn load_persisted(
 }
 
 #[cfg(any(test, target_arch = "wasm32"))]
-fn is_session_only_id(id: &gashuu_core::BookId) -> bool {
-    id.as_str().starts_with("gashuu-web:")
-}
-
-#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) fn remove_demo_entries(library: &mut Library) -> bool {
     let ids: Vec<_> = library
         .books()
         .iter()
         .map(|book| book.id())
-        .filter(|id| is_session_only_id(id))
+        .filter(|id| id.is_session_only())
         .cloned()
         .collect();
     if ids.is_empty() {

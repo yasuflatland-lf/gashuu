@@ -1,7 +1,6 @@
 //! Serial request dispatch, with control messages allowed during browser awaits.
 
 use crate::{
-    book_path,
     protocol::{ImageMeta, OpenedMeta, ReqId, WireResult, WorkerRequest, WorkerResponse},
     wire_error::WireError,
 };
@@ -86,7 +85,7 @@ type FallbackHook = Rc<dyn Fn(&CoreError)>;
 
 pub struct Dispatcher {
     control: Control,
-    handles: HashMap<String, Weak<dyn ReadAt>>,
+    handles: HashMap<BookId, Weak<dyn ReadAt>>,
     primary: Rc<dyn PageDecoder>,
     fallback: Rc<dyn PageDecoder>,
     on_fallback: Option<FallbackHook>,
@@ -115,7 +114,7 @@ impl Dispatcher {
             return None;
         };
         let store = self.cover_store.as_deref()?;
-        Some(CoverContext::new(store, &BookId::new(id), *max_side).file_name())
+        Some(CoverContext::new(store, id, *max_side).file_name())
     }
 
     /// Report the primary error when the fallback successfully decodes a page.
@@ -135,7 +134,7 @@ impl Dispatcher {
         }
     }
 
-    pub fn needs_reader(req: &WorkerRequest) -> Option<&str> {
+    pub fn needs_reader(req: &WorkerRequest) -> Option<&BookId> {
         match req {
             WorkerRequest::Open { id, .. }
             | WorkerRequest::Cover { id, .. }
@@ -144,7 +143,7 @@ impl Dispatcher {
         }
     }
 
-    pub fn reader_for(&self, id: &str) -> Option<Arc<dyn ReadAt>> {
+    pub fn reader_for(&self, id: &BookId) -> Option<Arc<dyn ReadAt>> {
         self.handles.get(id)?.upgrade()
     }
 
@@ -230,7 +229,7 @@ impl Dispatcher {
             }
             WorkerRequest::ProbePageCount { req, id, .. } => {
                 let result = self.archive_input(&id, reader).and_then(|(name, reader)| {
-                    ArchiveLoader::probe_page_count_read_at(&name, reader)
+                    ArchiveLoader::probe_page_count_read_at(name, reader)
                         .map(|count| count.get() as u32)
                         .map_err(WireError::from)
                 });
@@ -247,29 +246,31 @@ impl Dispatcher {
         }
     }
 
-    fn archive_input(
+    fn archive_input<'a>(
         &self,
-        id: &str,
+        id: &'a BookId,
         reader: Option<WireResult<Arc<dyn ReadAt>>>,
-    ) -> WireResult<(String, Arc<dyn ReadAt>)> {
-        let path = book_path::parse(id)?;
+    ) -> WireResult<(&'a str, Arc<dyn ReadAt>)> {
+        let stored = id
+            .stored_book()
+            .ok_or_else(|| WireError::Missing { id: id.to_string() })?;
         let reader = match self.reader_for(id) {
             Some(shared) => shared,
             None => reader.ok_or_else(|| WireError::Other {
                 detail: "book reader unavailable".into(),
             })??,
         };
-        Ok((path.name, reader))
+        Ok((stored.name(), reader))
     }
 
     fn open(
         &mut self,
-        id: String,
+        id: BookId,
         session: u64,
         reader: Option<WireResult<Arc<dyn ReadAt>>>,
     ) -> WireResult<OpenedMeta> {
         let (name, reader) = self.archive_input(&id, reader)?;
-        let source = ArchiveLoader::open_read_at(&name, reader.clone()).map_err(WireError::from)?;
+        let source = ArchiveLoader::open_read_at(name, reader.clone()).map_err(WireError::from)?;
         let meta = OpenedMeta {
             id,
             page_count: source.list_pages().len() as u32,
@@ -324,7 +325,7 @@ impl Dispatcher {
 
     async fn cover(
         &self,
-        id: &str,
+        id: &BookId,
         reader: Option<WireResult<Arc<dyn ReadAt>>>,
         max_side: u32,
         want_count: bool,
@@ -332,7 +333,7 @@ impl Dispatcher {
         let ctx = self
             .cover_store
             .as_deref()
-            .map(|store| CoverContext::new(store, &BookId::new(id), max_side));
+            .map(|store| CoverContext::new(store, id, max_side));
         let mut cached = ctx.and_then(CoverContext::stored);
         if !want_count {
             if let Some(image) = cached.take() {
@@ -341,7 +342,7 @@ impl Dispatcher {
         }
         let source = self.archive_input(id, reader).and_then(|(name, reader)| {
             // The browser build never opens RAR archives.
-            ArchiveLoader::open_book_read_at(&name, reader).map_err(WireError::from)
+            ArchiveLoader::open_book_read_at(name, reader).map_err(WireError::from)
         });
         match source {
             Ok(book) => {
