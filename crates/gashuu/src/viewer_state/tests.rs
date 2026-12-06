@@ -242,6 +242,21 @@ fn toggles_are_noop_safe_with_no_folder() {
     assert_eq!(state.index(), 0);
 }
 
+#[test]
+fn toggle_cover_twice_returns_to_the_same_spread() {
+    let mut state = ViewerState::from_settings(&Settings {
+        spread_mode: SpreadMode::Double,
+        cover_mode: CoverMode::Paired,
+        ..Default::default()
+    });
+    state.install_test_book(8);
+    assert!(state.jump_to(6));
+
+    assert!(state.toggle_cover());
+    assert!(state.toggle_cover());
+    assert_eq!(state.index(), 6);
+}
+
 // ---- status_text double form -------------------------------------------
 
 #[test]
@@ -580,6 +595,27 @@ fn apply_resolved_view_sets_direction_spread_cover() {
     assert_eq!(s.reading_direction(), ReadingDirection::Rtl);
     assert_eq!(s.spread_mode(), SpreadMode::Double);
     assert_eq!(s.cover_mode(), CoverMode::Paired);
+}
+
+#[test]
+fn apply_resolved_view_keeps_the_reading_page() {
+    let mut state = ViewerState::new();
+    let mut viewport = ViewportState::from_settings(&Settings::default());
+    state.install_test_book(10);
+    assert!(state.jump_to(4));
+
+    state.apply_resolved_view(
+        ResolvedView {
+            reading_direction: ReadingDirection::Ltr,
+            spread_mode: SpreadMode::Double,
+            cover_mode: CoverMode::Paired,
+            fit_mode: gashuu_core::FitMode::Whole,
+        },
+        &mut viewport,
+    );
+
+    assert_eq!(state.index(), 4);
+    assert!(state.current_spread().unwrap().contains(4));
 }
 
 #[test]
