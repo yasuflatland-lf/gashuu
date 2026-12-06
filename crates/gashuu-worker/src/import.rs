@@ -50,7 +50,7 @@ pub fn probe_upload(
     use gashuu_core::{ArchiveKind, ArchiveLoader, CoreError};
     let mut head = [0; 6];
     let bytes = reader.read_at(0, &mut head).map_err(CoreError::from)?;
-    if ArchiveLoader::detect_kind("", &head[..bytes]) == Some(ArchiveKind::Rar) {
+    if ArchiveLoader::detect_kind_by_content(&head[..bytes]) == Some(ArchiveKind::Rar) {
         return Err(CoreError::FormatDisabled {
             kind: ArchiveKind::Rar,
         }

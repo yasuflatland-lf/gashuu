@@ -130,6 +130,72 @@ fn tiny_zip_bytes() -> Vec<u8> {
 }
 
 #[test]
+fn accepted_fd02_zip_with_only_a_zip_slip_image_is_empty_book() {
+    let file = tempfile::Builder::new().suffix(".cbz").tempfile().unwrap();
+    let mut zip = zip::ZipWriter::new(file.reopen().unwrap());
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    zip.start_file("../001.png", options).unwrap();
+    zip.write_all(&tiny_png()).unwrap();
+    zip.finish().unwrap();
+
+    let source = open(file.path()).unwrap();
+    assert_eq!(source.page_count(), 0);
+    assert_eq!(source.skipped_count(), 1);
+    assert!(matches!(
+        ArchiveLoader::probe_page_count_with_policy(file.path(), ArchivePolicy::default()),
+        Err(CoreError::EmptyBook { .. })
+    ));
+}
+
+#[test]
+fn accepted_fd02_encrypted_zip_is_empty_book() {
+    let mut bytes = tiny_zip_bytes();
+    let central_header = bytes
+        .windows(4)
+        .position(|signature| signature == b"PK\x01\x02")
+        .unwrap();
+    // Set the encryption flag in both general-purpose bit fields.
+    bytes[6] |= 1;
+    bytes[central_header + 8] |= 1;
+    let mut file = tempfile::Builder::new().suffix(".cbz").tempfile().unwrap();
+    file.write_all(&bytes).unwrap();
+    file.flush().unwrap();
+
+    assert_eq!(open(file.path()).unwrap().skipped_count(), 1);
+    assert!(matches!(
+        ArchiveLoader::probe_page_count_with_policy(file.path(), ArchivePolicy::default()),
+        Err(CoreError::EmptyBook { .. })
+    ));
+}
+
+#[cfg(feature = "rar")]
+#[test]
+fn accepted_fd01_rar_with_corrupt_first_header_is_empty_book() {
+    let file = write_cbr_with_suffix("UmFyIRoHAM+QcwAADQAAAAAAAADvvnQAAAcA", ".cbr");
+    let source = open(file.path()).unwrap();
+    assert!(source.listing_truncated());
+    assert_eq!(source.page_count(), 0);
+    assert!(matches!(
+        ArchiveLoader::probe_page_count_with_policy(file.path(), ArchivePolicy::default()),
+        Err(CoreError::EmptyBook { .. })
+    ));
+}
+
+#[test]
+fn detect_kind_by_content_ignores_names() {
+    assert_eq!(
+        ArchiveLoader::detect_kind_by_content(b"Rar!\x1a\x07"),
+        Some(ArchiveKind::Rar)
+    );
+    assert_eq!(
+        ArchiveLoader::detect_kind_by_content(b"PK\x03\x04"),
+        Some(ArchiveKind::Zip)
+    );
+    assert_eq!(ArchiveLoader::detect_kind_by_content(b"%PDF-1"), None);
+}
+
+#[test]
 fn archive_kind_wire_round_trip() {
     for (kind, json, display) in [
         (ArchiveKind::Zip, r#""zip""#, "ZIP/CBZ"),
