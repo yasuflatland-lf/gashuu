@@ -638,7 +638,8 @@ mod tests {
             let adder = Rc::clone(&adder);
             let library = Rc::clone(&library);
             move |epoch| {
-                if let Some((outcomes, _)) = adder.take_outcomes(epoch as usize) {
+                let epoch = crate::ui_marshal::Epoch::from_slint(epoch).unwrap();
+                if let Some((outcomes, _)) = adder.take_outcomes(epoch) {
                     crate::add_books::apply_outcomes(&mut library.borrow_mut(), outcomes);
                 }
             }

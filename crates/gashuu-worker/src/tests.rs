@@ -999,6 +999,20 @@ fn cover_prune_plan_orders_by_total_cmp() {
 }
 
 #[test]
+fn staged_purge_reports_nothing_removed_yet() {
+    use crate::cover_store::StagedCoverStore;
+    use gashuu_core::{BookFingerprint, BookId, ThumbSlot, ThumbStore};
+
+    let store = StagedCoverStore::default();
+    let id = BookId::new("books/u/a.cbz");
+    assert_eq!(store.purge_book(&id), 0);
+    assert_eq!(
+        store.take_removals(),
+        [ThumbSlot::Cover.file_name(BookFingerprint::of_id(&id), 512)]
+    );
+}
+
+#[test]
 fn cover_prune_and_staged_store_contract() {
     use crate::cover_store::StagedCoverStore;
     use gashuu_core::{BookFingerprint, BookId, ThumbSlot, ThumbStore};
@@ -1016,7 +1030,7 @@ fn cover_prune_and_staged_store_contract() {
         store.get(fp, ThumbSlot::Cover, 512).unwrap().rgba(),
         image.rgba()
     );
-    assert_eq!(store.purge_book(&BookId::new(ID)), 1);
+    assert_eq!(store.purge_book(&BookId::new(ID)), 0);
     assert_eq!(store.take_removals(), vec![name]);
     store.clear();
     assert!(store.take_clear());
@@ -1050,7 +1064,7 @@ fn staged_purge_only_removes_selected_book_and_bad_data_misses() {
     let image = fake_image();
     store.put(first, ThumbSlot::Cover, 512, &image).unwrap();
     store.put(second, ThumbSlot::Cover, 512, &image).unwrap();
-    assert_eq!(store.purge_book(&first_id), 1);
+    assert_eq!(store.purge_book(&first_id), 0);
     assert_eq!(
         store.take_removals(),
         [ThumbSlot::Cover.file_name(first, 512)]
