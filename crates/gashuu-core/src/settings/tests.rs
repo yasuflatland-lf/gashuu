@@ -1,4 +1,5 @@
 use super::*;
+use crate::persist::tests::migrate_document;
 use crate::window_geometry::{Rect, WindowGeometry};
 use crate::{MAX_CACHE_CAPACITY, MAX_PREFETCH_RADIUS};
 use proptest::prelude::*;
@@ -253,7 +254,7 @@ fn normalize_is_idempotent_for_the_version_field() {
 #[test]
 fn migrate_v0_fills_preload_and_bumps_version() {
     let value = serde_json::json!({"version": 0, "cache_size": 7});
-    let migrated = migrate(value, 0);
+    let migrated = migrate_document::<Settings>(value, 0);
     assert_eq!(
         migrated["preload_pages"].as_u64().unwrap() as usize,
         DEFAULT_PREFETCH_RADIUS
@@ -264,6 +265,7 @@ fn migrate_v0_fills_preload_and_bumps_version() {
 #[test]
 fn migrate_noop_for_current_version() {
     let value = serde_json::to_value(non_default_settings()).unwrap();
+    let migrate = migrate_document::<Settings>;
     assert_eq!(migrate(value.clone(), SETTINGS_VERSION), value);
 }
 
@@ -426,7 +428,7 @@ fn push_recent_promotes_existing_middle_entry() {
 #[test]
 fn migrate_preserves_existing_preload_pages() {
     let value = serde_json::json!({"version": 0, "preload_pages": 99});
-    let migrated = migrate(value, 0);
+    let migrated = migrate_document::<Settings>(value, 0);
     assert_eq!(
         migrated["preload_pages"].as_u64().unwrap(),
         99,

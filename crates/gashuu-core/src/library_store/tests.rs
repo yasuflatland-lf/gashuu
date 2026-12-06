@@ -1,4 +1,5 @@
 use super::*;
+use crate::persist::tests::migrate_document;
 use proptest::prelude::*;
 use std::num::NonZeroUsize;
 use std::path::Path;
@@ -188,7 +189,7 @@ fn load_from_future_version_file_leaves_the_file_untouched() {
 #[test]
 fn from_json_migrates_v0_to_current_version() {
     let value = serde_json::json!({"version": 0});
-    let migrated = migrate(value, 0);
+    let migrated = migrate_document::<Library>(value, 0);
 
     assert_eq!(
         migrated["version"].as_u64(),

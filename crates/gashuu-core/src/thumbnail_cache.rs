@@ -1,7 +1,7 @@
 //! Thumbnail cache helpers for persistent on-disk thumbnails.
 
-use crate::blob_store::project_dirs;
 use crate::image_ops::{encode_qoi, DecodedImage};
+use crate::platform_dirs;
 use crate::thumb_store::{
     BookFingerprint, ClearCacheReport, ContentStamp, PruneCandidate, PrunePlan, PruneReport,
     ThumbSlot, ThumbStore, THUMB_FILE_EXTENSION,
@@ -60,9 +60,8 @@ pub struct FsThumbStore {
 impl FsThumbStore {
     /// Build a cache using the platform cache directory.
     pub fn new() -> Result<Self, CoreError> {
-        let dirs = project_dirs().ok_or(CoreError::NoCacheDir)?;
         Ok(Self {
-            dir: dirs.cache_dir().join("thumbnails"),
+            dir: platform_dirs::cache_dir()?.join("thumbnails"),
         })
     }
 

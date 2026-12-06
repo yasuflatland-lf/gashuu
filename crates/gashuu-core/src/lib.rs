@@ -24,7 +24,9 @@ pub mod library_store;
 pub(crate) mod ordering;
 pub mod page_decode;
 pub mod page_source;
-pub(crate) mod persist;
+mod persist;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod platform_dirs;
 pub mod reading_progress;
 pub mod search;
 pub mod settings;
@@ -67,6 +69,7 @@ pub use page_source::FileReadAt;
 #[cfg(feature = "rar")]
 pub use page_source::RarSource;
 pub use page_source::{FolderSource, PageEntry, PageSource, ReadAt, ReadAtCursor, ZipSource};
+pub use persist::{DocumentStore, PersistedDocument};
 pub use reading_progress::ReadingProgress;
 pub use search::book_matches;
 pub use settings::{Settings, MAX_RECENT_SOURCES, SETTINGS_VERSION};
