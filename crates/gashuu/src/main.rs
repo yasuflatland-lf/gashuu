@@ -20,6 +20,7 @@ mod empty_book;
 mod enum_adapters;
 mod handlers;
 mod i18n;
+mod image_slot;
 mod keymap;
 mod library_model;
 mod lifecycle;

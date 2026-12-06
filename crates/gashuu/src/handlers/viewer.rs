@@ -1,10 +1,11 @@
 use super::report_save_error;
-use crate::carousel::{thumb_state_at, ThumbState};
+use crate::image_slot::ImageSlot;
 use crate::keymap::{map_key, KeyCommand};
 use crate::page_index;
 use crate::page_jump::parse_page_jump;
 use crate::screen_nav::ScreenNav;
 use crate::stores::PersistenceContext;
+use crate::thumbnail_strip::thumbnail_slot_at;
 use crate::ui_marshal::with_ui;
 use crate::viewer_presenter::ViewerPresenter;
 use crate::viewer_state::scrub_fraction_to_page;
@@ -183,17 +184,19 @@ pub(crate) fn wire_viewer_input_handlers(ui: &ViewerWindow, viewer: &ViewerPrese
                 // Pull thumbnail state (image + loaded/failed flags) from the existing model
                 // (no decode) so the popover renders the loading/failed placeholder, not blank.
                 let model = ui.get_thumbnails();
-                let a = thumb_state_at(&model, spread.leading());
-                ui.set_scrubber_preview_a(a.image);
-                ui.set_scrubber_preview_a_loaded(a.loaded);
-                ui.set_scrubber_preview_a_failed(a.failed);
-                let b = match spread.trailing() {
-                    Some(trail) => thumb_state_at(&model, trail),
-                    None => ThumbState::loading(),
-                };
-                ui.set_scrubber_preview_b(b.image);
-                ui.set_scrubber_preview_b_loaded(b.loaded);
-                ui.set_scrubber_preview_b_failed(b.failed);
+                let (image, loaded, failed) =
+                    thumbnail_slot_at(&model, spread.leading()).into_parts();
+                ui.set_scrubber_preview_a(image);
+                ui.set_scrubber_preview_a_loaded(loaded);
+                ui.set_scrubber_preview_a_failed(failed);
+                let (image, loaded, failed) = match spread.trailing() {
+                    Some(trail) => thumbnail_slot_at(&model, trail),
+                    None => ImageSlot::Loading,
+                }
+                .into_parts();
+                ui.set_scrubber_preview_b(image);
+                ui.set_scrubber_preview_b_loaded(loaded);
+                ui.set_scrubber_preview_b_failed(failed);
                 // Keep the chrome visible during the drag.
                 ui.invoke_reveal_chrome_now();
             })

@@ -2,7 +2,7 @@
 //! Queue nonzero counts by book ID and persist changes together on the next
 //! carousel refresh or when the application shuts down.
 
-use crate::carousel::update_carousel_row;
+use crate::image_slot::patch_row;
 use crate::library_model::clamp_to_i32;
 use crate::stores::{save_library, LibraryStoreHandle};
 use crate::ViewerWindow;
@@ -17,14 +17,10 @@ pub(crate) struct ResolvedCount {
     count: PageCount,
 }
 
-/// Set the displayed `total` of carousel row `row`, on the UI thread. The cover
-/// counterpart of `apply_loaded_cover`: same `!Send`-`VecModel`-via-`ui` re-fetch and same
-/// row-bounds check (tolerating a model that shrank since the request was built),
-/// swapping only the row's `total` so the focused-book counter reads "1 / N"
-/// instead of "1 / 0" the moment the background count resolves. `progress` is left
-/// untouched — an unread book is 0 % regardless of its (now known) total.
+/// Set the displayed total when the background count resolves. Unread books
+/// keep their existing 0% progress.
 fn set_carousel_total(ui: &ViewerWindow, row: usize, total: i32) {
-    update_carousel_row(ui, row, |item| item.total = total);
+    patch_row(&ui.get_carousel_items(), row, |item| item.total = total);
 }
 
 /// Counts awaiting the next library save. Backend callbacks must be Send.
