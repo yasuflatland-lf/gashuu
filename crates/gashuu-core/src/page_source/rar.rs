@@ -26,7 +26,7 @@ use super::entry_policy::{
 };
 use super::{PageEntry, PageSource};
 use crate::error::CoreError;
-use crate::ordering::natural_cmp;
+use crate::ordering::natural_path_cmp;
 use std::path::{Path, PathBuf};
 
 /// Metadata for one image page resolved from the archive's sequential header
@@ -36,9 +36,8 @@ struct EntryMeta {
     /// directories and non-image entries too), so a read can `skip()` exactly
     /// that many headers to reach this entry.
     seq_index: usize,
-    /// Safe display name resolved via `enclosed_name` (zip-slip rejected). Holds
-    /// the full flattened path (e.g. `sub/3.png`), which is also the natural-sort
-    /// key, so nested pages order intuitively against top-level ones.
+    /// Safe display name resolved via `enclosed_name` (zip-slip rejected).
+    /// The full path (e.g. `sub/3.png`) orders pages component by component.
     name: String,
 }
 
@@ -107,9 +106,7 @@ impl RarSource {
                 EntryClass::Ignore => {}
             }
         }
-        // Sort by the full flattened name with natural (digit-aware) ordering so
-        // `2.png` precedes `10.png`.
-        entries.sort_by(|a, b| natural_cmp(&a.name, &b.name));
+        entries.sort_by(|a, b| natural_path_cmp(&a.name, &b.name));
         Ok(Self {
             path,
             entries,
@@ -224,10 +221,10 @@ mod tests {
         let cbr = write_cbr(SAMPLE_CBR_B64);
         let src = RarSource::open(cbr.path()).unwrap();
 
-        // Derive the expected order by applying real `natural_cmp` to the surviving names,
+        // Derive the expected order by applying real `natural_path_cmp` to the surviving names,
         // so the test pins "natural order" not a hardcoded guess about the `sub/` prefix.
         let mut expected = vec!["1.png", "2.png", "10.png", "sub/3.png"];
-        expected.sort_by(|a, b| natural_cmp(a, b));
+        expected.sort_by(|a, b| natural_path_cmp(a, b));
         let expected: Vec<String> = expected.into_iter().map(String::from).collect();
 
         assert_eq!(names(&src), expected);

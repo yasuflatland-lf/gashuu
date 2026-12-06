@@ -7,7 +7,7 @@
 //! `gashuu_core::WindowGeometry` is stored.
 
 use crate::ViewerWindow;
-use gashuu_core::{center_in, Rect, Settings, WindowGeometry};
+use gashuu_core::{Rect, Settings, WindowGeometry};
 use slint::winit_030::{winit, WinitWindowAccessor};
 use slint::ComponentHandle;
 use std::time::Duration;
@@ -47,15 +47,10 @@ fn arm_apply(weak: slint::Weak<ViewerWindow>, geom: WindowGeometry, attempts: u8
 /// monitor, otherwise the window is centered on the primary monitor. No monitors
 /// discoverable (non-winit build) → leave placement to the OS.
 fn apply_geometry(ui: &ViewerWindow, geom: WindowGeometry) {
-    let (w, h) = geom.floored_size();
-    ui.window().set_size(slint::PhysicalSize::new(w, h));
-
-    let monitors = monitor_rects(ui);
-    if geom.is_position_visible(&monitors) {
-        ui.window()
-            .set_position(slint::PhysicalPosition::new(geom.x, geom.y));
-    } else if let Some(primary) = monitors.first() {
-        let (x, y) = center_in(*primary, (w, h));
+    let restore = geom.restore_on(&monitor_rects(ui));
+    ui.window()
+        .set_size(slint::PhysicalSize::new(restore.width, restore.height));
+    if let Some((x, y)) = restore.position {
         ui.window().set_position(slint::PhysicalPosition::new(x, y));
     }
 }
@@ -66,7 +61,7 @@ fn apply_geometry(ui: &ViewerWindow, geom: WindowGeometry) {
 pub(crate) fn capture_geometry(ui: &ViewerWindow, settings: &mut Settings) {
     let size = ui.window().size();
     let pos = ui.window().position();
-    settings.window = Some(WindowGeometry {
+    settings.window = WindowGeometry::new(Rect {
         width: size.width,
         height: size.height,
         x: pos.x,
