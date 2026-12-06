@@ -165,9 +165,25 @@ mod tests {
         }
 
         proptest! {
+            /// A trimmed page number containing a non-digit is rejected.
+            #[test]
+            #[ignore = "#917: #842 accepts an ASCII plus before decimal digits"]
+            fn prop_non_numeric_input_is_rejected(
+                input in prop_oneof![
+                    ".{1,30}",
+                    "[+-][0-9０-９]{1,12}",
+                    "[0-9０-９]{1,8}[ aａ][0-9０-９]{1,8}",
+                ],
+                total in 1usize..5000,
+            ) {
+                prop_assume!(input.trim().chars().any(|c| !c.is_ascii_digit() && !('０'..='９').contains(&c)));
+                let total = gashuu_core::PageCount::new(total).unwrap();
+                prop_assert_eq!(parse_page_jump(&input, total), None);
+            }
+
             /// Decimal page numbers, including mixed-width digits, stay within the book.
             #[test]
-            fn prop_page_jump_clamps_any_decimal(
+            fn prop_any_decimal_input_clamps_into_the_book(
                 digits in "[0-9]{1,30}",
                 total in 1usize..5000,
                 mask in any::<u64>(),
@@ -179,22 +195,6 @@ mod tests {
                 prop_assert_eq!(parse_page_jump(&input, gashuu_core::PageCount::new(total).unwrap()), Some(expected));
             }
         }
-    }
-
-    #[test]
-    fn valid_page_within_range() {
-        assert_eq!(
-            parse_page_jump("5", gashuu_core::PageCount::new(10).unwrap()),
-            Some(4)
-        );
-    }
-
-    #[test]
-    fn clamp_above_total() {
-        assert_eq!(
-            parse_page_jump("15", gashuu_core::PageCount::new(10).unwrap()),
-            Some(9)
-        );
     }
 
     #[test]
@@ -222,38 +222,6 @@ mod tests {
     }
 
     #[test]
-    fn first_page() {
-        assert_eq!(
-            parse_page_jump("1", gashuu_core::PageCount::new(1).unwrap()),
-            Some(0)
-        );
-    }
-
-    #[test]
-    fn last_page() {
-        assert_eq!(
-            parse_page_jump("10", gashuu_core::PageCount::new(10).unwrap()),
-            Some(9)
-        );
-    }
-
-    #[test]
-    fn whitespace_trimmed_numeric() {
-        assert_eq!(
-            parse_page_jump(" 3 ", gashuu_core::PageCount::new(10).unwrap()),
-            Some(2)
-        );
-    }
-
-    #[test]
-    fn single_page_book_clamps_correctly() {
-        assert_eq!(
-            parse_page_jump("99", gashuu_core::PageCount::new(1).unwrap()),
-            Some(0)
-        );
-    }
-
-    #[test]
     fn negative_input_returns_none() {
         assert_eq!(
             parse_page_jump("-1", gashuu_core::PageCount::new(10).unwrap()),
@@ -266,49 +234,6 @@ mod tests {
         assert_eq!(
             parse_page_jump("   ", gashuu_core::PageCount::new(10).unwrap()),
             None
-        );
-    }
-
-    #[test]
-    fn full_width_digits_are_accepted() {
-        assert_eq!(
-            parse_page_jump("１", gashuu_core::PageCount::new(1).unwrap()),
-            Some(0)
-        );
-        assert_eq!(
-            parse_page_jump("１２", gashuu_core::PageCount::new(20).unwrap()),
-            Some(11)
-        );
-    }
-
-    #[test]
-    fn mixed_width_digits_are_accepted() {
-        assert_eq!(
-            parse_page_jump("1２", gashuu_core::PageCount::new(20).unwrap()),
-            Some(11)
-        );
-    }
-
-    #[test]
-    fn full_width_input_is_clamped_like_ascii() {
-        assert_eq!(
-            parse_page_jump("９９", gashuu_core::PageCount::new(10).unwrap()),
-            Some(9)
-        );
-        assert_eq!(
-            parse_page_jump("０", gashuu_core::PageCount::new(10).unwrap()),
-            Some(0)
-        );
-    }
-
-    #[test]
-    fn ideographic_space_is_trimmed() {
-        assert_eq!(
-            parse_page_jump(
-                "\u{3000}３\u{3000}",
-                gashuu_core::PageCount::new(10).unwrap()
-            ),
-            Some(2)
         );
     }
 

@@ -275,40 +275,45 @@ mod tests {
         }
     }
 
-    proptest::proptest! {
-        #[test]
-        fn prioritize_is_a_stable_distance_order(
-            input in proptest::collection::vec(0usize..40, 0..=40),
-            focus in 0usize..60,
-        ) {
-            let requests = input.iter().enumerate().map(|(index, &row)| {
-                let mut request = req(row);
-                request.id = BookId::new(format!("/request/{index}"));
-                request.needs_count = index % 2 == 0;
-                request
-            }).collect();
-            let ordered = prioritize_by_focus(requests, focus);
-            let mut actual = Vec::new();
-            for request in ordered {
-                let index = request.id.location().strip_prefix("/request").unwrap().to_str().unwrap()
-                    .parse::<usize>().unwrap();
-                proptest::prop_assert_eq!(&request.path, &req(request.row).path);
-                proptest::prop_assert_eq!(request.needs_count, index % 2 == 0);
-                actual.push((request.row, index));
-            }
+    mod props {
+        use super::*;
 
-            let mut permutation = actual.clone();
-            permutation.sort_unstable_by_key(|&(_, index)| index);
-            let expected: Vec<_> = input.into_iter().enumerate()
-                .map(|(index, row)| (row, index)).collect();
-            proptest::prop_assert_eq!(permutation, expected);
+        proptest::proptest! {
+            /// Cover requests retain their relative order at equal distances from focus.
+            #[test]
+            fn prop_prioritize_is_a_stable_distance_order(
+                input in proptest::collection::vec(0usize..40, 0..=40),
+                focus in 0usize..60,
+            ) {
+                let requests = input.iter().enumerate().map(|(index, &row)| {
+                    let mut request = req(row);
+                    request.id = BookId::new(format!("/request/{index}"));
+                    request.needs_count = index % 2 == 0;
+                    request
+                }).collect();
+                let ordered = prioritize_by_focus(requests, focus);
+                let mut actual = Vec::new();
+                for request in ordered {
+                    let index = request.id.location().strip_prefix("/request").unwrap().to_str().unwrap()
+                        .parse::<usize>().unwrap();
+                    proptest::prop_assert_eq!(&request.path, &req(request.row).path);
+                    proptest::prop_assert_eq!(request.needs_count, index % 2 == 0);
+                    actual.push((request.row, index));
+                }
 
-            for pair in actual.windows(2) {
-                let [(left, left_index), (right, right_index)] = pair else { unreachable!() };
-                proptest::prop_assert!(
-                    (left.abs_diff(focus), left_index) < (right.abs_diff(focus), right_index),
-                    "out of order at focus {}: {:?}", focus, pair
-                );
+                let mut permutation = actual.clone();
+                permutation.sort_unstable_by_key(|&(_, index)| index);
+                let expected: Vec<_> = input.into_iter().enumerate()
+                    .map(|(index, row)| (row, index)).collect();
+                proptest::prop_assert_eq!(permutation, expected);
+
+                for pair in actual.windows(2) {
+                    let [(left, left_index), (right, right_index)] = pair else { unreachable!() };
+                    proptest::prop_assert!(
+                        (left.abs_diff(focus), left_index) < (right.abs_diff(focus), right_index),
+                        "out of order at focus {}: {:?}", focus, pair
+                    );
+                }
             }
         }
     }

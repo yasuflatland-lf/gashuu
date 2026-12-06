@@ -88,16 +88,6 @@ fn settings() -> impl Strategy<Value = Settings> {
         )
 }
 
-proptest! {
-    #[test]
-    fn normalized_settings_round_trip_through_json(mut settings in settings()) {
-        settings.normalize();
-        let json = settings.to_json().unwrap();
-
-        prop_assert_eq!(Settings::from_json(&json).unwrap(), settings);
-    }
-}
-
 #[test]
 fn view_defaults_copies_the_four_global_modes() {
     let mut settings = Settings::default();
@@ -221,7 +211,7 @@ fn from_json_future_version_errors() {
 }
 
 #[test]
-fn to_json_always_stamps_the_current_schema_version() {
+fn normalize_stamps_the_current_schema_version() {
     let mut settings = non_default_settings();
     settings.version = 99;
 
@@ -230,18 +220,6 @@ fn to_json_always_stamps_the_current_schema_version() {
     assert_eq!(settings.version, SETTINGS_VERSION);
     let value: serde_json::Value = serde_json::from_str(&settings.to_json().unwrap()).unwrap();
     assert_eq!(value["version"].as_u64(), Some(u64::from(SETTINGS_VERSION)));
-}
-
-#[test]
-fn normalize_is_idempotent_for_the_version_field() {
-    let mut settings = non_default_settings();
-    settings.version = 99;
-
-    settings.normalize();
-    let once = settings.clone();
-    settings.normalize();
-
-    assert_eq!(settings, once);
 }
 
 #[test]
@@ -277,12 +255,6 @@ fn from_json_empty_document_uses_serde_defaults() {
 }
 
 // ── fit_mode tests ──
-
-#[test]
-fn fit_mode_defaults_to_whole() {
-    assert_eq!(FitMode::default(), FitMode::Whole);
-    assert_eq!(Settings::default().view_defaults().fit_mode, FitMode::Whole);
-}
 
 #[test]
 fn from_json_missing_fit_mode_defaults_to_whole() {
@@ -321,38 +293,6 @@ fn from_json_unknown_fit_mode_value_errors() {
 }
 
 #[test]
-fn push_recent_disabled_is_noop() {
-    let mut s = Settings::default();
-    assert!(!s.track_recent_sources());
-    s.push_recent(PathBuf::from("/some/path"));
-    assert!(s.recent_sources().is_empty());
-}
-
-#[test]
-fn push_recent_dedups_moves_to_front_and_caps() {
-    let mut s = Settings::default();
-    s.set_track_recent_sources(true);
-
-    // Pushing the same path twice dedups to a single entry.
-    s.push_recent(PathBuf::from("/dup"));
-    s.push_recent(PathBuf::from("/dup"));
-    assert_eq!(s.recent_sources().len(), 1);
-
-    // Push more than MAX_RECENT_SOURCES distinct paths; cap is enforced and
-    // the most-recent push is at the front.
-    s.clear_recent_sources();
-    for i in 0..(MAX_RECENT_SOURCES + 5) {
-        s.push_recent(PathBuf::from(format!("/path/{i}")));
-    }
-    assert_eq!(s.recent_sources().len(), MAX_RECENT_SOURCES);
-    let last = MAX_RECENT_SOURCES + 5 - 1;
-    assert_eq!(
-        s.recent_sources()[0],
-        PathBuf::from(format!("/path/{last}"))
-    );
-}
-
-#[test]
 fn default_settings_json_snapshot() {
     insta::assert_snapshot!(Settings::default().to_json().unwrap());
 }
@@ -370,47 +310,6 @@ fn from_json_non_object_root_errors() {
             result
         );
     }
-}
-
-// ── FIX 3 regression: recent sources capped on load ──
-
-#[test]
-fn from_json_caps_recent_sources_on_load() {
-    let entries: Vec<String> = (0..(MAX_RECENT_SOURCES + 5))
-        .map(|i| format!("/path/{i}"))
-        .collect();
-    // The on-disk key stays `recent_files` (serde rename); the in-memory field
-    // it deserializes into is `recent_sources`.
-    let json = serde_json::json!({
-        "version": SETTINGS_VERSION,
-        "recent_files": entries,
-    })
-    .to_string();
-    let s = Settings::from_json(&json).unwrap();
-    assert_eq!(s.recent_sources().len(), MAX_RECENT_SOURCES);
-}
-
-// ── FIX 3 regression: cache_size=0 normalized to 1; preload_pages=0 kept ──
-
-// ── push_recent ordering: promote an existing middle entry ──
-
-#[test]
-fn push_recent_promotes_existing_middle_entry() {
-    let mut s = Settings::default();
-    s.set_track_recent_sources(true);
-    for path in ["/c", "/b", "/a"] {
-        s.push_recent(path.into());
-    }
-    s.push_recent(PathBuf::from("/b"));
-    assert_eq!(
-        s.recent_sources(),
-        vec![
-            PathBuf::from("/b"),
-            PathBuf::from("/a"),
-            PathBuf::from("/c"),
-        ],
-        "existing middle entry must be moved to front, others shifted back"
-    );
 }
 
 // ── migrate guard: present preload_pages must not be overwritten ──
@@ -434,12 +333,6 @@ fn migrate_preserves_existing_preload_pages() {
 // ── language tests ──
 
 #[test]
-fn language_defaults_to_en() {
-    assert_eq!(Language::default(), Language::En);
-    assert_eq!(Settings::default().language(), Language::En);
-}
-
-#[test]
 fn language_serializes_as_ietf_tag() {
     // The snake_case serde tags must stay "en"/"ja" — the presentation layer's
     // Fluent localizer (`langid_for`) consumes them as locale identifiers.
@@ -447,14 +340,6 @@ fn language_serializes_as_ietf_tag() {
     settings.set_language(Language::Ja);
     let json = settings.to_json().unwrap();
     assert!(json.contains("\"language\": \"ja\""), "json was {json}");
-}
-
-#[test]
-fn from_json_missing_language_defaults_to_en() {
-    // A JSON object that omits `language` must produce `En` via
-    // `#[serde(default)]`, identical to how `cover_mode`/`fit_mode` were added.
-    let s = Settings::from_json(r#"{"version":1}"#).unwrap();
-    assert_eq!(s.language(), Language::En);
 }
 
 #[test]
@@ -474,159 +359,56 @@ fn from_json_unknown_language_value_errors() {
     );
 }
 
-#[test]
-fn cache_config_reflects_fields() {
-    let mut s = Settings::default();
-    s.set_prefetch_radius(5);
-    s.set_cache_capacity(30);
-    let cfg = s.cache_config();
-    assert_eq!(cfg.capacity(), 30);
-    assert_eq!(cfg.radius(), 5);
-}
-
-#[test]
-fn cache_config_capacity_is_at_least_the_window_floor() {
-    // The value object clamps capacity even if the raw field somehow held 0.
-    let s: Settings = serde_json::from_str(r#"{"cache_size":0}"#).unwrap();
-    assert_eq!(s.cache_config().capacity(), 8);
-    assert_eq!(s.cache_config().radius(), s.prefetch_radius);
-}
-
-#[test]
-fn set_prefetch_radius_raises_capacity_to_the_window_floor() {
-    let mut settings = Settings::default();
-    settings.set_prefetch_radius(0);
-    settings.set_cache_capacity(2);
-
-    let cfg = settings.set_prefetch_radius(3);
-
-    assert_eq!(cfg.capacity(), 8);
-    assert_eq!(cfg.radius(), 3);
-    assert_eq!(settings.cache_capacity, 8);
-    assert_eq!(settings.prefetch_radius, 3);
-    assert_eq!(settings.cache_config(), cfg);
-}
-
-#[test]
-fn set_cache_capacity_clamps_and_persists() {
-    use crate::cache_config::{MAX_CACHE_CAPACITY, MAX_PREFETCH_RADIUS};
-
-    let mut settings: Settings = serde_json::from_value(serde_json::json!({
-        "preload_pages": MAX_PREFETCH_RADIUS + 1,
-    }))
-    .unwrap();
-
-    for (requested, expected) in [(0, 12), (MAX_CACHE_CAPACITY + 1, MAX_CACHE_CAPACITY)] {
-        let cfg = settings.set_cache_capacity(requested);
-
-        assert_eq!(cfg.capacity(), expected);
-        assert_eq!(cfg.radius(), MAX_PREFETCH_RADIUS);
-        assert_eq!(settings.cache_capacity, cfg.capacity());
-        assert_eq!(settings.prefetch_radius, cfg.radius());
-    }
-}
-
-#[test]
-fn from_json_old_flat_keys_load_into_cache_config() {
-    // Back-compat: an existing settings.json carrying the flat cache_size /
-    // preload_pages keys still loads and yields a matching CacheConfig.
-    let json = serde_json::json!({
-        "version": SETTINGS_VERSION,
-        "cache_size": 12,
-        "preload_pages": 4,
-    })
-    .to_string();
-    let cfg = Settings::from_json(&json).unwrap().cache_config();
-    assert_eq!(cfg.capacity(), 12);
-    assert_eq!(cfg.radius(), 4);
-}
-
-#[test]
-fn from_json_clamps_cache_size_above_max() {
-    use crate::cache_config::MAX_CACHE_CAPACITY;
-    let json = serde_json::json!({
-        "version": SETTINGS_VERSION,
-        "cache_size": MAX_CACHE_CAPACITY + 50,
-    })
-    .to_string();
-    let s = Settings::from_json(&json).unwrap();
-    assert_eq!(s.cache_capacity, MAX_CACHE_CAPACITY);
-}
-
-#[test]
-fn from_json_clamps_preload_pages_above_max() {
-    use crate::cache_config::MAX_PREFETCH_RADIUS;
-    let json = serde_json::json!({
-        "version": SETTINGS_VERSION,
-        "preload_pages": MAX_PREFETCH_RADIUS + 10,
-    })
-    .to_string();
-    let s = Settings::from_json(&json).unwrap();
-    assert_eq!(s.prefetch_radius, MAX_PREFETCH_RADIUS);
-}
-
 // ── window geometry tests ──
 
 #[test]
-fn window_defaults_to_none() {
-    assert_eq!(Settings::default().window(), None);
-}
+fn normalize_stores_the_sanitized_window_geometry() {
+    use crate::window_geometry::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
 
-#[test]
-fn window_omitted_from_default_json() {
-    // skip_serializing_if keeps a None window out of the serialized document.
-    let json = Settings::default().to_json().unwrap();
-    assert!(
-        !json.contains("window"),
-        "a None window must not appear in settings.json, got {json}"
-    );
-}
-
-#[test]
-fn from_json_missing_window_defaults_to_none() {
-    let s = Settings::from_json(r#"{"version":1}"#).unwrap();
-    assert_eq!(s.window(), None);
-}
-
-#[test]
-fn from_json_floors_window_size() {
-    let s = Settings::from_json(r#"{"version":1,"window":{"width":100,"height":50,"x":7,"y":9}}"#)
-        .unwrap();
-    assert_eq!(
-        s.window().unwrap().frame(),
-        Rect {
-            width: 480,
-            height: 600,
-            x: 7,
-            y: 9
+    let small = Rect {
+        width: 100,
+        height: 50,
+        x: 7,
+        y: 9,
+    };
+    let inflated = Rect {
+        width: 110592,
+        height: 1982,
+        x: 0,
+        y: 66,
+    };
+    let sane = Rect {
+        width: 1400,
+        height: 900,
+        x: 100,
+        y: 100,
+    };
+    for (window, expected) in [
+        (None, None),
+        (
+            Some(small),
+            Some(Rect {
+                width: MIN_WINDOW_WIDTH,
+                height: MIN_WINDOW_HEIGHT,
+                ..small
+            }),
+        ),
+        (Some(inflated), None),
+        (Some(sane), Some(sane)),
+    ] {
+        let mut document = serde_json::json!({"version": 1});
+        if let Some(frame) = window {
+            document["window"] = serde_json::json!({
+                "width": frame.width,
+                "height": frame.height,
+                "x": frame.x,
+                "y": frame.y,
+            });
         }
-    );
-}
-
-#[test]
-fn from_json_discards_inflated_window_geometry() {
-    let s = Settings::from_json(
-        r#"{"version":1,"window":{"width":110592,"height":1982,"x":0,"y":66}}"#,
-    )
-    .unwrap();
-    assert_eq!(s.window(), None);
-}
-
-#[test]
-fn from_json_keeps_a_sane_window_geometry() {
-    let s = Settings::from_json(
-        r#"{"version":1,"window":{"width":1400,"height":900,"x":100,"y":100}}"#,
-    )
-    .unwrap();
-    assert_eq!(
-        s.window().unwrap().frame(),
-        Rect {
-            width: 1400,
-            height: 900,
-            x: 100,
-            y: 100
-        }
-    );
+        let settings = Settings::from_json(&document.to_string()).unwrap();
+        assert_eq!(settings.window(), window.and_then(WindowGeometry::new));
+        assert_eq!(settings.window().map(|geometry| geometry.frame()), expected);
+    }
 }
 
 #[test]
@@ -650,54 +432,6 @@ fn from_json_preserves_preload_pages_zero() {
     .to_string();
     let s = Settings::from_json(&json).unwrap();
     assert_eq!(s.prefetch_radius, 0, "preload_pages=0 must remain valid");
-}
-
-#[test]
-fn normalize_clamps_out_of_range_fields() {
-    use crate::cache_config::{MAX_CACHE_CAPACITY, MAX_PREFETCH_RADIUS};
-    // A `Settings` built any way other than `from_json` (e.g. hand-built in memory)
-    // must still be brought inside its domain invariants by `normalize`.
-    let recent_sources: Vec<_> = (0..MAX_RECENT_SOURCES + 5)
-        .map(|i| PathBuf::from(format!("/p{i}")))
-        .collect();
-    let mut s: Settings = serde_json::from_value(serde_json::json!({
-        "cache_size": MAX_CACHE_CAPACITY + 50,
-        "preload_pages": MAX_PREFETCH_RADIUS + 10,
-        "recent_files": recent_sources,
-    }))
-    .unwrap();
-    s.normalize();
-    assert_eq!(s.cache_capacity, MAX_CACHE_CAPACITY);
-    assert_eq!(s.prefetch_radius, MAX_PREFETCH_RADIUS);
-    assert_eq!(s.recent_sources().len(), MAX_RECENT_SOURCES);
-}
-
-#[test]
-fn allow_rar_archives_missing_field_loads_as_true() {
-    // A settings file written before this field existed must adopt the new
-    // default (`true`) via `default_allow_rar`, not serde's bare `bool::default()`.
-    let json = serde_json::json!({"version": SETTINGS_VERSION}).to_string();
-    let s = Settings::from_json(&json).unwrap();
-    assert!(
-        s.archive_policy().allow_rar,
-        "missing allow_rar_archives must load as true (new default)"
-    );
-}
-
-#[test]
-fn missing_auto_update_check_loads_as_true() {
-    let s = Settings::from_json(r#"{"version":1}"#).unwrap();
-    assert!(
-        s.auto_update_check(),
-        "absent auto_update_check must load as true"
-    );
-}
-
-#[test]
-fn none_skipped_and_last_check_are_omitted_from_json() {
-    let json = Settings::default().to_json().unwrap();
-    assert!(!json.contains("skipped_version"));
-    assert!(!json.contains("last_update_check"));
 }
 
 #[test]
@@ -777,4 +511,71 @@ fn old_settings_with_key_bindings_still_load() {
     .unwrap();
     assert_eq!(settings.cache_config().capacity(), 99);
     assert!(!settings.to_json().unwrap().contains("key_bindings"));
+}
+
+mod props {
+    use super::*;
+
+    /// The raw cache fields a settings value stores.
+    fn cache_fields(settings: &Settings) -> (usize, usize) {
+        (settings.cache_capacity, settings.prefetch_radius)
+    }
+
+    proptest! {
+        /// Tracking retains the most recently pushed distinct paths in order, up to the history limit.
+        #[test]
+        fn prop_push_recent_matches_mru_model(enabled in any::<bool>(), pushes in prop::collection::vec(0u8..15, 0..40)) {
+            let mut settings = Settings::default();
+            settings.set_track_recent_sources(enabled);
+            let mut recent = Vec::new();
+            for n in pushes {
+                let path = PathBuf::from(format!("/r/{n}"));
+                settings.push_recent(path.clone());
+                if enabled {
+                    recent.retain(|entry| entry != &path);
+                    recent.insert(0, path);
+                    recent.truncate(MAX_RECENT_SOURCES);
+                }
+                prop_assert_eq!(settings.recent_sources(), &recent);
+            }
+        }
+
+        /// Older and current documents and both setters store the same validated cache fields.
+        #[test]
+        fn prop_cache_fields_load_and_set_through_cache_config(cap in 0usize..300, radius in 0usize..30) {
+            let expected = CacheConfig::new(cap, radius);
+            let expected_fields = (expected.capacity(), expected.radius());
+            for version in [0, SETTINGS_VERSION] {
+                let json = serde_json::json!({"version": version, "cache_size": cap, "preload_pages": radius});
+                let loaded = Settings::from_json(&json.to_string()).unwrap();
+                prop_assert_eq!(loaded.cache_config(), expected);
+                prop_assert_eq!(cache_fields(&loaded), expected_fields);
+            }
+            // Each setter also validates the other field, even in a hand-built settings value.
+            let mut settings = Settings { prefetch_radius: radius, ..Settings::default() };
+            prop_assert_eq!(settings.set_cache_capacity(cap), expected);
+            prop_assert_eq!(cache_fields(&settings), expected_fields);
+            settings = Settings { cache_capacity: cap, ..Settings::default() };
+            prop_assert_eq!(settings.set_prefetch_radius(radius), expected);
+            prop_assert_eq!(cache_fields(&settings), expected_fields);
+            prop_assert_eq!(settings.cache_config(), expected);
+            prop_assert_eq!(Settings::from_json(&settings.to_json().unwrap()).unwrap(), settings);
+        }
+
+        /// Loading saved settings normalizes cache and recents, and normalization is idempotent for every version.
+        #[test]
+        fn prop_save_then_load_equals_normalize(mut raw in settings(), version in 0..=SETTINGS_VERSION) {
+            let expected = CacheConfig::new(raw.cache_capacity, raw.prefetch_radius);
+            let mut normalized = raw.clone();
+            normalized.normalize();
+            let once = normalized.clone();
+            normalized.normalize();
+            prop_assert_eq!(&normalized, &once);
+            prop_assert_eq!(cache_fields(&normalized), (expected.capacity(), expected.radius()));
+            let kept = raw.recent_sources.len().min(MAX_RECENT_SOURCES);
+            prop_assert_eq!(normalized.recent_sources(), &raw.recent_sources[..kept]);
+            raw.version = version;
+            prop_assert_eq!(Settings::from_json(&raw.to_json().unwrap()).unwrap(), normalized);
+        }
+    }
 }
