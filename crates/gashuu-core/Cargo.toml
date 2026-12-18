@@ -13,7 +13,7 @@ edition = "2021"
 # (BSD-2-Clause C library; the second native-toolchain exception after `unrar` —
 # see docs/toolchain.md and ADR-0010). AVIF ENCODE is intentionally absent.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "qoi"] }
-walkdir = "2"
+walkdir = "3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 thiserror = "2"
 lru = "0.19"
