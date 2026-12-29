@@ -13,7 +13,7 @@ permissions:
 # scripts/check-dav1d-pin.sh enforces it, and Renovate bumps both together.
 env:
   # renovate: datasource=github-tags depName=videolan/dav1d
-  DAV1D_VERSION: '1.5.5'
+  DAV1D_VERSION: '1.6.0'
 
 # Cancel a superseded run when a new commit lands on the same ref (saves CI minutes).
 concurrency:
