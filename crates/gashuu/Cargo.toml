@@ -51,6 +51,10 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 # replaces $APPIMAGE directly instead (running exe is a read-only squashfs).
 self-replace = "1"
 
+[target.'cfg(unix)'.dependencies]
+# Stage AppImage updates in a private file beside the running AppImage.
+tempfile = "3"
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gashuu-core = { path = "../gashuu-core", default-features = false }
 gashuu-worker = { path = "../gashuu-worker" }

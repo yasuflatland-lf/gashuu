@@ -146,10 +146,10 @@ action**: self-replace on the two safe forms, a reliable guided/manual path ever
   end-to-end (`on_update_accept` → `self_replace_update` → `prepare_self_replace` →
   `apply_self_replace` / `relaunch_and_exit`), but the two forms replace differently and neither can
   run on the CI/macOS-dev host: Windows uses the `self-replace` crate to swap `gashuu.exe`; AppImage
-  replaces the `$APPIMAGE` file (the running exe is a read-only mounted squashfs) via a staged
-  sibling `<name>.new` + `chmod +x` + atomic rename. Both are covered by unit tests (zip extraction)
-  plus the gates and hands-on per-OS runs; on any failure the handler falls back to opening the
-  release page, so a broken self-replace degrades to the guided path rather than stranding the user.
+  replaces the `$APPIMAGE` file (the running exe is a read-only mounted squashfs) via a private
+  temporary sibling, mode `0700`, and atomic rename. Unit tests cover zip extraction and AppImage
+  replacement. Hands-on runs verify relaunch on each OS. If replacement fails, the handler opens
+  the release page so the user can install the update manually.
   The hands-on procedure this bullet refers to is written down in
   [toolchain.md](../toolchain.md), "Post-release hands-on checklist: self-update + relaunch".
   See `docs/patterns.md`.

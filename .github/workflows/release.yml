@@ -188,8 +188,8 @@ jobs:
         # dav1d-sys resolution comes from the job-level SYSTEM_DEPS_* env; the
         # linker picks the right slice per target from the fat archive.
         run: |
-          cargo build --release --target aarch64-apple-darwin -p gashuu
-          cargo build --release --target x86_64-apple-darwin  -p gashuu
+          cargo build --release --locked --target aarch64-apple-darwin -p gashuu
+          cargo build --release --locked --target x86_64-apple-darwin  -p gashuu
       - name: Verify dav1d linked statically (no dylib reference in either slice)
         run: |
           for slice in target/aarch64-apple-darwin/release/gashuu target/x86_64-apple-darwin/release/gashuu; do
@@ -331,7 +331,7 @@ jobs:
           meson install -C /tmp/dav1d-build
       - name: Build release binary
         # dav1d-sys resolution comes from the job-level SYSTEM_DEPS_* env.
-        run: cargo build --release -p gashuu
+        run: cargo build --release --locked -p gashuu
       # Confirm dav1d is baked in: a dynamic libdav1d.so reference would mean the
       # static link silently fell through to a system library that ships nowhere.
       - name: Verify dav1d linked statically (no dav1d in ldd output)
@@ -373,9 +373,9 @@ jobs:
           # hicolor size linuxdeploy accepts).
           rsvg-convert -w 512 -h 512 crates/gashuu/ui/assets/app-icon.svg -o gashuu.png
           base=https://github.com/linuxdeploy
-          curl -fsSL -o linuxdeploy \
+          curl -fsSL --proto '=https' --proto-redir '=https' -o linuxdeploy \
             "$base/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage"
-          curl -fsSL -o linuxdeploy-plugin-appimage \
+          curl -fsSL --proto '=https' --proto-redir '=https' -o linuxdeploy-plugin-appimage \
             "$base/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage"
           chmod +x linuxdeploy linuxdeploy-plugin-appimage
           # linuxdeploy discovers the appimage plugin on PATH.
@@ -434,7 +434,7 @@ jobs:
             -define icon:auto-resize="256,128,64,48,32,16" `
             crates/gashuu/ui/assets/app-icon.ico
       - name: Build release binary (build.rs embeds the .ico)
-        run: cargo build --release -p gashuu
+        run: cargo build --release --locked -p gashuu
       - name: Verify gashuu.exe has no dav1d DLL dependency
         shell: pwsh
         run: |
