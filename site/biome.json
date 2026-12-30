@@ -43,7 +43,17 @@
               "level": "error",
               "options": {
                 "patterns": [
-                  { "group": ["**", "!./**"], "message": "Respect the domain import boundary." }
+                  {
+                    "group": [
+                      "**",
+                      "!./**",
+                      "./../**",
+                      "./**/../**",
+                      "../**/./**",
+                      "**/{domain,content,testing,styles,sections,primitives}/../**"
+                    ],
+                    "message": "Respect the domain import boundary."
+                  }
                 ]
               }
             }
@@ -61,7 +71,15 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["**", "!./**", "!vitest"],
+                    "group": [
+                      "**",
+                      "!./**",
+                      "!vitest",
+                      "./../**",
+                      "./**/../**",
+                      "../**/./**",
+                      "**/{domain,content,testing,styles,sections,primitives}/../**"
+                    ],
                     "message": "Respect the domain import boundary."
                   }
                 ]
@@ -81,7 +99,15 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["**", "!./**", "!../domain/**"],
+                    "group": [
+                      "**",
+                      "!./**",
+                      "!../domain/**",
+                      "./../**",
+                      "./**/../**",
+                      "../**/./**",
+                      "**/{domain,content,testing,styles,sections,primitives}/../**"
+                    ],
                     "message": "Respect the content import boundary."
                   }
                 ]
@@ -101,7 +127,16 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["**", "!./**", "!../domain/**", "!vitest"],
+                    "group": [
+                      "**",
+                      "!./**",
+                      "!../domain/**",
+                      "!vitest",
+                      "./../**",
+                      "./**/../**",
+                      "../**/./**",
+                      "**/{domain,content,testing,styles,sections,primitives}/../**"
+                    ],
                     "message": "Respect the content import boundary."
                   }
                 ]
@@ -121,7 +156,16 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["**", "!./**", "!../{domain,content}/**", "!react"],
+                    "group": [
+                      "**",
+                      "!./**",
+                      "!../{domain,content}/**",
+                      "!react",
+                      "./../**",
+                      "./**/../**",
+                      "../**/./**",
+                      "**/{domain,content,testing,styles,sections,primitives}/../**"
+                    ],
                     "message": "Respect the ui import boundary."
                   }
                 ]
@@ -145,9 +189,14 @@
                       "**",
                       "!./**",
                       "!../{domain,content}/**",
+                      "!../testing/**",
                       "!react",
                       "!vitest",
-                      "!react-dom/server"
+                      "!react-dom/server",
+                      "./../**",
+                      "./**/../**",
+                      "../**/./**",
+                      "**/{domain,content,testing,styles,sections,primitives}/../**"
                     ],
                     "message": "Respect the ui import boundary."
                   }
@@ -174,7 +223,11 @@
                       "!../**",
                       "../../**",
                       "!../../{domain,content}/**",
-                      "!react"
+                      "!react",
+                      "./../**",
+                      "./**/../**",
+                      "../**/./**",
+                      "**/{domain,content,testing,styles,sections,primitives}/../**"
                     ],
                     "message": "Respect the ui import boundary."
                   }
@@ -201,9 +254,14 @@
                       "!../**",
                       "../../**",
                       "!../../{domain,content}/**",
+                      "!../../testing/**",
                       "!react",
                       "!vitest",
-                      "!react-dom/server"
+                      "!react-dom/server",
+                      "./../**",
+                      "./**/../**",
+                      "../**/./**",
+                      "**/{domain,content,testing,styles,sections,primitives}/../**"
                     ],
                     "message": "Respect the ui import boundary."
                   }
@@ -224,7 +282,16 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["**", "!./**", "!../domain/**"],
+                    "group": [
+                      "**",
+                      "!./**",
+                      "!../domain/**",
+                      "!../styles/**",
+                      "./../**",
+                      "./**/../**",
+                      "../**/./**",
+                      "**/{domain,content,testing,styles,sections,primitives}/../**"
+                    ],
                     "message": "Respect the browser import boundary."
                   }
                 ]
@@ -244,7 +311,16 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["**", "!./**", "!../domain/**", "!vitest"],
+                    "group": [
+                      "**",
+                      "!./**",
+                      "!../domain/**",
+                      "!vitest",
+                      "./../**",
+                      "./**/../**",
+                      "../**/./**",
+                      "**/{domain,content,testing,styles,sections,primitives}/../**"
+                    ],
                     "message": "Respect the browser import boundary."
                   }
                 ]

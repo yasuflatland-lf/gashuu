@@ -23,8 +23,10 @@ nullable so the page can also render when download data is unavailable.
 | `src/browser/` | Small scripts that run in the visitor's browser | Domain |
 | `build/` | Fetch GitHub release data, prepare the document head and write files in Node | All layers |
 
-Biome enforces the source import boundaries. Relative imports include file
-extensions so Node can run the build code directly.
+Biome enforces the source import boundaries. Browser scripts may also import
+stylesheets from `src/styles/`, and UI tests may import shared fixtures from
+`src/testing/`. Relative imports include file extensions so Node can run the
+build code directly.
 
 ## Alternatives
 
