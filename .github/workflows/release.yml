@@ -5,10 +5,12 @@ name: Release
 # Release for the tag. The Release must already exist
 # (create it first via the GitHub UI or `gh release create <tag> ...`); this
 # workflow only uploads assets to it, it does not create the release.
+# After the upload, the republish-site job dispatches pages.yml on main so the
+# site picks up the new release.
 #
 # DRY RUN: every trigger other than a tag (a PR touching the release recipe, the
 # weekly schedule, or a workflow_dispatch with no `tag`) runs the SAME build jobs
-# against the checked-out commit and skips publish. That way the release-only
+# against the checked-out commit and skips publish and republish-site. That way the release-only
 # recipe (static dav1d per OS, cargo-bundle, cargo-deb, linuxdeploy) is proven
 # BEFORE tag day — the v1.3.0 tag once failed on Windows because nothing had
 # built the release recipe since the runner image moved to a new MSVC.
@@ -43,7 +45,7 @@ env:
   # renovate: datasource=github-tags depName=videolan/dav1d
   DAV1D_VERSION: '1.6.0'
 
-# Default all release jobs to read-only; only publish needs write access.
+# Default all release jobs to read-only; only publish and republish-site need write access.
 permissions:
   contents: read
 
@@ -499,3 +501,21 @@ jobs:
                 echo "Uploading: $path"
                 gh release upload "$TAG" "$path" --clobber
               done
+
+  republish-site:
+    if: needs.preflight.outputs.publish == 'true' && needs.publish.result == 'success'
+    permissions:
+      actions: write
+    needs: [preflight, publish]
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Dispatch Pages on main
+        shell: bash
+        run: |
+          if ! gh workflow run pages.yml --ref main; then
+            echo "::error::Release files are uploaded. Run the Pages workflow manually on main."
+            exit 1
+          fi

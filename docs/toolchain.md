@@ -113,6 +113,10 @@ build so a failed release lookup stops deployment and leaves the live site
 unchanged. The Trunk build uses `--public-url /gashuu/app/`, and the deploy
 job adds the bundle to `site/dist/app`.
 
+After uploading all release files, the Release workflow dispatches Pages on
+`main`. Dry runs skip this step. If the dispatch fails, the uploaded files
+remain in place. Run the Pages workflow manually on `main` to retry.
+
 The web app starts on the Library screen. Add Books opens a browser picker for
 one or more CBZ or ZIP files. Folders, RAR/CBR, 7z/CB7, and PDF are unsupported.
 On iOS and iPadOS the picker has no accept filter because the system has no registered file type for .cbz and greys such files out; unsupported formats are rejected after selection.
