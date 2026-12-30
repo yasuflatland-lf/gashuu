@@ -85,6 +85,47 @@ Only after tests and validation pass does CI publish `lcov.info` at the root of 
 `rust-coverage-lcov` artifact. Download that artifact from the same run into `coverage/`
 and compare `sha256sum coverage/lcov.info` with the digest in the producer log.
 
+### SonarQube Cloud cutover and rollback
+
+The `sonar` job imports the shared `coverage/lcov.info`. Only coverage exclusions
+come from `scripts/coverage/scope.py`. Static analysis still includes shell scripts
+and GitHub Actions workflows.
+
+**Pending admin setup.** A project admin completes these steps in order before the CI
+scanning change merges. The `sonar` job fails by design on `main` while `SONAR_TOKEN` is
+missing.
+
+1. Confirm that [yasuflatland-lf_gashuu](https://sonarcloud.io/dashboard?id=yasuflatland-lf_gashuu)
+   is bound to this GitHub repository. Create a SonarQube Cloud token that can
+   run analysis for this project.
+2. In **Administration → Analysis Method**, disable **Automatic Analysis**.
+   Wait for any automatic scans to finish to avoid duplicate analyses.
+3. Add the token as the GitHub Actions repository secret `SONAR_TOKEN`.
+   This enables CI scanning.
+
+**Verify the cutover.**
+
+1. Establish a scanned `main` baseline. For the same commit, compare the SHA-256
+   logged by `rust-coverage` and `sonar`. Confirm the digests match, the scanner
+   reports no unresolved source paths and Sonar imported both `gashuu-core` and `gashuu`.
+   Compare files in Sonar's coverage scope with the canonical LCOV `SF:` records and per-crate
+   counts. Provider percentages can differ.
+2. Check a trusted PR that changes executable Rust lines. Confirm
+   `new_lines_to_cover` is positive and a known tested line shows as covered.
+   Workflow-only or lockfile-only changes cannot verify this.
+3. Confirm one Sonar result per revision and a visible quality gate on both
+   analyses. Check that shell scripts and workflows appear in the analyzed files.
+4. On a fork PR, verify tests and coverage run without secrets and the `sonar`
+   job logs the digest and a warning, skips publishing and succeeds. Dependabot
+   PRs without credentials follow the same path.
+5. Record post-merge evidence on [issue #956](https://github.com/yasuflatland-lf/gashuu/issues/956).
+   Link the main and PR analyses and CI runs, include the commit and digests,
+   and identify the tested line. Add PR evidence when a suitable change lands.
+
+**Rollback.** First merge a PR disabling the `sonar` job. Wait for all in-flight
+CI scans to finish. Only then re-enable **Automatic Analysis** under
+**Administration → Analysis Method**. Automatic Analysis cannot import Rust coverage.
+
 ### UI interaction behavior (coverage-exempt)
 
 UI interaction and timing/positioning behavior — auto-hide chrome fade timing, scrubber popover positioning, live drag-preview — is coverage-exempt and verified by manual observation (same policy as dialogs and the thumbnail strip). Only the headless logic behind such UI (e.g. `scrub_fraction_to_page`, `preview_is_double`) is unit-tested; pure mapping/decision functions are extracted specifically so they can be tested without a display server.

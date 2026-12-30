@@ -105,6 +105,49 @@ jobs:
           path: coverage/lcov.info
           if-no-files-found: error
 
+  # Verify the shared report on every run. Only the scanner receives the token.
+  sonar:
+    needs: rust-coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: rust-coverage-lcov
+          path: coverage
+      - name: Verify the shared LCOV report
+        run: |
+          test -s coverage/lcov.info
+          sha256sum coverage/lcov.info
+      - name: Check SonarQube Cloud credentials
+        id: credentials
+        env:
+          HAS_SONAR_TOKEN: ${{ secrets.SONAR_TOKEN != '' }}
+        run: |
+          if [[ "$HAS_SONAR_TOKEN" == true ]]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            echo "::warning::Skipping SonarQube Cloud publishing because this PR has no SONAR_TOKEN."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::SONAR_TOKEN is required for SonarQube Cloud analysis on main."
+            exit 1
+          fi
+      - name: Derive coverage exclusions
+        id: exclusions
+        run: |
+          value=$(python3 scripts/coverage/sonar_exclusions.py)
+          echo "value=$value" >> "$GITHUB_OUTPUT"
+      - uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        if: steps.credentials.outputs.publish == 'true'
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: -Dsonar.coverage.exclusions=${{ steps.exclusions.outputs.value }}
+
   wasm:
     name: wasm (wasm32 check)
     runs-on: ubuntu-latest
