@@ -54,9 +54,36 @@ The original measurement on an idle machine recorded 12 s / 10 s / 7 s for the s
 
 Clippy runs with `-D warnings`; a warning is a build failure.
 
-### Coverage (gashuu-core only)
+### Linux coverage for gashuu-core and gashuu
 
-Coverage is `gashuu-core` only (the UI needs a display server): `MISE_ENV=coverage mise exec -- cargo llvm-cov nextest -p gashuu-core --profile ci --summary-only`. `cargo-llvm-cov` lives in `mise.coverage.toml` and is only active under `MISE_ENV=coverage` (so the per-OS CI `app` jobs stay lean and don't install it; the `core` CI job sets this env and adds `llvm-tools-preview` via `rustup`). Forget the env and you get `error: no such command: llvm-cov`. Core sits ~96.5% line coverage.
+The Slint-free `core` job and the per-OS `app` jobs run the blocking tests independently.
+On every pull request and push to `main`, `rust-coverage` measures which lines the headless
+suite exercises in both crates on Linux. It needs no display server. Interactive UI
+behavior still requires the manual checks below.
+
+To reproduce the report, install Python 3, mise, rustup, dav1d and the Linux Slint
+[system libraries](toolchain.md). On Ubuntu, install `libdav1d-dev` for dav1d.
+Run these commands from the repository root.
+
+```bash
+MISE_ENV=coverage mise install
+mise exec -- rustup component add llvm-tools-preview
+python3 -m unittest discover -s scripts/coverage -p 'test_*.py'
+scripts/coverage/run.sh
+python3 scripts/coverage/prepare.py --input coverage/raw.info --output coverage/lcov.info
+sha256sum coverage/lcov.info
+```
+
+`run.sh` sets `MISE_ENV=coverage` and runs the pinned cargo-llvm-cov with the CI nextest
+profile. It writes `coverage/raw.info`. The validator applies the scope in
+`scripts/coverage/scope.py` and rejects reports that lack executable line records
+for either crate. It does not require any lines to be hit. It prints file and line
+counts per crate. For a headless app example, check the `visible_pages` lines in the
+`crates/gashuu/src/thumbnail_strip.rs` record.
+
+Only after tests and validation pass does CI publish `lcov.info` at the root of the
+`rust-coverage-lcov` artifact. Download that artifact from the same run into `coverage/`
+and compare `sha256sum coverage/lcov.info` with the digest in the producer log.
 
 ### UI interaction behavior (coverage-exempt)
 
