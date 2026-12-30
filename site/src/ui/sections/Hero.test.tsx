@@ -20,18 +20,24 @@ describe.each([
     expect(markup).toContain(copy.lead);
     expect(markup).toContain(`<p>${copy.licenseLine}</p>`);
 
-    const links = Array.from(
-      markup.matchAll(/<a [^>]*href="([^"]+)"[^>]*>(.*?)<\/a>/g),
-      (match) => [match[2], match[1]],
-    );
+    const links = Array.from(markup.matchAll(/<a [^>]*href="([^"]+)"[^>]*>(.*?)<\/a>/g));
     const { macos, windows, linux, deb } = sampleRelease.downloads;
-    expect(links).toEqual([
+    expect(links.map((match) => [match[2], match[1]])).toEqual([
       ['macOS', release ? macos : LATEST_RELEASE_URL],
       ['Windows', release ? windows : LATEST_RELEASE_URL],
       ['Linux', release ? linux : LATEST_RELEASE_URL],
       [copy.browserButton, '/gashuu/app/'],
       ...(release ? [[copy.debLink, deb]] : []),
     ]);
+    const classes = links.map(([link]) =>
+      link.match(/^<a[^>]*\sclass="([^"]*)"/)?.[1]?.split(/\s+/),
+    );
+    for (const platform of classes.slice(0, 3)) {
+      expect(platform).toContain('bg-cream');
+    }
+    expect(classes[3]).toContain('bg-transparent');
+    expect(classes[3]).toContain('col-span-full');
+
     if (release) {
       expect(markup).toContain(`<p>${releaseLine}<a `);
     } else {
