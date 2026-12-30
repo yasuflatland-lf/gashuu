@@ -8,7 +8,14 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/yasuflatland-lf/gashuu/ci.yml?branch=main&label=CI&logo=github)](https://github.com/yasuflatland-lf/gashuu/actions/workflows/ci.yml)
 [![coverage](https://img.shields.io/codecov/c/github/yasuflatland-lf/gashuu/main?flag=rust&label=coverage&logo=codecov)](https://codecov.io/gh/yasuflatland-lf/gashuu)
+[![quality gate](https://img.shields.io/sonar/quality_gate/yasuflatland-lf_gashuu?server=https%3A%2F%2Fsonarcloud.io&label=quality%20gate&logo=sonarqubecloud)](https://sonarcloud.io/summary/new_code?id=yasuflatland-lf_gashuu)
+[![renovate](https://img.shields.io/badge/renovate-enabled-brightgreen?logo=renovate&logoColor=white)](https://github.com/yasuflatland-lf/gashuu/issues/20)
 [![website](https://img.shields.io/badge/website-gashuu-f35f3d?logo=githubpages)](https://yasuflatland-lf.github.io/gashuu/)
+<br />
+[![total downloads](https://img.shields.io/github/downloads/yasuflatland-lf/gashuu/total?label=downloads@all&logo=github)](https://github.com/yasuflatland-lf/gashuu/releases)
+[![latest release downloads](https://img.shields.io/github/downloads/yasuflatland-lf/gashuu/latest/total?label=downloads@latest&logo=github)](https://github.com/yasuflatland-lf/gashuu/releases/latest)
+[![license](https://img.shields.io/github/license/yasuflatland-lf/gashuu?label=license&logo=github)](LICENSE)
+[![release](https://img.shields.io/github/v/release/yasuflatland-lf/gashuu?label=release&logo=github)](https://github.com/yasuflatland-lf/gashuu/releases/latest)
 
 </div>
 
