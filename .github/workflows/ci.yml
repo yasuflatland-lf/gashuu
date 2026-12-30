@@ -21,16 +21,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The Slint-free pure crate: lint + test + coverage in one fast ubuntu job.
-  # It never links Slint, so the quality gates return quickly instead of waiting
-  # on the GUI build. Coverage uses the default archive and image features.
+  # Lint and test core without waiting for the Slint build.
   core:
     name: core (rust, slint-free)
     runs-on: ubuntu-latest
-    # Activate mise.coverage.toml so cargo-llvm-cov is installed here only; the
-    # per-OS app jobs (no MISE_ENV) skip it and stay lean. See mise.coverage.toml.
-    env:
-      MISE_ENV: coverage
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5
@@ -43,32 +37,25 @@ jobs:
       - run: |
           sudo apt-get update
           sudo apt-get install -y libdav1d-dev
-      # Install all three components explicitly on mise's pinned toolchain:
-      # llvm-tools-preview (for cargo-llvm-cov; mise.toml omits it) plus rustfmt and
-      # clippy. rustfmt/clippy ARE declared in mise.toml, but on a mise cache hit
-      # jdx/mise-action restores symlinks WITHOUT re-running `rustup component add`,
-      # so they can be missing from ~/.rustup on the runner — keep them here or
-      # `cargo fmt --check`/clippy fail in this (coverage) job. Do not drop as "redundant".
-      - run: rustup component add rustfmt clippy llvm-tools-preview
+      # On a cache hit, mise-action restores symlinks without running rustup.
+      # Install both components explicitly even though mise.toml declares them.
+      - run: rustup component add rustfmt clippy
       - run: cargo fmt --check
       # `--features testing` so the feature-gated MockPageSource test is linted and run
       # (the old `--workspace` runs got it via feature unification with gashuu's dev-dep).
       - run: cargo clippy -p gashuu-core --all-targets --features testing -- -D warnings
-      - run: cargo llvm-cov nextest -p gashuu-core --features testing --profile ci --lcov --output-path lcov.info --ignore-filename-regex 'build\.rs'
+      - run: cargo nextest run -p gashuu-core --features testing --profile ci
+      # Both runs write junit.xml. Preserve the first report even if tests fail.
+      - if: ${{ !cancelled() && hashFiles('target/nextest/ci/junit.xml') != '' }}
+        run: mv target/nextest/ci/junit.xml target/nextest/ci/junit-testing.xml
       - run: cargo clippy -p gashuu-core --all-targets --no-default-features -- -D warnings
       - run: cargo nextest run -p gashuu-core --no-default-features --profile ci
-      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: lcov.info
-          flags: rust
-          fail_ci_if_error: false
-      # cargo-llvm-cov redirects the target dir, so match the JUnit file by glob.
       - uses: codecov/test-results-action@0fa95f0e1eeaafde2c782583b36b28ad0d8c77d3 # v1
         if: ${{ !cancelled() }}
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          files: target/llvm-cov-target/nextest/ci/junit.xml,target/nextest/ci/junit.xml
+          files: target/nextest/ci/junit-testing.xml,target/nextest/ci/junit.xml
+          disable_search: true
           flags: rust
           fail_ci_if_error: false
 
@@ -95,6 +82,30 @@ jobs:
           test -f crates/gashuu/dist/gashuu-worker_bg.wasm
           test -f crates/gashuu/dist/gashuu-worker_loader.js
           ls crates/gashuu/dist/*.wasm
+
+  # Upload the combined two-crate report from rust-coverage byte for byte
+  # and log its SHA-256 digest. Disable report discovery to send only that file.
+  # Fork PRs have no token, so upload errors are non-blocking.
+  # A missing artifact still fails the job.
+  codecov:
+    needs: rust-coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: rust-coverage-lcov
+          path: coverage
+      - run: sha256sum coverage/lcov.info
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage/lcov.info
+          disable_search: true
+          flags: rust
+          fail_ci_if_error: false
 
   # Doc-structure harness: enforces the L1 (CLAUDE.md <=35 lines) + link integrity
   # invariants, plus the visual-token and macOS release packaging guards.
