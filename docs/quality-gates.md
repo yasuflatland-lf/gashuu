@@ -81,6 +81,10 @@ for either crate. It does not require any lines to be hit. It prints file and li
 counts per crate. For a headless app example, check the `visible_pages` lines in the
 `crates/gashuu/src/thumbnail_strip.rs` record.
 
+The coverage scope includes wasm32-only code such as `crates/gashuu/src/platform/web/font.rs`.
+The Linux `rust-coverage` job never compiles this code, so it is absent from the LCOV
+report and counts neither as covered nor as uncovered.
+
 Only after tests and validation pass does CI publish `lcov.info` at the root of the
 `rust-coverage-lcov` artifact. Download that artifact from the same run into `coverage/`
 and compare `sha256sum coverage/lcov.info` with the digest in the producer log.
