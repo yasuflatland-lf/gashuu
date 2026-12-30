@@ -399,8 +399,8 @@ zip, `.deb`, `.AppImage`, `SHA256SUMS`), and you have the PREVIOUS release's art
 Same shape, with the AppImage specifics: run the PREVIOUS release's `.AppImage` (so `$APPIMAGE` is
 set), update, and verify (a) the app relaunched, (b) Settings -> About shows the new version (the
 app parses no CLI arguments, so there is no `--version` flag to check), (c) the session state from
-step 3 survived, (d) NO `<name>.AppImage.new` sibling is left behind, (e) the replaced file is still
-executable (`ls -l` shows mode 0755), and (f) exactly one process remains (`pgrep -c gashuu`).
+step 3 survived, (d) no temporary file is left behind (`ls -la`), (e) the replaced file has
+owner-only permissions (`ls -l` shows `-rwx------`), and (f) exactly one process remains (`pgrep -c gashuu`).
 
 **Record the result in the release's notes or tracking issue** — "self-update verified on
 Windows <version> / Ubuntu <version>" — so a release with no such note is visibly unverified.
