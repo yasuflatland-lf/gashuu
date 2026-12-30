@@ -1,0 +1,55 @@
+@import "tailwindcss";
+
+@theme {
+  --color-cream: #fffef2;
+  --color-cream-alt: #f6f5e8;
+  --color-ink: #333333;
+  --color-ink-hover: #252525;
+  --color-muted: #666666;
+  --color-soft: #d0cfc5;
+  --color-line: #ced4da;
+  --color-focus: #006680;
+
+  --spacing-fib-8: 8px;
+  --spacing-fib-13: 13px;
+  --spacing-fib-21: 21px;
+  --spacing-fib-34: 34px;
+  --spacing-fib-55: 55px;
+  --spacing-fib-89: 89px;
+  --spacing-fib-144: 144px;
+  --spacing-page: max(clamp(21px, 3.82vw, 66px), (100vw - 1188px) / 2);
+  --spacing-column: clamp(34px, 5.15vw, 89px);
+
+  --font-sans: Inter, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+  --text-note: 14px;
+  --text-note--line-height: 1.75;
+  --text-body: 16px;
+  --text-body--line-height: 1.75;
+  --text-brand: 20px;
+  --text-brand--line-height: 1;
+  --text-heading: 26px;
+  --text-heading--line-height: 1.5;
+
+  --breakpoint-wide: 901px;
+  --link-underline-offset: 5px;
+}
+
+@layer base {
+  :root {
+    --focus-ring: var(--color-focus);
+
+    @variant wide {
+      --text-heading: 33px;
+    }
+  }
+
+  body {
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 3px;
+  }
+}

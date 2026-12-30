@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { sampleRelease } from './testing/sampleRelease.ts';
 import { LandingPage } from './ui/LandingPage.tsx';
+import './styles/landing.css';
 
 const params = new URLSearchParams(location.search);
 const locale = params.get('lang') === 'en' ? 'en' : 'ja';
