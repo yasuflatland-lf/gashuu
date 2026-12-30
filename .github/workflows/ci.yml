@@ -288,3 +288,5 @@ jobs:
       - run: mise trust && mise install
       - run: mise exec -- pnpm install --frozen-lockfile
       - run: mise run check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

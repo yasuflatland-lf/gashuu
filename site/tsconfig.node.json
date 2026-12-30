@@ -4,6 +4,7 @@
     "target": "ES2023",
     "types": ["node"],
     "lib": ["ES2023"],
+    "jsx": "react-jsx",
     "module": "ESNext",
     "skipLibCheck": true,
     "moduleResolution": "bundler",
