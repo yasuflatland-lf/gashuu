@@ -33,7 +33,7 @@ export function Header(props: { copy: SiteCopy['nav']; locale: Locale }) {
       as="header"
       className="flex flex-wrap items-center justify-between px-page py-fib-21 wide:py-fib-34"
     >
-      <a href={localePath(locale)} className="flex items-center gap-fib-13 text-brand">
+      <a href={localePath(locale)} className="flex items-center gap-fib-13 text-brand font-medium">
         <LogoMark className="size-fib-34 wide:size-fib-55" />
         gashuu
       </a>

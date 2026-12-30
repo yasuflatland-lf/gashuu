@@ -57,12 +57,16 @@ describe.each(LOCALES)('Header (%s)', (locale) => {
   test('keeps the dark header in flow and scales spacing and logo at wide widths', () => {
     const header = classes(markup.match(/<header [^>]*>/)?.[0] ?? '');
     expect(header).toEqual(
+      expect.arrayContaining(['flex', 'flex-wrap', 'items-center', 'justify-between']),
+    );
+    expect(header).toEqual(
       expect.arrayContaining(['bg-ink', 'px-page', 'py-fib-21', 'wide:py-fib-34']),
     );
     expect(header).not.toContain('fixed');
     expect(header).not.toContain('sticky');
     expect(header).not.toContain('absolute');
-    expect(classes(brand)).toContain('gap-fib-13');
+    expect(classes(brand)).toEqual(expect.arrayContaining(['flex', 'items-center', 'gap-fib-13']));
+    expect(classes(brand)).toContain('font-medium');
     expect(classes(brand.match(/<img [^>]*>/)?.[0] ?? '')).toEqual(
       expect.arrayContaining(['size-fib-34', 'wide:size-fib-55']),
     );
