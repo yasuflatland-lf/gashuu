@@ -41,7 +41,7 @@ concurrency:
 # (scripts/check-dav1d-pin.sh enforces it; Renovate bumps both together).
 env:
   # renovate: datasource=github-tags depName=videolan/dav1d
-  DAV1D_VERSION: '1.5.5'
+  DAV1D_VERSION: '1.6.0'
 
 # Default all release jobs to read-only; only publish needs write access.
 permissions:
