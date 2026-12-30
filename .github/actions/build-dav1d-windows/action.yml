@@ -47,7 +47,7 @@ runs:
       shell: pwsh
       env:
         # renovate: datasource=pypi depName=meson
-        MESON_VERSION: "1.12.1"
+        MESON_VERSION: "1.13.1"
         # renovate: datasource=pypi depName=ninja
         NINJA_VERSION: "1.13.2"
         # renovate: datasource=nuget depName=nasm registryUrl=https://community.chocolatey.org/api/v2
