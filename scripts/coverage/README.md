@@ -1,6 +1,7 @@
 # Rust coverage
 
 Run from the repository root with Python 3.10 or later and Git.
+Both paths must resolve inside the repository, and the output file cannot be a symlink.
 
 ```sh
 python3 scripts/coverage/prepare.py --input coverage/raw.info --output coverage/lcov.info

@@ -123,21 +123,37 @@ def write_report(output: Path, records: dict[str, Record]) -> None:
         os.replace(staged, output)
 
 
+def report_path(path: Path, option: str) -> Path:
+    root = os.path.realpath(os.getcwd())
+    joined = os.path.join(root, path)
+    resolved = os.path.realpath(joined)
+    if not resolved.startswith(root + os.sep):
+        raise ValueError(f"{option} must resolve inside the repository root")
+    if option == "--output":
+        # Allow links in the parent path, but never unlink a final link's target.
+        parent, name = os.path.split(joined)
+        if os.path.join(os.path.realpath(parent), name) != resolved or os.path.islink(resolved):
+            raise ValueError("--output must not be a symlink")
+    return Path(resolved)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
-        if args.input.exists() and args.output.exists() and args.input.samefile(args.output):
+        source = report_path(args.input, "--input")
+        output = report_path(args.output, "--output")
+        if source.exists() and output.exists() and source.samefile(output):
             raise ValueError("input and output are the same file")
-        args.output.unlink(missing_ok=True)
-        with args.input.open(encoding="utf-8", newline="") as raw:
+        output.unlink(missing_ok=True)
+        with source.open(encoding="utf-8", newline="") as raw:
             paths = subprocess.check_output(["git", "ls-files", "-z"])
             tracked = set(os.fsdecode(paths).split("\0"))
             records = select_records(parse_records(raw), Path.cwd(), tracked)
         summaries = summarize(records)
-        write_report(args.output, records)
+        write_report(output, records)
         print(*summaries, sep="\n")
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         print(f"prepare.py: {error}", file=sys.stderr)
