@@ -106,6 +106,9 @@ as synchronous calls starting in Safari and iPadOS 16.4.
 The Pages workflow publishes the Vite landing page at `/gashuu/` and the web
 app at `/gashuu/app/` in one deployment. Its Trunk build uses
 `--public-url /gashuu/app/` and the deploy job adds the bundle to `site/dist/app`.
+After uploading all release files, the Release workflow dispatches Pages on
+`main`. Dry runs skip this step. If the dispatch fails, the uploaded files
+remain in place. Run the Pages workflow manually on `main` to retry.
 
 The web app starts on the Library screen. Add Books opens a browser picker for
 one or more CBZ or ZIP files. Folders, RAR/CBR, 7z/CB7, and PDF are unsupported.
