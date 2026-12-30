@@ -32,5 +32,303 @@
     "parser": {
       "tailwindDirectives": true
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["src/domain/**", "!src/domain/**/*.test.{ts,tsx}"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**",
+                      "!./**",
+                      "./../**",
+                      "./**/../**",
+                      "../**/./**",
+                      "**/{domain,content,testing,styles,sections,primitives}/../**"
+                    ],
+                    "message": "Respect the domain import boundary."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/domain/**/*.test.{ts,tsx}"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**",
+                      "!./**",
+                      "!vitest",
+                      "./../**",
+                      "./**/../**",
+                      "../**/./**",
+                      "**/{domain,content,testing,styles,sections,primitives}/../**"
+                    ],
+                    "message": "Respect the domain import boundary."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/content/**", "!src/content/**/*.test.{ts,tsx}"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**",
+                      "!./**",
+                      "!../domain/**",
+                      "./../**",
+                      "./**/../**",
+                      "../**/./**",
+                      "**/{domain,content,testing,styles,sections,primitives}/../**"
+                    ],
+                    "message": "Respect the content import boundary."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/content/**/*.test.{ts,tsx}"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**",
+                      "!./**",
+                      "!../domain/**",
+                      "!vitest",
+                      "./../**",
+                      "./**/../**",
+                      "../**/./**",
+                      "**/{domain,content,testing,styles,sections,primitives}/../**"
+                    ],
+                    "message": "Respect the content import boundary."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/ui/*", "!src/ui/*.test.{ts,tsx}"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**",
+                      "!./**",
+                      "!../{domain,content}/**",
+                      "!react",
+                      "./../**",
+                      "./**/../**",
+                      "../**/./**",
+                      "**/{domain,content,testing,styles,sections,primitives}/../**"
+                    ],
+                    "message": "Respect the ui import boundary."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/ui/*.test.{ts,tsx}"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**",
+                      "!./**",
+                      "!../{domain,content}/**",
+                      "!../testing/**",
+                      "!react",
+                      "!vitest",
+                      "!react-dom/server",
+                      "./../**",
+                      "./**/../**",
+                      "../**/./**",
+                      "**/{domain,content,testing,styles,sections,primitives}/../**"
+                    ],
+                    "message": "Respect the ui import boundary."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/ui/*/**", "!src/ui/*/**/*.test.{ts,tsx}"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**",
+                      "!./**",
+                      "!../**",
+                      "../../**",
+                      "!../../{domain,content}/**",
+                      "!react",
+                      "./../**",
+                      "./**/../**",
+                      "../**/./**",
+                      "**/{domain,content,testing,styles,sections,primitives}/../**"
+                    ],
+                    "message": "Respect the ui import boundary."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/ui/*/**/*.test.{ts,tsx}"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**",
+                      "!./**",
+                      "!../**",
+                      "../../**",
+                      "!../../{domain,content}/**",
+                      "!../../testing/**",
+                      "!react",
+                      "!vitest",
+                      "!react-dom/server",
+                      "./../**",
+                      "./**/../**",
+                      "../**/./**",
+                      "**/{domain,content,testing,styles,sections,primitives}/../**"
+                    ],
+                    "message": "Respect the ui import boundary."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/browser/**", "!src/browser/**/*.test.{ts,tsx}"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**",
+                      "!./**",
+                      "!../domain/**",
+                      "!../styles/**",
+                      "./../**",
+                      "./**/../**",
+                      "../**/./**",
+                      "**/{domain,content,testing,styles,sections,primitives}/../**"
+                    ],
+                    "message": "Respect the browser import boundary."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/browser/**/*.test.{ts,tsx}"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**",
+                      "!./**",
+                      "!../domain/**",
+                      "!vitest",
+                      "./../**",
+                      "./**/../**",
+                      "../**/./**",
+                      "**/{domain,content,testing,styles,sections,primitives}/../**"
+                    ],
+                    "message": "Respect the browser import boundary."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

@@ -268,9 +268,9 @@ jobs:
           fail_ci_if_error: false
 
   # The landing site (site/): a pnpm + Vite + React + TS app. node + pnpm are
-  # pinned by site/mise.toml; the gate runs Biome, tsc, Knip and a production
-  # build. Independent of the Rust gates. Runs on every PR (like core/app) — the
-  # job is small and self-contained, so no path filtering is added.
+  # pinned by site/mise.toml; the gate runs Biome, tsc, Knip, Vitest and a
+  # production build. Independent of the Rust gates. Runs on every PR (like
+  # core/app) — the job is small and self-contained, so no path filtering is added.
   site:
     name: site (vite/react)
     runs-on: ubuntu-latest

@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": ["src/main.tsx", "vite.config.ts"],
-  "project": ["src/**/*.{ts,tsx}", "vite.config.ts"],
+  "entry": ["src/main.tsx", "src/preview.tsx", "vite.config.ts"],
+  "project": ["src/**/*.{ts,tsx}", "build/**/*.ts", "vite.config.ts"],
   "ignoreDependencies": ["tailwindcss"]
 }

@@ -93,7 +93,9 @@ and compare `sha256sum coverage/lcov.info` with the digest in the producer log.
 
 The `sonar` job imports the shared `coverage/lcov.info`. Only coverage exclusions
 come from `scripts/coverage/scope.py`. Static analysis still includes shell scripts
-and GitHub Actions workflows.
+and GitHub Actions workflows. The only other exclusion is copy-paste detection
+for `site/src/content/ja.ts` and `site/src/content/en.ts` because the Japanese and
+English landing page copy files share the same structure by design.
 
 **Pending admin setup.** A project admin completes these steps in order before the CI
 scanning change merges. The `sonar` job fails by design on `main` while `SONAR_TOKEN` is

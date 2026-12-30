@@ -50,5 +50,7 @@ class SonarTests(unittest.TestCase):
              if line.strip() and not line.lstrip().startswith("#")],
             ["sonar.organization=yasuflatland-lf",
              "sonar.projectKey=yasuflatland-lf_gashuu",
-             "sonar.rust.lcov.reportPaths=coverage/lcov.info"],
+             "sonar.rust.lcov.reportPaths=coverage/lcov.info",
+             # The only analysis exclusion is copy-paste detection on the two translation files.
+             "sonar.cpd.exclusions=site/src/content/ja.ts,site/src/content/en.ts"],
         )

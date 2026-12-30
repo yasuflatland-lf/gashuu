@@ -1,0 +1,12 @@
+import { createRoot } from 'react-dom/client';
+import { sampleRelease } from './testing/sampleRelease.ts';
+import { LandingPage } from './ui/LandingPage.tsx';
+
+const params = new URLSearchParams(location.search);
+const locale = params.get('lang') === 'en' ? 'en' : 'ja';
+const release = params.get('release') === 'none' ? null : sampleRelease;
+
+document.documentElement.lang = locale;
+const root = document.getElementById('root');
+if (!root) throw new Error('Missing preview root');
+createRoot(root).render(<LandingPage locale={locale} release={release} />);
