@@ -1,13 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { COPY } from '../../content/index.ts';
+import { readingImages } from '../../testing/readingImages.ts';
 import { Reading } from './Reading.tsx';
-
-const images = {
-  pageTurns: ['reading-page-turns.jpg', 990, 612],
-  zoom: ['reading-zoom.jpg', 472, 292],
-  resume: ['reading-resume.jpg', 647, 400],
-} as const;
 
 describe.each(['ja', 'en'] as const)('Reading (%s)', (locale) => {
   const copy = COPY[locale].reading;
@@ -25,7 +20,7 @@ describe.each(['ja', 'en'] as const)('Reading (%s)', (locale) => {
     expect(html.match(/<h3\b/g)).toHaveLength(3);
     for (const [index, column] of copy.columns.entries()) {
       const markup = columns[index];
-      const [file, width, height] = images[column.id];
+      const [file, width, height] = readingImages[column.id];
       const image = markup?.match(/<img\b[^>]*>/)?.[0];
       expect(image).toContain(`src="/gashuu/assets/${file}"`);
       expect(image).toContain('alt=""');
