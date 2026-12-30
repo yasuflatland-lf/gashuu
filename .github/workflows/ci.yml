@@ -59,6 +59,39 @@ jobs:
           flags: rust
           fail_ci_if_error: false
 
+  # Produce a single validated Linux LCOV report for both crates and publish it
+  # as the rust-coverage-lcov artifact. This job uploads nothing to a coverage
+  # service and needs no coverage token.
+  rust-coverage:
+    name: rust coverage (gashuu + gashuu-core)
+    runs-on: ubuntu-latest
+    env:
+      MISE_ENV: coverage
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install Slint system libraries and dav1d
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libfontconfig1-dev libfreetype6-dev libxcb1-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev \
+            libdav1d-dev
+      # A mise cache hit can skip rustup component installation.
+      - run: rustup component add llvm-tools-preview
+      - run: python3 -m unittest discover -s scripts/coverage -p 'test_*.py'
+      - run: bash scripts/coverage/run.sh
+      - run: python3 scripts/coverage/prepare.py --input coverage/raw.info --output coverage/lcov.info
+      - run: sha256sum coverage/lcov.info
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: rust-coverage-lcov
+          path: coverage/lcov.info
+          if-no-files-found: error
+
   wasm:
     name: wasm (wasm32 check)
     runs-on: ubuntu-latest
