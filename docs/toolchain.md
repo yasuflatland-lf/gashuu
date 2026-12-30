@@ -103,9 +103,16 @@ The OPFS reader and importer use synchronous `getSize()` and `close()` methods, 
 as synchronous calls starting in Safari and iPadOS 16.4.
 [WebKit release notes](https://webkit.org/blog/13966/webkit-features-in-safari-16-4/).
 
-The Pages workflow publishes the Vite landing page at `/gashuu/` and the web
-app at `/gashuu/app/` in one deployment. Its Trunk build uses
-`--public-url /gashuu/app/` and the deploy job adds the bundle to `site/dist/app`.
+In `site/`, `pnpm build` type-checks the site, looks up the latest usable GitHub
+release with an optional `GITHUB_TOKEN`, bundles the browser assets with Vite,
+and prerenders Japanese at `/gashuu/` and `/gashuu/ja/` and English at `/gashuu/en/`.
+Local builds and pull request CI succeed without release details. The Pages
+workflow publishes these landing pages at `/gashuu/` and the web app at
+`/gashuu/app/` in one deployment. It sets `SITE_REQUIRE_RELEASE=1` for the site
+build so a failed release lookup stops deployment and leaves the live site
+unchanged. The Trunk build uses `--public-url /gashuu/app/`, and the deploy
+job adds the bundle to `site/dist/app`.
+
 After uploading all release files, the Release workflow dispatches Pages on
 `main`. Dry runs skip this step. If the dispatch fails, the uploaded files
 remain in place. Run the Pages workflow manually on `main` to retry.
