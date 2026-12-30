@@ -14,9 +14,9 @@ font_name=NotoSansJP-gashuu-subset.ttf
 output_dir="$root/crates/gashuu/web/fonts"
 max_bytes=$((1536 * 1024))
 
-curl --fail --silent --show-error --location --globoff \
+curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --globoff \
     "$upstream_url/NotoSansJP[wght].ttf" -o "$scratch/upstream.ttf"
-curl --fail --silent --show-error --location \
+curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
     "$upstream_url/OFL.txt" -o "$scratch/OFL.txt"
 printf '%s  %s\n' "$font_sha256" "$scratch/upstream.ttf" | shasum -a 256 -c -
 

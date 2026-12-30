@@ -22,7 +22,7 @@ class PrepareTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name) / "repo"
         self.raw = self.root / "raw.info"
         self.output = self.root / "coverage/lcov.info"
         # Keep fixture Git operations isolated even when running from a Git hook.
@@ -43,9 +43,9 @@ class PrepareTests(unittest.TestCase):
         git("update-index", "--index-info",
             data=f"100644 {blob}\t{CORE}\n100644 {blob}\t{APP}\n")
 
-    def run_cli(self, output=None, *, umask=-1):
+    def run_cli(self, output=None, *, input_path=None, umask=-1):
         return subprocess.run(
-            [sys.executable, str(SCRIPT), "--input", self.raw.name,
+            [sys.executable, str(SCRIPT), "--input", str(input_path or self.raw.name),
              "--output", str(output or self.output)],
             cwd=self.root, env=self.env, capture_output=True, text=True, umask=umask,
         )
@@ -147,6 +147,56 @@ class PrepareTests(unittest.TestCase):
         self.assertIn("git add", error)
         (self.root / CORE).unlink()
         self.assertIn(CORE, self.assert_rejected(BOTH.encode()))
+
+    def assert_path_rejected(self, result):
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertTrue(result.stderr.startswith("prepare.py: "), result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_paths_outside_repository_leave_files_untouched(self):
+        outside = self.root.parent / "repo-other"
+        outside.mkdir()
+        report = outside / "report.info"
+        directory = self.root / "external"
+        directory.symlink_to(outside, target_is_directory=True)
+        link = self.root / "link.info"
+        link.symlink_to(report)
+        self.raw.write_text(BOTH)
+        self.output.parent.mkdir()
+        for path in (report, "../repo-other/report.info", directory / report.name, link):
+            for option in ("input", "output"):
+                with self.subTest(path=path, option=option):
+                    report.write_text(record(APP) + record(CORE))
+                    self.output.write_text("stale")
+                    result = self.run_cli(input_path=path) if option == "input" else self.run_cli(path)
+                    self.assert_path_rejected(result)
+                    self.assertIn("repository root", result.stderr)
+                    self.assertEqual(report.read_text(), record(APP) + record(CORE))
+                    self.assertEqual(self.output.read_text(), "stale")
+                    self.assertTrue(link.is_symlink())
+
+        self.assert_path_rejected(self.run_cli(directory / "new/report.info"))
+        self.assertFalse((outside / "new").exists())
+
+    def test_output_symlink_preserves_link_and_tracked_target(self):
+        self.raw.write_text(BOTH)
+        target = self.root / CORE
+        original = target.read_bytes()
+        self.output.parent.mkdir()
+        self.output.symlink_to(target)
+        result = self.run_cli()
+        self.assert_path_rejected(result)
+        self.assertIn("symlink", result.stderr)
+        self.assertTrue(self.output.is_symlink())
+        self.assertEqual(target.read_bytes(), original)
+
+    def test_absolute_paths_through_repository_alias(self):
+        alias = self.root.parent / "alias"
+        alias.symlink_to(self.root, target_is_directory=True)
+        self.raw.write_text(BOTH)
+        result = self.run_cli(alias / "coverage/lcov.info", input_path=alias / "raw.info")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.output.read_text(), BOTH)
 
     def test_same_file_is_never_deleted(self):
         self.raw.write_text(BOTH)
