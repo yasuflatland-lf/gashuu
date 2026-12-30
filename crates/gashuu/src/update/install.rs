@@ -52,9 +52,7 @@ pub(crate) fn extract_exe_from_zip(
 ///   target is the now-updated `current_exe()`.
 /// - **Linux AppImage**: `verified` is the downloaded `.AppImage`. The running
 ///   executable lives inside a read-only mounted squashfs, so `self_replace`
-///   cannot be used; instead we replace the file `$APPIMAGE` points at — stage a
-///   sibling `<name>.new`, mark it executable, then atomically rename it over
-///   `$APPIMAGE`. The relaunch target is `$APPIMAGE`.
+///   cannot be used. Atomically replace the file at `$APPIMAGE` and relaunch it.
 pub(crate) fn apply_self_replace(pkg: Packaging, verified: &Path) -> Result<PathBuf, UpdateError> {
     match pkg {
         Packaging::WindowsPortable => {
@@ -69,30 +67,34 @@ pub(crate) fn apply_self_replace(pkg: Packaging, verified: &Path) -> Result<Path
     }
 }
 
-/// AppImage in-place replace: copy the verified `.AppImage` to `<$APPIMAGE>.new`
-/// (a sibling, so the final rename is same-filesystem and atomic), make it
-/// executable, then rename it over `$APPIMAGE`.
 #[cfg(unix)]
 fn apply_appimage(verified: &Path) -> Result<PathBuf, UpdateError> {
-    use std::os::unix::fs::PermissionsExt;
     let appimage = std::env::var_os("APPIMAGE")
         .map(PathBuf::from)
         .ok_or_else(|| {
             UpdateError::Io("$APPIMAGE is not set; not running as an AppImage".into())
         })?;
-    // Copy rather than rename: `verified` may sit on a different mount (the
-    // Downloads dir) than `$APPIMAGE`, and a cross-device rename would fail.
-    let mut staged = appimage.clone().into_os_string();
-    staged.push(".new");
-    let staged = PathBuf::from(staged);
-    std::fs::copy(verified, &staged).map_err(|e| UpdateError::Io(e.to_string()))?;
-    let mut perms = std::fs::metadata(&staged)
-        .map_err(|e| UpdateError::Io(e.to_string()))?
-        .permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&staged, perms).map_err(|e| UpdateError::Io(e.to_string()))?;
-    std::fs::rename(&staged, &appimage).map_err(|e| UpdateError::Io(e.to_string()))?;
+    replace_appimage(verified, &appimage).map_err(|e| UpdateError::Io(e.to_string()))?;
     Ok(appimage)
+}
+
+#[cfg(unix)]
+fn replace_appimage(verified: &Path, appimage: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    // Stage beside the target so the rename is atomic even across download mounts.
+    let parent = appimage.parent().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid AppImage path")
+    })?;
+    let mut source = std::fs::File::open(verified)?;
+    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+    // Copy only bytes into the private file. Only the owner needs to relaunch it.
+    std::io::copy(&mut source, staged.as_file_mut())?;
+    staged
+        .as_file()
+        .set_permissions(std::fs::Permissions::from_mode(0o700))?;
+    staged.persist(appimage)?;
+    Ok(())
 }
 
 /// AppImages only exist on Linux; this stub keeps the crate compiling on
@@ -186,6 +188,43 @@ mod tests {
         let path = extract_exe_from_zip(&zip, dir.path()).unwrap();
         assert_eq!(path.parent().unwrap(), dir.path());
         assert_eq!(path.file_name().unwrap(), "gashuu.exe");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replaced_appimage_is_executable_only_by_its_owner() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let verified = dir.path().join("download");
+        let appimage = dir.path().join("gashuu.AppImage");
+        std::fs::write(&verified, b"updated").unwrap();
+        std::fs::write(&appimage, b"original").unwrap();
+
+        replace_appimage(&verified, &appimage).unwrap();
+
+        assert_eq!(std::fs::read(&appimage).unwrap(), b"updated");
+        let mode = appimage.metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o7777, 0o700);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn appimage_update_leaves_existing_staging_symlink_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let verified = dir.path().join("download");
+        let appimage = dir.path().join("gashuu.AppImage");
+        let unrelated = dir.path().join("unrelated");
+        let link = dir.path().join("gashuu.AppImage.new");
+        std::fs::write(&verified, b"updated").unwrap();
+        std::fs::write(&unrelated, b"untouched").unwrap();
+        std::os::unix::fs::symlink(&unrelated, &link).unwrap();
+
+        replace_appimage(&verified, &appimage).unwrap();
+
+        assert_eq!(std::fs::read(unrelated).unwrap(), b"untouched");
+        assert!(link.is_symlink());
+        assert!(!appimage.is_symlink());
     }
 
     #[test]
