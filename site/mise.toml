@@ -28,6 +28,10 @@ run = "pnpm typecheck"
 description = "Detect unused files, exports and dependencies"
 run = "pnpm knip"
 
+[tasks.test]
+description = "Run site tests"
+run = "pnpm test"
+
 [tasks.check]
-description = "Full PR gate: lint + typecheck + knip + build"
-depends = ["lint", "typecheck", "knip", "build"]
+description = "Full PR gate: lint + typecheck + test + knip + build"
+depends = ["lint", "typecheck", "test", "knip", "build"]

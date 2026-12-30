@@ -25,6 +25,7 @@ source, the divergence is called out in each ADR's "Implementation notes (as-bui
 | [0013](0013-auto-update.md) | In-app auto-update via GitHub Releases, hybrid packaging-aware action | Accepted |
 | [0014](0014-web-decodes-pages-with-the-browser-native-decoder.md) | Web decodes pages with the browser-native decoder | Accepted |
 | [0015](0015-web-build-architecture.md) | Web build architecture | Accepted |
+| [0016](0016-prerendered-landing-page.md) | Prerendered landing page | Accepted |
 
 ## Conventions
 
