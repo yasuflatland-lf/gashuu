@@ -48,7 +48,7 @@ Within each crate, keep a three-layer separation: presentation (`.slint`) / appl
 - The core is mockable: `PageSource` exposes `mockall::automock` behind a `testing` feature, so
   `gashuu` tests use `MockPageSource` without pulling `mockall` into release builds.
 - CI can run a Slint-free `core` job (build + test + coverage) with no display server; the per-OS
-  `app` jobs build the UI. Coverage is measured on `gashuu-core` only.
+  `app` jobs build the UI. A separate Linux job measures coverage for both crates.
 - The "view must match status" and pure-geometry-in-core patterns (spread.rs, viewport.rs) fall
   out naturally from the boundary.
 
