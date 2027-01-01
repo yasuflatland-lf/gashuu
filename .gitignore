@@ -44,3 +44,4 @@ ops/collect_images/output/
 # site (Node) build artifacts + deps
 site/node_modules/
 site/dist/
+site/.astro/
