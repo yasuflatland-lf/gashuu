@@ -1,32 +1,22 @@
 import { expect, it } from 'vitest';
 import { HERO_COPY } from '@/content/landing/hero.ts';
 import { LOCALES } from '@/domain/locale.ts';
+import { checkSpacingRules } from '@/testing/checkSpacingRules.ts';
 import { renderAstro } from '@/testing/renderAstro.ts';
-import { buildTailwindCss } from '../../../build/buildTailwindCss.ts';
 import { PLAYER_COPY } from '../media/playerCopy.ts';
 import Hero from './Hero.astro';
 
 it('generates theme rules for every spacing utility rendered by Hero in both locales', async () => {
-  const spacing = new Set<string>();
+  const rendered: string[] = [];
   for (const locale of LOCALES) {
-    const html = await renderAstro(Hero, { props: { locale, copy: HERO_COPY[locale] } });
-    for (const [, classes] of html.matchAll(/\sclass="([^"]*)"/g)) {
-      for (const token of classes.split(/\s+/)) {
-        if (/(^|:)!?-?(?:[pm][xytrblse]?|gap)-/.test(token)) spacing.add(token);
-      }
-    }
+    rendered.push(await renderAstro(Hero, { props: { locale, copy: HERO_COPY[locale] } }));
   }
 
-  expect(spacing.size).toBeGreaterThan(0);
-  const css = await buildTailwindCss('src/landing/foundation/theme.css', {
-    'src/landing/intro/Hero.astro': [...spacing].join(' '),
-  });
-  const selectors = new Set(
-    [...css.matchAll(/\.((?:\\.|[\w-])+)(?=[\s,{:])/g)].map(([, name]) =>
-      name.replace(/\\(.)/g, '$1'),
-    ),
+  const { spacing, missing } = await checkSpacingRules(
+    'src/landing/intro/Hero.astro',
+    rendered.join(' '),
   );
-  const missing = [...spacing].filter((token) => !selectors.has(token));
+  expect(spacing.size).toBeGreaterThan(0);
   expect(missing, 'Hero spacing utilities without CSS rules').toEqual([]);
 });
 
