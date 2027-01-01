@@ -97,17 +97,21 @@ and GitHub Actions workflows. The only other exclusion is copy-paste detection
 for `site/src/content/ja.ts` and `site/src/content/en.ts` because the Japanese and
 English landing page copy files share the same structure by design.
 
-**Pending admin setup.** A project admin completes these steps in order before the CI
-scanning change merges. The `sonar` job fails by design on `main` while `SONAR_TOKEN` is
-missing.
+**Authentication.** CI stores no Sonar or Codecov token. The `sonar`, `codecov` and
+`test-results` jobs authenticate with GitHub OIDC and are the only CI jobs granted
+`id-token: write`. Keep that permission out of jobs that build or test code, because
+dependency build scripts there could request tokens too. SonarQube Cloud trusts every
+workflow on every branch of this repository, so the job boundary is the only restriction.
+
+**Admin setup.** An admin completes these steps in order. The `sonar` job fails with
+`Access denied` while secretless analysis is disabled.
 
 1. Confirm that [yasuflatland-lf_gashuu](https://sonarcloud.io/dashboard?id=yasuflatland-lf_gashuu)
-   is bound to this GitHub repository. Create a SonarQube Cloud token that can
-   run analysis for this project.
+   is bound to this GitHub repository.
 2. In **Administration → Analysis Method**, disable **Automatic Analysis**.
    Wait for any automatic scans to finish to avoid duplicate analyses.
-3. Add the token as the GitHub Actions repository secret `SONAR_TOKEN`.
-   This enables CI scanning.
+3. As an organization admin, turn on **Enable secretless analysis for GitHub Actions** under
+   **Administration → Organization settings → Analysis**. Codecov needs no equivalent setting.
 
 **Verify the cutover.**
 
@@ -121,9 +125,10 @@ missing.
    Workflow-only or lockfile-only changes cannot verify this.
 3. Confirm one Sonar result per revision and a visible quality gate on both
    analyses. Check that shell scripts and workflows appear in the analyzed files.
-4. On a fork PR, verify tests and coverage run without secrets and the `sonar`
-   job logs the digest and a warning, skips publishing and succeeds. Dependabot
-   PRs without credentials follow the same path.
+4. On a fork PR, verify tests and coverage run without OIDC and the `sonar`
+   job logs the digest and a warning, skips publishing and succeeds. Any other PR
+   that cannot request an OIDC token follows the same path. Codecov uploads from
+   forks are tokenless.
 5. Record post-merge evidence on [issue #956](https://github.com/yasuflatland-lf/gashuu/issues/956).
    Link the main and PR analyses and CI runs, include the commit and digests,
    and identify the tested line. Add PR evidence when a suitable change lands.

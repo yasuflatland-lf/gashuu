@@ -50,19 +50,19 @@ jobs:
         run: mv target/nextest/ci/junit.xml target/nextest/ci/junit-testing.xml
       - run: cargo clippy -p gashuu-core --all-targets --no-default-features -- -D warnings
       - run: cargo nextest run -p gashuu-core --no-default-features --profile ci
-      - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7
+      # The test-results job publishes these, so this job needs no OIDC permission.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ !cancelled() }}
         with:
-          report_type: test_results
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: target/nextest/ci/junit-testing.xml,target/nextest/ci/junit.xml
-          disable_search: true
-          flags: rust
-          fail_ci_if_error: false
+          name: junit-rust
+          path: |
+            target/nextest/ci/junit-testing.xml
+            target/nextest/ci/junit.xml
+          if-no-files-found: ignore
 
   # Produce a single validated Linux LCOV report for both crates and publish it
   # as the rust-coverage-lcov artifact. This job uploads nothing to a coverage
-  # service and needs no coverage token.
+  # service and needs no OIDC permission.
   rust-coverage:
     name: rust coverage (gashuu + gashuu-core)
     runs-on: ubuntu-latest
@@ -93,10 +93,14 @@ jobs:
           path: coverage/lcov.info
           if-no-files-found: error
 
-  # Verify the shared report on every run. Only the scanner receives the token.
+  # Verify the shared report on every run. SonarQube Cloud exchanges the job's
+  # OIDC token for a short-lived one, which only the scanner receives.
   sonar:
     needs: rust-coverage
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -110,18 +114,18 @@ jobs:
         run: |
           test -s coverage/lcov.info
           sha256sum coverage/lcov.info
-      - name: Check SonarQube Cloud credentials
-        id: credentials
-        env:
-          HAS_SONAR_TOKEN: ${{ secrets.SONAR_TOKEN != '' }}
+      # GitHub sets ACTIONS_ID_TOKEN_REQUEST_URL only when the job may request an
+      # OIDC token. Fork PRs never can.
+      - name: Check OIDC availability
+        id: oidc
         run: |
-          if [[ "$HAS_SONAR_TOKEN" == true ]]; then
+          if [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
             echo "publish=true" >> "$GITHUB_OUTPUT"
           elif [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            echo "::warning::Skipping SonarQube Cloud publishing because this PR has no SONAR_TOKEN."
+            echo "::warning::Skipping SonarQube Cloud publishing because this PR cannot request an OIDC token."
             echo "publish=false" >> "$GITHUB_OUTPUT"
           else
-            echo "::error::SONAR_TOKEN is required for SonarQube Cloud analysis on main."
+            echo "::error::An OIDC token (id-token: write) is required for SonarQube Cloud analysis on main."
             exit 1
           fi
       - name: Derive coverage exclusions
@@ -129,10 +133,18 @@ jobs:
         run: |
           value=$(python3 scripts/coverage/sonar_exclusions.py)
           echo "value=$value" >> "$GITHUB_OUTPUT"
+      # The token expires after 30 minutes by default, so authenticate right before
+      # the scan. `export-env: false` keeps it out of the job environment.
+      - uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
+        id: sonar-auth
+        if: steps.oidc.outputs.publish == 'true'
+        with:
+          project-key: yasuflatland-lf_gashuu
+          export-env: false
       - uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
-        if: steps.credentials.outputs.publish == 'true'
+        if: steps.oidc.outputs.publish == 'true'
         env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_TOKEN: ${{ steps.sonar-auth.outputs.sonar-token }}
         with:
           args: -Dsonar.coverage.exclusions=${{ steps.exclusions.outputs.value }}
 
@@ -162,11 +174,15 @@ jobs:
 
   # Upload the combined two-crate report from rust-coverage byte for byte
   # and log its SHA-256 digest. Disable report discovery to send only that file.
-  # Fork PRs have no token, so upload errors are non-blocking.
-  # A missing artifact still fails the job.
+  # Authenticates with OIDC. On fork PRs, which cannot use OIDC, the action falls
+  # back to a tokenless upload. Upload errors are non-blocking, but a missing
+  # artifact or a failed OIDC token request fails the job.
   codecov:
     needs: rust-coverage
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -178,7 +194,7 @@ jobs:
       - run: sha256sum coverage/lcov.info
       - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7
         with:
-          token: ${{ secrets.CODECOV_TOKEN }}
+          use_oidc: true
           files: coverage/lcov.info
           disable_search: true
           flags: rust
@@ -258,13 +274,56 @@ jobs:
         name: AVIF decode against the static dav1d
         run: cargo nextest run -p gashuu-core --features testing --profile ci -E 'test(/avif/)'
       - run: cargo nextest run -p gashuu -p gashuu-worker --profile ci
-      - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7
+      # The test-results job publishes this, so this job needs no OIDC permission.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ !cancelled() }}
         with:
+          name: junit-app-${{ matrix.os }}
+          path: target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+
+  # Publish the JUnit reports from core and app to Codecov Test Analytics, even
+  # when tests fail. `id-token: write` lives here and not in the jobs that build
+  # and test, because dependency build scripts there could request OIDC tokens.
+  test-results:
+    name: test results (${{ matrix.flag }})
+    needs: [core, app]
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - flag: rust
+            files: junit/junit-testing.xml,junit/junit.xml
+          - flag: app-ubuntu-latest
+            files: junit/junit.xml
+          - flag: app-macos-latest
+            files: junit/junit.xml
+          - flag: app-windows-latest
+            files: junit/junit.xml
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # `pattern` tolerates a missing artifact: a job that failed before its tests
+      # ran has no report, and that job already reports the failure.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: junit-${{ matrix.flag }}
+          merge-multiple: true
+          path: junit
+      - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7
+        if: ${{ hashFiles('junit/*.xml') != '' }}
+        with:
           report_type: test_results
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: target/nextest/ci/junit.xml
-          flags: app-${{ matrix.os }}
+          use_oidc: true
+          files: ${{ matrix.files }}
+          disable_search: true
+          flags: ${{ matrix.flag }}
           fail_ci_if_error: false
 
   # The landing site (site/): a pnpm + Vite + React + TS app. node + pnpm are
