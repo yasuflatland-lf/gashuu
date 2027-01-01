@@ -1,0 +1,12 @@
+---
+import { cn } from '@/lib/utils.ts';
+
+interface Props {
+  as?: 'div' | 'section' | 'header' | 'footer' | 'nav';
+  class?: string;
+  id?: string;
+}
+
+const { as: Tag = 'div', class: className, id } = Astro.props;
+---
+<Tag id={id} class={cn('rail', className)}><slot /></Tag>

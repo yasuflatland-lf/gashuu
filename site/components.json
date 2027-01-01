@@ -5,7 +5,7 @@
   "tsx": true,
   "tailwind": {
     "config": "",
-    "css": "src/styles/landing.css",
+    "css": "src/landing/foundation/theme.css",
     "baseColor": "neutral",
     "cssVariables": true,
     "prefix": ""

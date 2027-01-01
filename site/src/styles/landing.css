@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@source not "../landing";
+@source not "../../DESIGN.md";
 
 @theme {
   --color-cream: #fffef2;

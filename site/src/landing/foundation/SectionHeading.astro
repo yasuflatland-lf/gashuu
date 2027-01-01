@@ -1,0 +1,14 @@
+---
+import { cn } from '@/lib/utils.ts';
+
+interface Props {
+  class?: string;
+  id?: string;
+}
+
+const { class: className, id } = Astro.props;
+---
+<h2 id={id} class={cn(
+  'mb-block text-center text-heading font-medium tracking-[0.02em] [&:lang(en)]:tracking-[-0.025em]',
+  className,
+)}><slot /></h2>
