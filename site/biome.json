@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.5.1/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
   "vcs": {
     "enabled": true,
     "clientKind": "git",
@@ -8,7 +8,7 @@
   },
   "files": {
     "ignoreUnknown": true,
-    "includes": ["**", "!**/pnpm-lock.yaml"]
+    "includes": ["**", "!**/pnpm-lock.yaml", "!**/*.astro"]
   },
   "formatter": {
     "enabled": true,
@@ -19,7 +19,7 @@
   "linter": {
     "enabled": true,
     "rules": {
-      "recommended": true
+      "preset": "recommended"
     }
   },
   "javascript": {
@@ -44,8 +44,11 @@
               "options": {
                 "deniedGlobals": {
                   "fetch": "Keep external I/O and browser state outside the domain.",
+                  "globalThis": "Keep external I/O and browser state outside the domain.",
                   "window": "Keep external I/O and browser state outside the domain.",
                   "document": "Keep external I/O and browser state outside the domain.",
+                  "navigator": "Keep external I/O and browser state outside the domain.",
+                  "location": "Keep external I/O and browser state outside the domain.",
                   "localStorage": "Keep external I/O and browser state outside the domain.",
                   "sessionStorage": "Keep external I/O and browser state outside the domain.",
                   "indexedDB": "Keep external I/O and browser state outside the domain.",

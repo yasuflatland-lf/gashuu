@@ -15,9 +15,8 @@ language contracts while the current page stays live.
 Replace custom React prerendering with static Astro routes. Use stable
 Astro, Tailwind CSS and shadcn/ui. After migration, limit React to islands
 where client behavior needs it, including interactive shadcn/ui components.
-Astro hosts the existing React page from 2/11. The layer layout in
-[ADR-0016](0016-prerendered-landing-page.md) continues to describe the
-running page until 11/11.
+Astro hosts the existing React page from 2/11. The React UI layers in
+[ADR-0016](0016-prerendered-landing-page.md) remain in use until 11/11.
 
 Prerender Japanese and English at build time. Serve Japanese at the root
 and honor a saved locale before the browser language. Preserve the query
@@ -89,7 +88,7 @@ Paths are relative to `site/`. The last column lists modules under
 | #1003 | `src/landing/features/` and selection controller in `src/browser/` | `features.ts` |
 | #1004 | `src/landing/download/`, formatting and OS selection | `downloads.ts` |
 | #1005 | `src/landing/endmatter/` | `faq.ts`, `credits.ts` |
-| #1006 | Astro route composition, anchor alias, legacy removal and CI/Pages | — |
+| #1006 | Astro route composition, localized page title and description, anchor alias, legacy removal and CI/Pages | `meta.ts` |
 
 ### Migration path
 
@@ -97,7 +96,8 @@ Keep the current content public through 10/11. The sequence guides work
 order. Only explicit issue dependencies block parallel work.
 
 1. **1/11** Define contracts and fixtures and characterize the current output.
-2. **2/11** Host the React page on static Astro routes.
+2. **2/11** Host the React page on static Astro routes and retire the custom
+   React entry, renderer and Vite build orchestration.
 3. **3/11** Extend release data with details and checksum URLs and file sizes.
 4. **4/11** Import the approved media and record provenance.
 5. **5/11** Establish the Midnight theme and shared components.
@@ -107,9 +107,12 @@ order. Only explicit issue dependencies block parallel work.
 9. **9/11** Add OS selection, downloads and the browser trial.
 10. **10/11** Add FAQ and credits.
 11. **11/11** Compose and publish the new routes, wire the alias and
-    update CI/Pages. Once equivalent coverage is in place, remove the React
-    entry, renderer and build orchestration, legacy `src/ui/`, old copy,
-    `legacyFeatureId` mapping, autoplay `demoVideo`, dead assets and stale tests.
+    update CI/Pages. Move the localized page title and description to
+    `site/src/content/landing/meta.ts` before removing the old copy. Keep
+    using the current `meta` until then. Preserve canonical, Open Graph and
+    Twitter metadata. Once equivalent coverage is in place, remove legacy
+    `src/ui/`, old copy, `legacyFeatureId` mapping, autoplay `demoVideo`,
+    dead assets and stale tests.
 
 ### Prototype-only controls that must disappear
 
@@ -131,6 +134,6 @@ JavaScript runs.
 ## Consequences
 
 Astro owns route generation. Visitors receive localized HTML and download
-links immediately. During migration the project supports both rendering
-paths. Shared fixtures let section owners work before the production media
+links immediately. During migration Astro renders the existing React
+page statically. Shared fixtures let section owners work before the production media
 and release adapters are ready.
