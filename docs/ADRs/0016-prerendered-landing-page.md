@@ -1,6 +1,6 @@
 # ADR-0016: Prerendered landing page
 
-- Status: Accepted
+- Status: Superseded by ADR-0018
 - Decided: 2026-12-30
 
 ## Context

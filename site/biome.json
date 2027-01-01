@@ -39,6 +39,23 @@
       "linter": {
         "rules": {
           "style": {
+            "noRestrictedGlobals": {
+              "level": "error",
+              "options": {
+                "deniedGlobals": {
+                  "fetch": "Keep external I/O and browser state outside the domain.",
+                  "globalThis": "Keep external I/O and browser state outside the domain.",
+                  "window": "Keep external I/O and browser state outside the domain.",
+                  "document": "Keep external I/O and browser state outside the domain.",
+                  "navigator": "Keep external I/O and browser state outside the domain.",
+                  "location": "Keep external I/O and browser state outside the domain.",
+                  "localStorage": "Keep external I/O and browser state outside the domain.",
+                  "sessionStorage": "Keep external I/O and browser state outside the domain.",
+                  "indexedDB": "Keep external I/O and browser state outside the domain.",
+                  "process": "Keep external I/O and browser state outside the domain."
+                }
+              }
+            },
             "noRestrictedImports": {
               "level": "error",
               "options": {
@@ -131,6 +148,68 @@
                       "**",
                       "!./**",
                       "!../domain/**",
+                      "!vitest",
+                      "./../**",
+                      "./**/../**",
+                      "../**/./**",
+                      "**/{domain,content,testing,styles,sections,primitives}/../**"
+                    ],
+                    "message": "Respect the content import boundary."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/content/*/**", "!src/content/*/**/*.test.{ts,tsx}"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**",
+                      "!./**",
+                      "!../**",
+                      "../../**",
+                      "!../../domain/**",
+                      "./../**",
+                      "./**/../**",
+                      "../**/./**",
+                      "**/{domain,content,testing,styles,sections,primitives}/../**"
+                    ],
+                    "message": "Respect the content import boundary."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/content/*/**/*.test.{ts,tsx}"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**",
+                      "!./**",
+                      "!../**",
+                      "../../**",
+                      "!../../domain/**",
+                      "!../../testing/**",
                       "!vitest",
                       "./../**",
                       "./**/../**",
