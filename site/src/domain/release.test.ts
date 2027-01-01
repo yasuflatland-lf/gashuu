@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ReleaseCandidate } from './release.ts';
-import { selectRelease } from './release.ts';
+import { RELEASE_HISTORY_URL, selectRelease } from './release.ts';
+import { REPOSITORY_URL } from './site.ts';
 
 function candidate(tag: string): ReleaseCandidate {
   return {
@@ -21,11 +22,77 @@ describe('selectRelease', () => {
   const previous = candidate('v1.9.0');
   const latest = candidate('v1.10.0');
 
+  function withMetadata(release: ReleaseCandidate, bytes: number) {
+    const base = `https://example.org/${release.tag}`;
+    return {
+      ...release,
+      assets: [
+        ...release.assets.map(({ name }, index) => ({
+          name,
+          url: `${base}/${name}`,
+          size: bytes + index,
+        })),
+        { name: 'SHA256SUMS', url: `${base}/sums` },
+      ],
+    };
+  }
+
+  it('takes all metadata from the highest version in an unordered list', () => {
+    const base = 'https://example.org/v1.10.0';
+    expect(RELEASE_HISTORY_URL).toBe(`${REPOSITORY_URL}/releases`);
+    expect(
+      selectRelease([
+        withMetadata(previous, 10),
+        withMetadata(latest, 20),
+        withMetadata(candidate('v1.8.0'), 30),
+      ]),
+    ).toEqual({
+      tag: 'v1.10.0',
+      detailsUrl: `${REPOSITORY_URL}/releases/tag/v1.10.0`,
+      publishedOn: '2026-12-06',
+      downloads: {
+        macos: `${base}/gashuu-v1.10.0-macos-universal.zip`,
+        windows: `${base}/gashuu-v1.10.0-windows-x64.zip`,
+        linux: `${base}/gashuu-v1.10.0-x86_64.AppImage`,
+        deb: `${base}/gashuu-v1.10.0-amd64.deb`,
+      },
+      sizes: { macos: 21, windows: 23, linux: 22, deb: 20 },
+      checksumsUrl: `${base}/sums`,
+    });
+  });
+
+  it('never fills missing metadata from an older release or a similarly named file', () => {
+    const lookalikes = ['SHA256SUMS.txt', 'sha256sums', 'SHA256SUMS.sig'].map((name) => ({
+      name,
+      url: `https://example.org/${name}`,
+    }));
+    const assets = [...latest.assets, ...lookalikes];
+    const result = selectRelease([withMetadata(previous, 10), { ...latest, assets }]);
+    expect(result?.tag).toBe(latest.tag);
+    expect(result?.detailsUrl).toBe(`${REPOSITORY_URL}/releases/tag/${latest.tag}`);
+    expect(result?.sizes).toStrictEqual({});
+    expect(result?.checksumsUrl).toBeNull();
+  });
+
+  it('keeps the latest release and treats an empty SHA256SUMS URL as missing', () => {
+    const assets = [...latest.assets, { name: 'SHA256SUMS', url: '' }];
+    const result = selectRelease([{ ...latest, assets }, previous]);
+    expect(result?.tag).toBe(latest.tag);
+    expect(result?.checksumsUrl).toBeNull();
+  });
+
+  it.each(['', 'invalid', '2026-13-01T12:00:00Z'])('falls back for date %j', (publishedAt) => {
+    expect(selectRelease([{ ...latest, publishedAt }, previous])?.tag).toBe(previous.tag);
+  });
+
   it.each([0, 1, 2, 3])('falls back when file %i belongs to another tag', (index) => {
     const assets = [...latest.assets];
     assets[index] = previous.assets[index];
     expect(selectRelease([{ ...latest, assets }, previous])).toEqual({
       tag: 'v1.9.0',
+      detailsUrl: `${REPOSITORY_URL}/releases/tag/v1.9.0`,
+      sizes: {},
+      checksumsUrl: null,
       publishedOn: '2026-12-06',
       downloads: {
         macos: 'https://example.org/mac',
