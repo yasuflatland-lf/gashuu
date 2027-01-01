@@ -64,11 +64,13 @@
   --text-heading--line-height: 1.5;
 }
 
+@custom-variant compact (@container (max-width: 900px));
+
 @utility rail {
   margin-inline: auto;
   width: min(87.64%, 1188px);
 
-  @container (max-width: 900px) {
+  @variant compact {
     width: min(calc(100% - 42px), 650px);
   }
 }
