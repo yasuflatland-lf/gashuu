@@ -56,6 +56,7 @@ export function renderDocument(input: {
     '<meta property="og:image:height" content="521">',
     '<meta name="twitter:card" content="summary_large_image">',
     `<link rel="icon" type="image/svg+xml" href="${sitePath('assets/logo-mark.svg')}">`,
+    `<link rel="icon" type="image/svg+xml" href="${sitePath('assets/logo-mark-light.svg')}" media="(prefers-color-scheme: light)">`,
     '<link rel="preconnect" href="https://fonts.googleapis.com">',
     '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>',
     '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&amp;family=Noto+Sans+JP:wght@400;700&amp;display=swap">',
