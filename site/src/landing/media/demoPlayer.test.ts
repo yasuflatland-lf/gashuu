@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { resetDemoPlayer, setUpDemoPlayer, setUpDemoPlayers } from './demoPlayer.ts';
 
@@ -56,6 +57,12 @@ class Control extends EventTarget {
 }
 
 class Video extends Control {
+  keydown(key: string, options: KeyboardEventInit = {}, prevented = false) {
+    const event = Object.assign(new Event('keydown', { cancelable: true }), { key, ...options });
+    if (prevented) event.preventDefault();
+    this.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
   muted = false;
   error: Error | null = null;
   private source = '';
@@ -134,7 +141,6 @@ function setup() {
 beforeEach(() => {
   page = new Page();
   vi.stubGlobal('IntersectionObserver', Observer);
-  vi.stubGlobal('matchMedia', () => ({ matches: true }));
 });
 afterEach(() => {
   for (const host of observers.keys()) setUpDemoPlayer(host as HTMLElement).destroy();
@@ -144,8 +150,17 @@ afterEach(() => {
 
 const focusOptions = { preventScroll: true };
 
-test('even with reduced motion only activation loads media and ended restores focus', async () => {
+test('reduced motion disables the pill transition', () => {
+  const source = readFileSync(new URL('./DemoPlayer.astro', import.meta.url), 'utf8');
+  expect(source).toMatch(
+    /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.pill\s*\{\s*transition:\s*none;/,
+  );
+});
+
+test('only activation loads media even on screen, and ended restores focus', async () => {
   const { observer, video, play, action, fallback } = setup();
+  expect(video.src).toBe('');
+  expect(video.play).not.toHaveBeenCalled();
   observer.show(true);
   expect(fallback.hidden).toBe(true);
   expect(video.src).toBe('');
@@ -167,6 +182,57 @@ test('even with reduced motion only activation loads media and ended restores fo
   expect(play.hidden).toBe(false);
   expect(action.textContent).toBe('Watch demo');
   expect(play.focus).toHaveBeenCalledWith(focusOptions);
+});
+
+test('Space prevents scrolling and toggles playback once per press', async () => {
+  const { play, video, observer } = setup();
+  play.click();
+  await Promise.resolve();
+  expect(page.activeElement).toBe(video);
+  expect(video.keydown(' ')).toBe(true);
+  expect(video.paused).toBe(true);
+  expect(video.keydown(' ', { repeat: true })).toBe(true);
+  expect(video.play).toHaveBeenCalledOnce();
+  expect(video.keydown(' ')).toBe(true);
+  expect(video.paused).toBe(false);
+  observer.show(false);
+  video.keydown(' ');
+  expect(video.play).toHaveBeenCalledTimes(3);
+  expect(video.paused).toBe(true);
+});
+
+test('a rejected Space resume leaves the peer playing', async () => {
+  const a = setup();
+  const b = setup();
+  a.play.click();
+  await Promise.resolve();
+  b.play.click();
+  await Promise.resolve();
+  a.video.focus(focusOptions);
+  a.video.play.mockRejectedValueOnce(new Error());
+  a.video.keydown(' ');
+  await Promise.resolve();
+  expect(a.video.play).toHaveBeenCalledTimes(2);
+  expect(b.video.paused).toBe(false);
+  a.video.keydown(' ');
+  expect(b.video.paused).toBe(true);
+});
+
+test('Space respects shortcuts, handled events and Tab into native controls', async () => {
+  const { play, video } = setup();
+  play.click();
+  await Promise.resolve();
+  for (const modifier of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+    expect(video.keydown(' ', modifier)).toBe(false);
+  }
+  video.keydown(' ', {}, true);
+  expect(video.keydown('Tab')).toBe(false);
+  expect(video.keydown(' ')).toBe(false);
+  expect(video.pause).not.toHaveBeenCalled();
+  video.fire('focusout');
+  video.focus(focusOptions);
+  expect(video.keydown(' ')).toBe(true);
+  expect(video.paused).toBe(true);
 });
 
 test.each(['ended', 'reset', 'error', 'destroy'] as const)(

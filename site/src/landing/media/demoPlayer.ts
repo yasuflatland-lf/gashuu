@@ -153,6 +153,21 @@ export function setUpDemoPlayer(host: HTMLElement): DemoPlayerController {
     }
   };
 
+  // Native controls retarget key events to the video. Tab may have moved focus inside.
+  let tabbedIntoControls = false;
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === 'Tab') tabbedIntoControls = true;
+    if (event.key !== ' ' || tabbedIntoControls || state !== 'video') return;
+    event.preventDefault();
+    if (event.repeat) return;
+    if (video.paused) void video.play().catch(() => {});
+    else video.pause();
+  };
+  const onFocusOut = () => {
+    tabbedIntoControls = false;
+  };
+
   let observer: IntersectionObserver | undefined;
   try {
     observer = new IntersectionObserver((entries) => {
@@ -172,6 +187,8 @@ export function setUpDemoPlayer(host: HTMLElement): DemoPlayerController {
   play.addEventListener('click', start, options);
   retry.addEventListener('click', start, options);
   video.addEventListener('play', onPlay, options);
+  video.addEventListener('keydown', onKeyDown, options);
+  video.addEventListener('focusout', onFocusOut, options);
   video.addEventListener('error', onError, options);
   video.addEventListener('ended', reset, options);
   doc.addEventListener('visibilitychange', checkVisibility, options);

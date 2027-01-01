@@ -38,6 +38,8 @@ exclusivity is automatic across all players in the document. A consumer
 hiding a panel must call `resetDemoPlayer` on the player's
 `[data-demo-player]` host before hiding it. Move focus to the accordion
 trigger first if focus is inside the panel.
+Space toggles playback on the focused video. After Tab, the browser
+handles Space until focus leaves the video.
 
 ```ts
 import { resetDemoPlayer } from '../media/demoPlayer.ts';
