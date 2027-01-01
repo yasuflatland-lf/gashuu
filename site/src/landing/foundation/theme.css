@@ -58,7 +58,7 @@
 
 @theme inline {
   --spacing-section: var(--section-space);
-  --spacing-block: var(--block-space);
+  --spacing-group: var(--group-space);
   --spacing-label: var(--label-space);
   --text-heading: var(--heading-size);
   --text-heading--line-height: 1.5;
@@ -83,7 +83,7 @@
 
   .midnight {
     --section-space: 110px;
-    --block-space: 68px;
+    --group-space: 68px;
     --label-space: 26px;
     --heading-size: 2.125rem;
     --sheen-undertone-0: #89aeeb;
@@ -162,7 +162,7 @@
   @container (max-width: 900px) {
     .midnight > * {
       --section-space: 68px;
-      --block-space: 42px;
+      --group-space: 42px;
       --label-space: 21px;
       --heading-size: 1.625rem;
     }
