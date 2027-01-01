@@ -331,18 +331,30 @@ To encode raw RGBA into an in-memory PNG (`thumbnail_cache::put`), wrap the buff
 
 ### App icon / bundling
 
-**Icon asset pipeline** — `app-icon.svg` is the single committed source of truth for the app icon; no raster PNG master is committed. macOS bundling requires an `.icns`, so `app-icon.icns` is generated from the SVG and committed alongside it. Regenerate it whenever the SVG changes (`rsvg-convert` comes from `brew install librsvg`; `iconutil` ships with macOS):
+**Icon asset pipeline** — `assets/brand/gashuu-silver-dark.svg` is the shared source (see [ADR-0017](ADRs/0017-silver-logo.md)). The viewer and packaging use a verbatim copy at `crates/gashuu/ui/assets/app-icon.svg`. When the source changes, refresh the copy and regenerate the adjacent macOS `app-icon.icns`. Commit both files together. Install `rsvg-convert` with `brew install librsvg`. macOS includes `iconutil`.
 
 ```sh
+cp assets/brand/gashuu-silver-dark.svg crates/gashuu/ui/assets/app-icon.svg
+
 # Render each required macOS iconset size straight from the SVG, then compile to .icns.
 # The list is spelled out (not a variable) so it splits under both bash and zsh.
-ICONSET=/tmp/gashuu.iconset; mkdir -p "$ICONSET"
+ICONSET="$(mktemp -d)/gashuu.iconset"
+mkdir "$ICONSET"
 for spec in 16:16x16 32:16x16@2x 32:32x32 64:32x32@2x 128:128x128 256:128x128@2x \
             256:256x256 512:256x256@2x 512:512x512 1024:512x512@2x; do
   px=${spec%%:*}; name=${spec#*:}
   rsvg-convert -w "$px" -h "$px" crates/gashuu/ui/assets/app-icon.svg -o "$ICONSET/icon_${name}.png"
 done
 iconutil -c icns -o crates/gashuu/ui/assets/app-icon.icns "$ICONSET"
+```
+
+To verify the copy and inspect the ten entries in the committed ICNS, run from the repository root and compare the extracted sizes with the loop above.
+
+```sh
+cmp assets/brand/gashuu-silver-dark.svg crates/gashuu/ui/assets/app-icon.svg
+CHECK="$(mktemp -d)/check.iconset"
+iconutil -c iconset -o "$CHECK" crates/gashuu/ui/assets/app-icon.icns
+sips -g pixelWidth -g pixelHeight "$CHECK"/*.png
 ```
 
 Windows (`.ico`) and the AppImage (`.png`) icons are raster too, but those are generated on demand from the SVG during the release build (`magick` / `rsvg-convert`) and never committed — see the release-build notes below.
