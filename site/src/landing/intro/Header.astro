@@ -1,0 +1,76 @@
+---
+import type { NavigationCopy } from '@/content/landing/types.ts';
+import { LOCALES, type Locale } from '@/domain/locale.ts';
+import { NAV_SECTION_IDS } from '@/domain/section.ts';
+import { localePath, REPOSITORY_URL } from '@/domain/site.ts';
+import BrandMark from '@/landing/foundation/BrandMark.astro';
+import { cn } from '@/lib/utils.ts';
+import GitHubMark from './GitHubMark.astro';
+
+interface Props {
+  locale: Locale;
+  copy: NavigationCopy;
+}
+
+const { locale, copy } = Astro.props;
+---
+
+<header class="grid min-h-fib-89 grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)] items-center gap-x-fib-21 border-b border-header-border px-[clamp(21px,2.5cqw,55px)] text-foreground @max-wide:flex @max-wide:min-h-fib-68 @max-wide:flex-wrap @max-wide:justify-between">
+  <a
+    href="#top"
+    class="flex items-center justify-self-start gap-fib-13 font-['Helvetica_Neue',Arial,sans-serif] text-[1.75rem] leading-none font-semibold tracking-[-0.05em] @max-wide:gap-fib-8 @max-wide:text-[1.4375rem]"
+  >
+    <BrandMark class="@max-wide:size-fib-34" />
+    gashuu
+  </a>
+
+  <nav aria-label={copy.navLabel} class="flex flex-wrap justify-center gap-x-fib-55 text-nav font-medium tracking-[0.025em] @max-[1101px]:gap-x-fib-34 @max-wide:hidden">
+    {NAV_SECTION_IDS.map((id) => (
+      <a href={`#${id}`} class="flex min-h-fib-55 items-center hover:text-link-hover">{copy.links[id]}</a>
+    ))}
+  </nav>
+
+  <div class="flex items-center justify-self-end gap-fib-34 @max-wide:ml-auto @max-wide:gap-fib-21 @max-[441px]:gap-fib-13">
+    <div
+      role="group"
+      aria-label={copy.languageLabel}
+      class="flex items-center gap-fib-13 text-[0.8125rem] font-medium tracking-[0.05em] @max-wide:gap-fib-8 @max-[441px]:text-[0.75rem]"
+    >
+      {LOCALES.map((language, index) => (
+        <>
+          {index > 0 && <span aria-hidden="true" class="h-fib-13 w-px rotate-[20deg] bg-muted-foreground" />}
+          <a
+            href={localePath(language)}
+            lang={language}
+            hreflang={language}
+            data-locale-choice={language}
+            aria-label={language === 'ja' ? 'JA 日本語' : 'EN English'}
+            aria-current={language === locale ? 'true' : undefined}
+            class={cn(
+              'relative -mx-[4px] flex min-h-fib-42 items-center px-[4px]',
+              language === locale
+                ? 'font-semibold text-link after:absolute after:inset-x-[4px] after:bottom-[6px] after:h-px after:bg-current'
+                : 'text-muted-foreground hover:text-link-hover',
+            )}
+          >{language.toUpperCase()}</a>
+        </>
+      ))}
+    </div>
+    <a
+      href={REPOSITORY_URL}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={copy.githubLabel}
+      title="GitHub"
+      class="-mx-[10px] grid size-[44px] place-items-center hover:text-link-hover @max-[361px]:-mx-[11px]"
+    >
+      <GitHubMark />
+    </a>
+  </div>
+</header>
+
+<script>
+  import { rememberLocaleChoice } from '../../browser/rememberLocaleChoice.ts';
+
+  rememberLocaleChoice(document, () => window.localStorage);
+</script>
