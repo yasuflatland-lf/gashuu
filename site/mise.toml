@@ -1,11 +1,14 @@
 # Toolchain + task runner for the landing site. Directory-scoped: the repo-root
 # mise.toml stays Rust-only, so Rust CI jobs never pull node. Activates on `cd site`.
+[env]
+ASTRO_TELEMETRY_DISABLED = "1"
+
 [tools]
 node = "26"
 pnpm = "12"
 
 [tasks.dev]
-description = "Vite dev server"
+description = "Astro dev server"
 run = "pnpm dev"
 
 [tasks.preview]
@@ -13,7 +16,7 @@ description = "Preview the production build locally"
 run = "pnpm preview"
 
 [tasks.build]
-description = "Type-check and produce the production build in dist/"
+description = "Produce and verify the production build in dist/"
 run = "pnpm build"
 
 [tasks.lint]
@@ -21,7 +24,7 @@ description = "Biome format + lint check"
 run = "pnpm lint"
 
 [tasks.typecheck]
-description = "TypeScript project type-check"
+description = "Check TypeScript and Astro templates"
 run = "pnpm typecheck"
 
 [tasks.knip]
@@ -34,4 +37,5 @@ run = "pnpm test"
 
 [tasks.check]
 description = "Full PR gate: lint + typecheck + test + knip + build"
-depends = ["lint", "typecheck", "test", "knip", "build"]
+# Astro check, fixture builds and production builds share generated caches.
+run = ["pnpm lint", "pnpm typecheck", "pnpm test", "pnpm knip", "pnpm build"]

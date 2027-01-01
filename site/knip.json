@@ -1,6 +1,5 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": ["src/browser/main.ts", "src/entry-server.tsx", "src/browser/rootRedirect.ts"],
-  "project": ["src/**/*.{ts,tsx}", "build/**/*.ts"],
-  "ignoreDependencies": ["tailwindcss"]
+  "entry": ["src/browser/main.ts", "src/browser/rootRedirect.ts"],
+  "project": ["src/**/*.{ts,tsx,astro,css}", "build/**/*.{ts,tsx}", "*.config.ts"]
 }

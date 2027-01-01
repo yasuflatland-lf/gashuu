@@ -103,9 +103,10 @@ The OPFS reader and importer use synchronous `getSize()` and `close()` methods, 
 as synchronous calls starting in Safari and iPadOS 16.4.
 [WebKit release notes](https://webkit.org/blog/13966/webkit-features-in-safari-16-4/).
 
-In `site/`, `pnpm build` type-checks the site, looks up the latest usable GitHub
-release with an optional `GITHUB_TOKEN`, bundles the browser assets with Vite,
+In [site/](../site/README.md), `pnpm build` runs Astro and verifies the static output.
+Astro looks up the latest usable GitHub release once with an optional `GITHUB_TOKEN`
 and prerenders Japanese at `/gashuu/` and `/gashuu/ja/` and English at `/gashuu/en/`.
+Run `mise run check` there for the full gate, including TypeScript and Astro checks.
 Local builds and pull request CI succeed without release details. The Pages
 workflow publishes these landing pages at `/gashuu/` and the web app at
 `/gashuu/app/` in one deployment. It sets `SITE_REQUIRE_RELEASE=1` for the site

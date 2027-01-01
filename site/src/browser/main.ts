@@ -1,4 +1,3 @@
-import '../styles/landing.css';
 import { setUpDemoVideo } from './demoVideo.ts';
 import { rememberLocaleChoice } from './rememberLocaleChoice.ts';
 

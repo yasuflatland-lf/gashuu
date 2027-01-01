@@ -1,0 +1,18 @@
+---
+import { releaseSnapshot } from '../../build/releaseSnapshot.ts';
+import { COPY } from '@/content/index.ts';
+import type { Locale } from '@/domain/locale.ts';
+import { LandingPage } from '@/ui/LandingPage.tsx';
+import Layout from './Layout.astro';
+
+interface Props {
+  locale: Locale;
+  chooseLanguage?: boolean;
+}
+
+const { chooseLanguage, locale } = Astro.props;
+const release = await releaseSnapshot();
+---
+<Layout chooseLanguage={chooseLanguage} locale={locale} meta={COPY[locale].meta}>
+  <LandingPage locale={locale} release={release} />
+</Layout>
