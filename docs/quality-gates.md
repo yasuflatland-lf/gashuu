@@ -94,8 +94,9 @@ and compare `sha256sum coverage/lcov.info` with the digest in the producer log.
 The `sonar` job imports the shared `coverage/lcov.info`. Only coverage exclusions
 come from `scripts/coverage/scope.py`. Static analysis still includes shell scripts
 and GitHub Actions workflows. The only other exclusion is copy-paste detection
-for `site/src/content/ja.ts` and `site/src/content/en.ts` because the Japanese and
-English landing page copy files share the same structure by design.
+for `site/src/content/ja.ts`, `site/src/content/en.ts`,
+`site/src/content/landing/*.ts` and `site/src/testing/sampleLandingCopy.ts`
+because Japanese and English landing page copy shares the same structure by design.
 
 **Authentication.** CI stores no Sonar or Codecov token. The `sonar`, `codecov` and
 `test-results` jobs authenticate with GitHub OIDC and are the only CI jobs granted
