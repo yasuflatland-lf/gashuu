@@ -1,0 +1,102 @@
+---
+import { DOWNLOADS_COPY } from '@/content/landing/downloads.ts';
+import { formatReleaseDate } from '@/content/releaseDate.ts';
+import type { Locale } from '@/domain/locale.ts';
+import type { Release } from '@/domain/release.ts';
+import { LATEST_RELEASE_URL, sitePath } from '@/domain/site.ts';
+import Action from '@/landing/foundation/Action.astro';
+import { actionClass } from '@/landing/foundation/actions.ts';
+import Container from '@/landing/foundation/Container.astro';
+import SectionHeading from '@/landing/foundation/SectionHeading.astro';
+import { cn } from '@/lib/utils.ts';
+import { downloadPanels } from './downloadModel.ts';
+import LinkIcon from './LinkIcon.astro';
+import PlatformIcon from './PlatformIcon.astro';
+
+interface Props {
+  locale: Locale;
+  release: Release | null;
+}
+
+const { locale, release } = Astro.props;
+const copy = DOWNLOADS_COPY[locale];
+const { browserTrial } = copy;
+const panels = release ? downloadPanels(locale, release) : [];
+const smallLink = 'flex items-center gap-fib-8 text-link underline-offset-4 hover:underline';
+const body = 'text-body tracking-[0.025em] text-subtle';
+const fileAction = actionClass('primary',
+  'gap-fib-21 border border-link bg-link font-medium leading-[1.75] hover:bg-link hover:brightness-110',
+);
+---
+<Container as="section" id="download" class="pt-section">
+  <SectionHeading class="mb-0">{copy.heading}</SectionHeading>
+  {release ? (
+    <>
+      <div class="mt-fib-13 flex flex-wrap items-center justify-center gap-fib-13 text-[0.8125rem] leading-[1.75] tracking-[0.02em] text-subtle @max-wide:gap-fib-8 @max-wide:text-[0.75rem]">
+        <a href={release.detailsUrl} class={smallLink}>
+          {release.tag}
+          <LinkIcon icon="external" small />
+          <span class="sr-only">{copy.releaseDetails}</span>
+        </a>
+        <time datetime={release.publishedOn}>{formatReleaseDate(release.publishedOn, locale)}</time>
+      </div>
+      <div data-platform-selector class="group mx-auto my-group w-full max-w-[720px] text-center">
+        <div role="group" aria-label={copy.platformSelectorLabel} hidden class="flex flex-wrap border-b border-border">
+          {panels.map(({ platform, name, id }, index) => (
+            <button
+              type="button"
+              aria-pressed={index === 0 ? 'true' : 'false'}
+              aria-controls={id}
+              class={cn(
+                '-mb-px flex flex-1 cursor-pointer items-center justify-center gap-fib-13 border-b-2 border-transparent pt-fib-13 pb-fib-21 text-subhead font-medium text-subtle',
+                'hover:text-link aria-pressed:border-link aria-pressed:text-link',
+                '@max-wide:flex-col @max-wide:gap-fib-8 @max-wide:pt-fib-8 @max-wide:pb-fib-13 @max-wide:text-nav',
+              )}
+            >
+              <PlatformIcon platform={platform} />
+              {name}
+            </button>
+          ))}
+        </div>
+        {panels.map(({ id, name, meta, href, action, deb }) => (
+          <div data-panel id={id} role="group" aria-labelledby={`${id}-heading`} class="pt-fib-42 @max-wide:pt-fib-34">
+            <h3 id={`${id}-heading`} class="mb-fib-8 text-subhead font-medium group-data-[enhanced]:sr-only">{name}</h3>
+            <p id={`${id}-meta`} class={cn(body, 'mb-fib-21')}>{meta}</p>
+            <a href={href} class={fileAction} aria-describedby={`${id}-meta`}>
+              {action}
+              <LinkIcon icon="download" />
+            </a>
+            {deb && (
+              <a href={deb.href} class={cn(smallLink, 'mx-auto mt-fib-13 w-fit text-[0.8125rem] leading-[1.75]')}>
+                {deb.label}
+                <LinkIcon icon="download" small />
+              </a>
+            )}
+          </div>
+        ))}
+      </div>
+    </>
+  ) : (
+    <div class="my-group text-center">
+      <Action href={LATEST_RELEASE_URL} class={fileAction}>
+        {copy.latestRelease}
+        <LinkIcon icon="external" />
+      </Action>
+    </div>
+  )}
+  <div class="flex flex-col items-center gap-fib-21 border-t border-border py-group text-center">
+    <div>
+      <h3 class="mb-fib-8 text-subhead font-medium">{browserTrial.heading}</h3>
+      <p class={body}>{browserTrial.body}</p>
+    </div>
+    <Action href={sitePath('app/')} variant="outline" class="gap-fib-8 leading-[1.75]">
+      {browserTrial.action}
+      <LinkIcon icon="external" />
+    </Action>
+  </div>
+</Container>
+
+<script>
+  import { setUpPlatformSelectors } from './platformSelector.ts';
+  setUpPlatformSelectors(document);
+</script>
