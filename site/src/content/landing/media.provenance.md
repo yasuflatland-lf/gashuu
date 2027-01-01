@@ -41,6 +41,9 @@ inputs do not document the exact episode or page selection. Frame comparison mat
 9.4–21.4 s of `site/public/assets/view_demo.mp4`, retimed to 30 fps at the original
 900×634 size. The PNG matches the hero at about 6.5 s.
 
+A credits page visible in the first frames of the recording reads 'Creative Commons Attribution 3.0
+Unported', while this record and issue #999 state CC BY 4.0; the license is to be confirmed.
+
 ## Feature excerpts
 
 The ZIP's `prepare.py` assembles English pages in this order with standalone cover mode.
