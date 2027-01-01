@@ -88,7 +88,7 @@ Paths are relative to `site/`. The last column lists modules under
 | #1003 | `src/landing/features/` and selection controller in `src/browser/` | `features.ts` |
 | #1004 | `src/landing/download/`, formatting and OS selection | `downloads.ts` |
 | #1005 | `src/landing/endmatter/` | `faq.ts`, `credits.ts` |
-| #1006 | Astro route composition, anchor alias, legacy removal and CI/Pages | — |
+| #1006 | Astro route composition, localized page title and description, anchor alias, legacy removal and CI/Pages | `meta.ts` |
 
 ### Migration path
 
@@ -107,8 +107,12 @@ order. Only explicit issue dependencies block parallel work.
 9. **9/11** Add OS selection, downloads and the browser trial.
 10. **10/11** Add FAQ and credits.
 11. **11/11** Compose and publish the new routes, wire the alias and
-    update CI/Pages. Once equivalent coverage is in place, remove legacy `src/ui/`, old copy,
-    `legacyFeatureId` mapping, autoplay `demoVideo`, dead assets and stale tests.
+    update CI/Pages. Move the localized page title and description to
+    `site/src/content/landing/meta.ts` before removing the old copy. Keep
+    using the current `meta` until then. Preserve canonical, Open Graph and
+    Twitter metadata. Once equivalent coverage is in place, remove legacy
+    `src/ui/`, old copy, `legacyFeatureId` mapping, autoplay `demoVideo`,
+    dead assets and stale tests.
 
 ### Prototype-only controls that must disappear
 

@@ -51,6 +51,8 @@ class SonarTests(unittest.TestCase):
             ["sonar.organization=yasuflatland-lf",
              "sonar.projectKey=yasuflatland-lf_gashuu",
              "sonar.rust.lcov.reportPaths=coverage/lcov.info",
-             # The only analysis exclusion is copy-paste detection on the two translation files.
-             "sonar.cpd.exclusions=site/src/content/ja.ts,site/src/content/en.ts"],
+             # The only analysis exclusion is copy-paste detection on the
+             # bilingual landing copy modules and their fixture.
+             "sonar.cpd.exclusions=site/src/content/ja.ts,site/src/content/en.ts,"
+             "site/src/content/landing/*.ts,site/src/testing/sampleLandingCopy.ts"],
         )
