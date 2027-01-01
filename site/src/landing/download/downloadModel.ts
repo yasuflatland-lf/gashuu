@@ -5,6 +5,7 @@ import { DOWNLOAD_COPY } from './downloadCopy.ts';
 
 export function downloadPanels(locale: Locale, release: Release) {
   const copy = DOWNLOAD_COPY[locale];
+  const debSeparator = locale === 'ja' ? '\u3000' : ' \u00b7 ';
   const megabytes = new Intl.NumberFormat(locale, {
     style: 'unit',
     unit: 'megabyte',
@@ -29,7 +30,7 @@ export function downloadPanels(locale: Locale, release: Release) {
       action,
       href: release.downloads[primary],
       meta: architecture + separator + format + size(primary, separator),
-      deb: deb && { href: release.downloads[deb], label: copy.debLink + size(deb, '\u3000') },
+      deb: deb && { href: release.downloads[deb], label: copy.debLink + size(deb, debSeparator) },
     };
   });
 }

@@ -40,7 +40,7 @@ const fileAction = actionClass('primary',
         </a>
         <time datetime={release.publishedOn}>{formatReleaseDate(release.publishedOn, locale)}</time>
       </div>
-      <div data-platform-selector class="group mx-auto my-block w-full max-w-[720px] text-center">
+      <div data-platform-selector class="group mx-auto my-group w-full max-w-[720px] text-center">
         <div role="group" aria-label={copy.platformSelectorLabel} hidden class="flex flex-wrap border-b border-border">
           {panels.map(({ platform, name, id }, index) => (
             <button
@@ -77,14 +77,14 @@ const fileAction = actionClass('primary',
       </div>
     </>
   ) : (
-    <div class="my-block text-center">
+    <div class="my-group text-center">
       <Action href={LATEST_RELEASE_URL} class={fileAction}>
         {copy.latestRelease}
         <LinkIcon icon="external" />
       </Action>
     </div>
   )}
-  <div class="flex flex-col items-center gap-fib-21 border-t border-border py-block text-center">
+  <div class="flex flex-col items-center gap-fib-21 border-t border-border py-group text-center">
     <div>
       <h3 class="mb-fib-8 text-subhead font-medium">{browserTrial.heading}</h3>
       <p class={body}>{browserTrial.body}</p>

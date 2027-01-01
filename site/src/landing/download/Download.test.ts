@@ -4,6 +4,7 @@ import { LATEST_RELEASE_URL } from '@/domain/site.ts';
 import { renderAstro } from '@/testing/renderAstro.ts';
 import { sampleDownloadsCopy } from '@/testing/sampleLandingCopy.ts';
 import { sampleRelease } from '@/testing/sampleRelease.ts';
+import { buildTailwindCss } from '../../../build/buildTailwindCss.ts';
 import Download from './Download.astro';
 
 const release = {
@@ -21,6 +22,39 @@ function content(html: string) {
     .replaceAll('&amp;', '&')
     .trim();
 }
+
+test('generates theme rules for every spacing utility rendered by Download in both locales', async () => {
+  const spacing = new Set<string>();
+  for (const locale of LOCALES) {
+    for (const snapshot of [release, null]) {
+      const html = await renderAstro(Download, { props: { locale, release: snapshot } });
+      for (const [, classes] of html.matchAll(/\sclass="([^"]*)"/g)) {
+        for (const token of classes.split(/\s+/)) {
+          if (/(^|:)!?-?(?:[pm][xytrblse]?|gap)-/.test(token)) spacing.add(token);
+        }
+      }
+    }
+  }
+
+  expect(spacing.size).toBeGreaterThan(0);
+  const css = await buildTailwindCss('src/landing/foundation/theme.css', {
+    'src/landing/download/Download.astro': [...spacing].join(' '),
+  });
+  const selectors = new Set(
+    [...css.matchAll(/\.((?:\\.|[\w-])+)(?=[\s,{:])/g)].map(([, name]) =>
+      name.replace(/\\(.)/g, '$1'),
+    ),
+  );
+  const missing = [...spacing].filter((token) => !selectors.has(token));
+  expect(missing, 'Download spacing utilities without CSS rules').toEqual([]);
+});
+
+test('renders the platform selector hook and its module script', async () => {
+  const html = await renderAstro(Download, { props: { locale: 'en', release } });
+  expect(html).toMatch(/<div\b[^>]*\sdata-platform-selector(?=[\s=>])/);
+  const script = html.match(/<script\b[^>]*\bsrc="[^"]*Download\.astro\?[^"]*"[^>]*>/)?.[0];
+  expect(script ?? '').toContain('type="module"');
+});
 
 test.each(LOCALES)(
   'renders localized release and accessible static downloads in %s',
@@ -86,7 +120,11 @@ test.each(LOCALES)(
         expect(link).not.toContain(conflict);
       }
     }
-    expect(content(anchors[4])).toBe(`${copy.debLink}\u300011.5\u00a0MB`);
+    expect(content(anchors[4])).toBe(
+      locale === 'ja'
+        ? 'Debian・Ubuntu 用 .deb\u300011.5\u00a0MB'
+        : '.deb for Debian / Ubuntu \u00b7 11.5\u00a0MB',
+    );
     expect(anchors[5]).not.toContain('target=');
     for (const text of Object.values(copy.browserTrial)) expect(content(html)).toContain(text);
   },
