@@ -37,3 +37,9 @@ const release = await releaseSnapshot();
     <Footer locale={locale} release={release} />
   </PageShell>
 </Layout>
+
+<script>
+  import { realignAnchor } from '@/browser/realignAnchor.ts';
+
+  realignAnchor(window);
+</script>

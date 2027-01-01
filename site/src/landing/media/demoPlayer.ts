@@ -47,6 +47,7 @@ export function setUpDemoPlayer(host: HTMLElement): DemoPlayerController {
   const label = action.textContent;
   const hidden = () => host.closest('[hidden]') !== null;
   let state: 'idle' | 'loading' | 'video' | 'error' = 'idle';
+  let spaceIntent: 'play' | 'pause' | undefined;
   let generation = 0;
   let destroyed = false;
   let onscreen = true;
@@ -70,6 +71,7 @@ export function setUpDemoPlayer(host: HTMLElement): DemoPlayerController {
 
   const stop = (next: 'idle' | 'error') => {
     if (doc.fullscreenElement === video) void doc.exitFullscreen?.().catch(() => {});
+    spaceIntent = undefined;
     generation++;
     if (active.get(doc) === yieldPlayback) active.delete(doc);
     video.pause();
@@ -160,11 +162,23 @@ export function setUpDemoPlayer(host: HTMLElement): DemoPlayerController {
     if (event.key === 'Tab') tabbedIntoControls = true;
     if (event.key !== ' ' || tabbedIntoControls || state !== 'video') return;
     event.preventDefault();
-    if (event.repeat) return;
-    if (video.paused) void video.play().catch(() => {});
-    else video.pause();
+    if (!event.repeat) spaceIntent = video.paused ? 'play' : 'pause';
+  };
+  const onKeyUp = (event: KeyboardEvent) => {
+    if (event.key !== ' ' || !spaceIntent) return;
+    event.preventDefault();
+    const intent = spaceIntent;
+    spaceIntent = undefined;
+    const token = generation;
+    // Chrome toggles on keyup even when prevented. Apply the intended state afterward.
+    setTimeout(() => {
+      if (generation !== token || state !== 'video') return;
+      if (intent === 'play') void video.play().catch(() => {});
+      else video.pause();
+    }, 0);
   };
   const onFocusOut = () => {
+    spaceIntent = undefined;
     tabbedIntoControls = false;
   };
 
@@ -188,6 +202,7 @@ export function setUpDemoPlayer(host: HTMLElement): DemoPlayerController {
   retry.addEventListener('click', start, options);
   video.addEventListener('play', onPlay, options);
   video.addEventListener('keydown', onKeyDown, options);
+  video.addEventListener('keyup', onKeyUp, options);
   video.addEventListener('focusout', onFocusOut, options);
   video.addEventListener('error', onError, options);
   video.addEventListener('ended', reset, options);
