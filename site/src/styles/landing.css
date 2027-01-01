@@ -1,4 +1,8 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
+@source "../**/*.{astro,tsx}";
+@source not "../**/*.test.tsx";
+@source not "../testing";
+@source not "../landing";
 
 @theme {
   --color-cream: #fffef2;

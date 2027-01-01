@@ -1,0 +1,17 @@
+---
+import type { HTMLAttributes } from 'astro/types';
+import { actionClass } from './actions.ts';
+
+type Props = {
+  variant?: Parameters<typeof actionClass>[0];
+  class?: string;
+} & ((HTMLAttributes<'a'> & { href: string }) | (HTMLAttributes<'button'> & { href?: never }));
+
+const { variant, class: className, ...attrs } = Astro.props;
+const classes = actionClass(variant, className);
+---
+{attrs.href !== undefined ? (
+  <a {...attrs} class={classes}><slot /></a>
+) : (
+  <button type="button" {...attrs} class={classes}><slot /></button>
+)}

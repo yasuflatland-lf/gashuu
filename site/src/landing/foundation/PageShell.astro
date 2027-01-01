@@ -1,0 +1,14 @@
+---
+import { SECTION_IDS } from '@/domain/section.ts';
+import { cn } from '@/lib/utils.ts';
+import Sheen from './Sheen.astro';
+import './theme.css';
+
+interface Props {
+  class?: string;
+}
+---
+<div id={SECTION_IDS[0]} class={cn('midnight', Astro.props.class)}>
+  <Sheen />
+  <slot />
+</div>
