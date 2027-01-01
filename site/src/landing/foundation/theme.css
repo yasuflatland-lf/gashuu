@@ -1,0 +1,200 @@
+@import "tailwindcss" source(none);
+@source "../";
+@source "../../browser/";
+@source "../../pages/";
+@source "../../layouts/";
+@source not "../../**/*.test.{ts,tsx}";
+
+@theme {
+  --color-background: #181f2c;
+  --color-foreground: #f2f6ff;
+  --color-muted-foreground: #acbdd4;
+  --color-brand: #5b8cff;
+  --color-primary: #94bbff;
+  --color-primary-hover: #b2ceff;
+  --color-primary-foreground: #0a1528;
+  --color-link: #95baff;
+  --color-link-hover: #b5d0ff;
+  --color-copy: #c0cee2;
+  --color-subtle: #b6c7df;
+  --color-footer-foreground: #dbe6f5;
+  --color-border: #a7c5ed33;
+  --color-header-border: #acbdd424;
+  --color-underline: #aecbfb66;
+  --color-media-outline: #b1ccf12e;
+  --color-key: #cadaf2;
+  --color-key-surface: #bedaff0d;
+  --color-ring: var(--color-brand);
+  --shadow-media: 0 21px 55px -13px #0408119e, 0 0 89px #5b8cff0a;
+  --shadow-plate: 0 13px 34px #060a133d;
+  --radius-action: 4px;
+  --container-wide: 901px;
+
+  --spacing-fib-5: 5px;
+  --spacing-fib-8: 8px;
+  --spacing-fib-13: 13px;
+  --spacing-fib-21: 21px;
+  --spacing-fib-26: 26px;
+  --spacing-fib-34: 34px;
+  --spacing-fib-42: 42px;
+  --spacing-fib-55: 55px;
+  --spacing-fib-68: 68px;
+  --spacing-fib-89: 89px;
+  --spacing-fib-110: 110px;
+
+  --font-sans:
+    Inter, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", system-ui, sans-serif;
+  --text-display: 3.4375rem;
+  --text-display--line-height: 1.3;
+  --text-subhead: 1.3125rem;
+  --text-subhead--line-height: 1.5;
+  --text-body: 1rem;
+  --text-body--line-height: 1.75;
+  --text-note: 0.875rem;
+  --text-note--line-height: 1.75;
+  --text-nav: 1rem;
+  --text-nav--line-height: 1.5;
+}
+
+@theme inline {
+  --spacing-section: var(--section-space);
+  --spacing-group: var(--group-space);
+  --spacing-label: var(--label-space);
+  --text-heading: var(--heading-size);
+  --text-heading--line-height: 1.5;
+}
+
+@custom-variant compact (@container (max-width: 900px));
+
+@utility rail {
+  margin-inline: auto;
+  width: min(87.64%, 1188px);
+
+  @variant compact {
+    width: min(calc(100% - 42px), 650px);
+  }
+}
+
+@layer base {
+  html:has(.midnight) {
+    background-color: var(--color-background);
+    color-scheme: dark;
+  }
+
+  .midnight {
+    --section-space: 110px;
+    --group-space: 68px;
+    --label-space: 26px;
+    --heading-size: 2.125rem;
+    --sheen-undertone-0: #89aeeb;
+    --sheen-undertone-1: #779ffc;
+    --sheen-undertone-2: #91b5ff;
+    --sheen-undertone-3: #77a6ea;
+    --sheen-undertone-4: #98baff;
+    --sheen-undertone-5: #7295ea;
+    --sheen-undertone-6: #87baff;
+    --sheen-undertone-7: #8caff3;
+    --sheen-glint-0: #c7dcff;
+    --sheen-glint-1: #cbe1ff;
+    --sheen-glint-2: #90b4fe;
+    --sheen-glint-3: #bad8ff;
+    --sheen-glint-4: #9dbffa;
+    --sheen-glint-5: #b2ccff;
+    --sheen-glint-6: #a7c1ff;
+    --sheen-glint-7: #cae3ff;
+    --sheen-glint-8: #a6c4fa;
+    --sheen-glint-9: #abcaff;
+
+    position: relative;
+    isolation: isolate;
+    container-type: inline-size;
+    min-height: 100svh;
+    background-color: var(--color-background);
+    background-image:
+      radial-gradient(ellipse 57% 12% at 8% 6%, #82afff18, transparent),
+      radial-gradient(ellipse 49% 15% at 96% 15%, #639fff1d, transparent),
+      radial-gradient(ellipse 68% 15% at 44% 22%, #447dff10, transparent),
+      radial-gradient(ellipse 57% 13% at 4% 40%, #79a5f81c, transparent),
+      radial-gradient(ellipse 49% 14% at 103% 52%, #9bbdf516, transparent),
+      radial-gradient(ellipse 67% 13% at 38% 62%, #659bff13, transparent),
+      radial-gradient(ellipse 44% 14% at -4% 73%, #679def19, transparent),
+      radial-gradient(ellipse 58% 15% at 97% 85%, #719ff818, transparent),
+      radial-gradient(ellipse 63% 13% at 18% 103%, #9bbff51c, transparent);
+    color: var(--color-foreground);
+    color-scheme: dark;
+    font-family: var(--font-sans);
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* Prevent transition-colors from fading the ring in from the text color. */
+  .midnight * {
+    outline-color: var(--color-ring);
+  }
+
+  .midnight :focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 4px;
+  }
+
+  .midnight > .sheen {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: -1;
+    pointer-events: none;
+    opacity: 0.96;
+  }
+
+  .sheen > g:first-of-type {
+    filter: blur(34px);
+    opacity: 0.72;
+  }
+
+  .sheen > g:last-of-type {
+    filter: blur(13px);
+    opacity: 0.28;
+  }
+
+  @container (max-width: 900px) {
+    .midnight > * {
+      --section-space: 68px;
+      --group-space: 42px;
+      --label-space: 21px;
+      --heading-size: 1.625rem;
+    }
+
+    .midnight > .sheen {
+      opacity: 0.8;
+    }
+
+    .sheen > g:first-of-type {
+      filter: blur(17px);
+    }
+
+    .sheen > g:last-of-type {
+      filter: blur(8px);
+    }
+  }
+
+  @media (forced-colors: active) {
+    .midnight > .sheen {
+      display: none;
+    }
+  }
+}
+
+/* Keep the user preference above layered utilities. */
+@media (prefers-reduced-motion: reduce) {
+  .midnight,
+  .midnight *,
+  .midnight *::before,
+  .midnight *::after {
+    animation: none;
+    transition: none;
+    scroll-behavior: auto;
+  }
+}
