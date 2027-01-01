@@ -424,15 +424,13 @@ jobs:
         uses: ./.github/actions/build-dav1d-windows
         with:
           version: ${{ env.DAV1D_VERSION }}
-      # ImageMagick (magick) is preinstalled on the windows-latest runner image
-      # and rasterizes SVG via its bundled RSVG/MSVG delegate. Generate the .ico
-      # from the committed SVG so build.rs (winresource) embeds it into gashuu.exe.
-      # The .ico is a build artifact, not committed. -density oversamples the
-      # 256-unit viewBox before auto-resize downsamples to the icon sizes.
+      # Generate the untracked ICO for build.rs with the runner's ImageMagick.
+      # At density 1024, Silver's ~96-unit viewBox renders at ~1024 px before
+      # downsampling. MSVG can stripe the gradients, so prefer librsvg for previews.
       - name: Generate app-icon.ico from app-icon.svg
         shell: pwsh
         run: |
-          magick -background none -density 384 crates/gashuu/ui/assets/app-icon.svg `
+          magick -background none -density 1024 crates/gashuu/ui/assets/app-icon.svg `
             -define icon:auto-resize="256,128,64,48,32,16" `
             crates/gashuu/ui/assets/app-icon.ico
       - name: Build release binary (build.rs embeds the .ico)
