@@ -15,15 +15,12 @@ interface Props {
 }
 
 const { locale, copy } = Astro.props;
-// The block spacing token makes Tailwind's inline-block utility set inline-size too.
-const phraseClass = locale === 'ja'
-  ? '[display:inline-block] @max-[541px]:block'
-  : undefined;
+const phraseClass = locale === 'ja' ? 'inline-block @max-[541px]:block' : undefined;
 ---
 
 <Container
   as="section"
-  class="flex flex-col items-center gap-block pt-[clamp(68px,5.65cqw,89px)] pb-section text-center @max-wide:pt-block"
+  class="flex flex-col items-center gap-group pt-[clamp(68px,5.65cqw,89px)] pb-section text-center @max-wide:pt-group"
 >
   <div class="w-full">
     <h1 class={cn(

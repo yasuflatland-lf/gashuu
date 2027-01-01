@@ -2,18 +2,36 @@ import { expect, it } from 'vitest';
 import { HERO_COPY } from '@/content/landing/hero.ts';
 import { LOCALES } from '@/domain/locale.ts';
 import { renderAstro } from '@/testing/renderAstro.ts';
+import { buildTailwindCss } from '../../../build/buildTailwindCss.ts';
 import { PLAYER_COPY } from '../media/playerCopy.ts';
 import Hero from './Hero.astro';
 
+it('generates theme rules for every spacing utility rendered by Hero in both locales', async () => {
+  const spacing = new Set<string>();
+  for (const locale of LOCALES) {
+    const html = await renderAstro(Hero, { props: { locale, copy: HERO_COPY[locale] } });
+    for (const [, classes] of html.matchAll(/\sclass="([^"]*)"/g)) {
+      for (const token of classes.split(/\s+/)) {
+        if (/(^|:)!?-?(?:[pm][xytrblse]?|gap)-/.test(token)) spacing.add(token);
+      }
+    }
+  }
+
+  expect(spacing.size).toBeGreaterThan(0);
+  const css = await buildTailwindCss('src/landing/foundation/theme.css', {
+    'src/landing/intro/Hero.astro': [...spacing].join(' '),
+  });
+  const selectors = new Set(
+    [...css.matchAll(/\.((?:\\.|[\w-])+)(?=[\s,{:])/g)].map(([, name]) =>
+      name.replace(/\\(.)/g, '$1'),
+    ),
+  );
+  const missing = [...spacing].filter((token) => !selectors.has(token));
+  expect(missing, 'Hero spacing utilities without CSS rules').toEqual([]);
+});
+
 for (const locale of LOCALES) {
   const copy = HERO_COPY[locale];
-
-  it(`avoids the conflicting inline-block utility in ${locale}`, async () => {
-    const html = await renderAstro(Hero, { props: { locale, copy } });
-    // The bare inline-block utility collides with the block spacing token.
-    const classes = [...html.matchAll(/\sclass="([^"]*)"/g)].flatMap((m) => m[1].split(/\s+/));
-    expect(classes).not.toContain('inline-block');
-  });
 
   it(`only stacks Japanese lead phrases at 540px and below in ${locale}`, async () => {
     const html = await renderAstro(Hero, { props: { locale, copy } });
@@ -24,7 +42,7 @@ for (const locale of LOCALES) {
       const classes = tag.match(/\sclass="([^"]*)"/)?.[1].split(/\s+/) ?? [];
       if (locale === 'ja') {
         expect(classes).not.toContain('whitespace-nowrap');
-        expect(classes).toContain('[display:inline-block]');
+        expect(classes).toContain('inline-block');
         expect(classes).toContain('@max-[541px]:block');
       } else {
         for (const token of classes) {
