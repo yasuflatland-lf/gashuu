@@ -1,6 +1,9 @@
 <div align="center">
 
-<img src="crates/gashuu/ui/assets/app-icon.svg" alt="gashuu app icon" width="72" height="72" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/gashuu-silver-dark.svg">
+  <img src="assets/brand/gashuu-silver-light.svg" alt="gashuu app icon" width="72" height="72" />
+</picture>
 
 # gashuu
 
