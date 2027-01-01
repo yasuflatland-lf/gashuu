@@ -15,6 +15,10 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true }));
 it('accepts a static site', () => expect(() => verifyOutput(dir)).not.toThrow());
+it('accepts GitHub URLs with a lowercase users path', () => {
+  writeFileSync(join(dir, 'extra.js'), 'https://github.com/users/example');
+  expect(() => verifyOutput(dir)).not.toThrow();
+});
 it('requires all routes', () => {
   rmSync(join(dir, 'ja/index.html'));
   expect(() => verifyOutput(dir)).toThrow();

@@ -39,7 +39,8 @@ export function verifyOutput(dir: string, token?: string) {
     }
     if (
       data.includes(SITE_BASE + SITE_BASE.slice(1)) ||
-      /<astro-island|data:video\/|\.superpowers|\/Users\/|file:\/\//i.test(data)
+      data.includes('/Users/') ||
+      /<astro-island|data:video\/|\.superpowers|file:\/\//i.test(data)
     ) {
       throw new Error(`Unexpected site markup in ${file.name}`);
     }

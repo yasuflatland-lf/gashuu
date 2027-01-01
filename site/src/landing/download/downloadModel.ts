@@ -1,10 +1,10 @@
+import { DOWNLOADS_COPY } from '@/content/landing/downloads.ts';
 import type { Locale } from '@/domain/locale.ts';
 import { PLATFORM_DOWNLOADS, PLATFORMS } from '@/domain/platform.ts';
 import type { DownloadKind, Release } from '@/domain/release.ts';
-import { DOWNLOAD_COPY } from './downloadCopy.ts';
 
 export function downloadPanels(locale: Locale, release: Release) {
-  const copy = DOWNLOAD_COPY[locale];
+  const copy = DOWNLOADS_COPY[locale];
   const debSeparator = locale === 'ja' ? '\u3000' : ' \u00b7 ';
   const megabytes = new Intl.NumberFormat(locale, {
     style: 'unit',

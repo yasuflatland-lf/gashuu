@@ -1,6 +1,6 @@
-import type { DownloadsCopy, Localized } from '@/content/landing/types.ts';
+import type { DownloadsCopy, Localized } from './types.ts';
 
-export const DOWNLOAD_COPY: Localized<DownloadsCopy> = {
+export const DOWNLOADS_COPY: Localized<DownloadsCopy> = {
   ja: {
     heading: 'ダウンロード',
     releaseDetails: 'リリースの詳細',

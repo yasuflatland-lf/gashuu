@@ -1,10 +1,10 @@
 import { expect, test } from 'vitest';
 import { LOCALES } from '@/domain/locale.ts';
 import { LATEST_RELEASE_URL } from '@/domain/site.ts';
+import { checkSpacingRules } from '@/testing/checkSpacingRules.ts';
 import { renderAstro } from '@/testing/renderAstro.ts';
 import { sampleDownloadsCopy } from '@/testing/sampleLandingCopy.ts';
 import { sampleRelease } from '@/testing/sampleRelease.ts';
-import { buildTailwindCss } from '../../../build/buildTailwindCss.ts';
 import Download from './Download.astro';
 
 const release = {
@@ -24,28 +24,18 @@ function content(html: string) {
 }
 
 test('generates theme rules for every spacing utility rendered by Download in both locales', async () => {
-  const spacing = new Set<string>();
+  const rendered: string[] = [];
   for (const locale of LOCALES) {
     for (const snapshot of [release, null]) {
-      const html = await renderAstro(Download, { props: { locale, release: snapshot } });
-      for (const [, classes] of html.matchAll(/\sclass="([^"]*)"/g)) {
-        for (const token of classes.split(/\s+/)) {
-          if (/(^|:)!?-?(?:[pm][xytrblse]?|gap)-/.test(token)) spacing.add(token);
-        }
-      }
+      rendered.push(await renderAstro(Download, { props: { locale, release: snapshot } }));
     }
   }
 
-  expect(spacing.size).toBeGreaterThan(0);
-  const css = await buildTailwindCss('src/landing/foundation/theme.css', {
-    'src/landing/download/Download.astro': [...spacing].join(' '),
-  });
-  const selectors = new Set(
-    [...css.matchAll(/\.((?:\\.|[\w-])+)(?=[\s,{:])/g)].map(([, name]) =>
-      name.replace(/\\(.)/g, '$1'),
-    ),
+  const { spacing, missing } = await checkSpacingRules(
+    'src/landing/download/Download.astro',
+    rendered.join(' '),
   );
-  const missing = [...spacing].filter((token) => !selectors.has(token));
+  expect(spacing.size).toBeGreaterThan(0);
   expect(missing, 'Download spacing utilities without CSS rules').toEqual([]);
 });
 
@@ -89,6 +79,10 @@ test.each(LOCALES)(
       const label = copy.platforms[platform];
       const button = buttons[index];
       expect(button).toContain('flex-1');
+      for (const utility of ['flex-col', 'pt-fib-8', 'pb-fib-13']) {
+        expect(button).toContain(`@max-[536px]:${utility}`);
+        expect(button).not.toContain(`@max-wide:${utility}`);
+      }
       expect(button).toContain('type="button"');
       expect(button).toContain(`aria-pressed="${index === 0}"`);
       expect(content(button)).toBe(label.name);

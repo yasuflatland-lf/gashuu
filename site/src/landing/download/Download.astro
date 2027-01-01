@@ -1,4 +1,5 @@
 ---
+import { DOWNLOADS_COPY } from '@/content/landing/downloads.ts';
 import { formatReleaseDate } from '@/content/releaseDate.ts';
 import type { Locale } from '@/domain/locale.ts';
 import type { Release } from '@/domain/release.ts';
@@ -8,7 +9,6 @@ import { actionClass } from '@/landing/foundation/actions.ts';
 import Container from '@/landing/foundation/Container.astro';
 import SectionHeading from '@/landing/foundation/SectionHeading.astro';
 import { cn } from '@/lib/utils.ts';
-import { DOWNLOAD_COPY } from './downloadCopy.ts';
 import { downloadPanels } from './downloadModel.ts';
 import LinkIcon from './LinkIcon.astro';
 import PlatformIcon from './PlatformIcon.astro';
@@ -19,7 +19,7 @@ interface Props {
 }
 
 const { locale, release } = Astro.props;
-const copy = DOWNLOAD_COPY[locale];
+const copy = DOWNLOADS_COPY[locale];
 const { browserTrial } = copy;
 const panels = release ? downloadPanels(locale, release) : [];
 const smallLink = 'flex items-center gap-fib-8 text-link underline-offset-4 hover:underline';
@@ -50,7 +50,8 @@ const fileAction = actionClass('primary',
               class={cn(
                 '-mb-px flex flex-1 cursor-pointer items-center justify-center gap-fib-13 border-b-2 border-transparent pt-fib-13 pb-fib-21 text-subhead font-medium text-subtle',
                 'hover:text-link aria-pressed:border-link aria-pressed:text-link',
-                '@max-wide:flex-col @max-wide:gap-fib-8 @max-wide:pt-fib-8 @max-wide:pb-fib-13 @max-wide:text-nav',
+                '@max-wide:gap-fib-8 @max-wide:text-nav',
+                '@max-[536px]:flex-col @max-[536px]:pt-fib-8 @max-[536px]:pb-fib-13',
               )}
             >
               <PlatformIcon platform={platform} />
