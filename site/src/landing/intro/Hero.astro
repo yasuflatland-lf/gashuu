@@ -1,0 +1,71 @@
+---
+import { DEMO_MEDIA } from '@/content/landing/media.ts';
+import type { HeroCopy } from '@/content/landing/types.ts';
+import type { Locale } from '@/domain/locale.ts';
+import { sitePath } from '@/domain/site.ts';
+import Action from '@/landing/foundation/Action.astro';
+import Container from '@/landing/foundation/Container.astro';
+import { cn } from '@/lib/utils.ts';
+import DemoPlayer from '../media/DemoPlayer.astro';
+import { PLAYER_COPY } from '../media/playerCopy.ts';
+
+interface Props {
+  locale: Locale;
+  copy: HeroCopy;
+}
+
+const { locale, copy } = Astro.props;
+const phraseClass = locale === 'ja' ? 'inline-block @max-[541px]:block' : undefined;
+---
+
+<Container
+  as="section"
+  class="flex flex-col items-center gap-group pt-[clamp(68px,5.65cqw,89px)] pb-section text-center @max-wide:pt-group"
+>
+  <div class="w-full">
+    <h1 class={cn(
+      'mx-auto mb-label text-display font-[550] text-balance text-foreground [font-feature-settings:"palt"]',
+      '@max-[1101px]:text-[length:min(3.4375rem,5cqw)]',
+      locale === 'ja'
+        ? 'tracking-[-0.02em] @max-wide:text-[2.125rem] @max-[541px]:text-[length:min(2.125rem,8.05cqw)] @max-[541px]:tracking-[-0.035em]'
+        : 'tracking-[-0.043em] @max-wide:text-[length:clamp(1.75rem,8.7cqw,2.625rem)] @max-[541px]:max-w-[13em]',
+    )}>{copy.heading}</h1>
+    <p class={cn(
+      'mx-auto max-w-[58em] text-body text-balance text-copy @max-wide:max-w-[36em]',
+      locale === 'ja' && 'tracking-[0.025em] [line-break:strict] [word-break:auto-phrase]',
+    )}>{copy.lead.map((phrase) => (
+      <span class={phraseClass}>{phrase}</span>
+    ))}</p>
+
+    <div class="mt-fib-42 flex flex-wrap items-center justify-center gap-fib-34 @max-wide:mt-fib-34 @max-wide:gap-fib-21 @max-[381px]:gap-fib-13 @max-[356px]:flex-col @max-[356px]:gap-fib-8">
+      <Action
+        href="#download"
+        class="@max-wide:min-h-[47px] @max-wide:px-fib-13 @max-wide:text-note @max-wide:leading-normal @max-[381px]:gap-fib-5 @max-[356px]:min-h-[44px]"
+      >
+        {copy.downloadAction}
+        <svg aria-hidden="true" focusable="false" class="size-[1.24em] shrink-0" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55">
+          <path d="M10 2v12m-5-5 5 5 5-5M3 17h14" />
+        </svg>
+      </Action>
+      <Action
+        variant="underline"
+        href={sitePath('app/')}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="@max-[1121px]:gap-fib-8 @max-wide:text-note @max-wide:leading-normal @max-[441px]:gap-fib-5 @max-[356px]:min-h-[44px]"
+      >
+        {copy.browserAction}
+        <svg aria-hidden="true" focusable="false" class="size-[1.24em] shrink-0 text-link" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55">
+          <path d="M4 16 16 4M5 4h11v11" />
+        </svg>
+      </Action>
+    </div>
+    <p class="mt-fib-21 text-note tracking-[0.035em] text-muted-foreground @max-wide:mt-fib-13">
+      macOS <span class="mx-fib-13">/</span> Windows <span class="mx-fib-13">/</span> Linux
+    </p>
+  </div>
+
+  <figure class="w-[min(100%,61.8034cqw,900px)] @max-[1051px]:w-[min(100%,760px)] @max-wide:w-full">
+    <DemoPlayer media={DEMO_MEDIA.hero} copy={copy.demo} playerCopy={PLAYER_COPY[locale]} presentation="hero" />
+  </figure>
+</Container>

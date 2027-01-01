@@ -45,7 +45,7 @@ it('provides a rail and an overridable section heading', async () => {
   expect(heading).toMatch(/<h2 .*id="title".*Read more/);
   expect(heading).toContain('text-heading');
   expect(heading).toContain('mb-0');
-  expect(heading).not.toContain('mb-block');
+  expect(heading).not.toContain('mb-group');
 });
 
 it('uses the base-aware decorative Silver mark', async () => {
