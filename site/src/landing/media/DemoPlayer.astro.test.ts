@@ -19,7 +19,15 @@ for (const locale of ['ja', 'en'] as const) {
       const html = await renderAstro(DemoPlayer, {
         props: { media, presentation, copy, playerCopy },
       });
-      expect(html).not.toMatch(/gashuu\/gashuu|data-demo-video|<source|autoplay/i);
+      expect(html).not.toMatch(/data-demo-video|<source|autoplay/i);
+      // Astro's dev script src includes the absolute checkout path.
+      const tags = html.match(/<(?!script\b)[a-z][^>]*>/gi) ?? [];
+      const urlAttrs = /\s(?:src|href|poster|data-mp4|data-webm)="([^"]*)"/gi;
+      for (const tag of tags) {
+        for (const [, url] of tag.matchAll(urlAttrs)) {
+          expect(url).not.toMatch(/gashuu\/gashuu/i);
+        }
+      }
       expect(html).toContain(`data-presentation="${presentation}"`);
       expect(html).toContain(`aspect-ratio: ${media.width} / ${media.height}`);
       for (const hook of ['player', 'play', 'action', 'error', 'retry', 'fallback']) {
