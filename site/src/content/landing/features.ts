@@ -1,4 +1,4 @@
-import type { FeaturesCopy, Localized } from '../../content/landing/types.ts';
+import type { FeaturesCopy, Localized } from './types.ts';
 
 export const FEATURES_COPY: Localized<FeaturesCopy> = {
   ja: {
