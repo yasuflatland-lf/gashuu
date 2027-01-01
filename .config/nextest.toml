@@ -5,7 +5,7 @@ failure-output = "immediate"
 failure-output = "immediate-final"
 fail-fast = false
 
-# JUnit XML for Codecov Test Analytics (codecov/test-results-action in ci.yml).
+# JUnit XML for Codecov Test Analytics (the test-results job in ci.yml).
 # Written to target/**/nextest/ci/junit.xml.
 [profile.ci.junit]
 path = "junit.xml"
