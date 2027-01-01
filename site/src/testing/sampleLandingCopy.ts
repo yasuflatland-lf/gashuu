@@ -64,7 +64,7 @@ export const sampleFeaturesCopy: Localized<FeaturesCopy> = {
       {
         id: 'zoom',
         title: '気になるコマに寄る',
-        body: '見たいところにカーソルを置き、ホイールで最大8倍まで拡大。ドラッグすれば、絵の端までたどれます。',
+        body: 'ピンチ操作か + / − キーで最大8倍まで拡大。ドラッグすれば、絵の端までたどれます。',
         shortcuts: { keys: ['+', '−'], action: '拡大・縮小' },
         demo: {
           label: '森の中の家と窓の光を拡大したコマ',
@@ -99,7 +99,7 @@ export const sampleFeaturesCopy: Localized<FeaturesCopy> = {
       {
         id: 'zoom',
         title: 'Look closer',
-        body: 'Point at a detail and scroll to zoom in up to 8×. Drag to explore the rest of the page.',
+        body: 'Pinch or press + / − to zoom in up to 8×. Drag to explore the rest of the page.',
         shortcuts: { keys: ['+', '−'], action: 'Zoom in and out' },
         demo: {
           label: 'A close-up of a lit window in the forest',

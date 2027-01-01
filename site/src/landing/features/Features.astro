@@ -1,0 +1,84 @@
+---
+import { FEATURES_COPY } from '../../content/landing/features.ts';
+import { DEMO_MEDIA } from '../../content/landing/media.ts';
+import type { Locale } from '../../domain/locale.ts';
+import Container from '../foundation/Container.astro';
+import SectionHeading from '../foundation/SectionHeading.astro';
+import DemoPlayer from '../media/DemoPlayer.astro';
+import { PLAYER_COPY } from '../media/playerCopy.ts';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const { heading, entries } = FEATURES_COPY[locale];
+---
+<Container as="section" id="reading" class="py-section">
+  <SectionHeading id="reading-title">{heading}</SectionHeading>
+  <div
+    data-features
+    class="grid grid-cols-[minmax(0,1.618034fr)_minmax(0,1fr)] items-center gap-group
+      @max-[1101px]:gap-fib-34 @max-wide:grid-cols-1 @max-wide:gap-group"
+  >
+    <div class="flex flex-col gap-fib-21">
+      {entries.map(({ id, demo }) => (
+        <div id={`feature-${id}-media`} data-feature-media={id}>
+          <DemoPlayer
+            media={DEMO_MEDIA[id]}
+            copy={demo}
+            playerCopy={PLAYER_COPY[locale]}
+            presentation="feature"
+          />
+        </div>
+      ))}
+    </div>
+    <ol>
+      {entries.map(({ id, title, body, shortcuts }, index) => (
+        <li class="border-t border-border last:border-b has-[button[aria-expanded=true]]:border-t-brand">
+          <h3>
+            <button
+              type="button"
+              data-feature-trigger={id}
+              aria-expanded="true"
+              aria-disabled="true"
+              aria-controls={`feature-${id}-text feature-${id}-media`}
+              class="group grid w-full cursor-pointer grid-cols-[minmax(34px,max-content)_minmax(0,1fr)_21px]
+                items-center gap-fib-8 py-fib-26 text-left text-subhead font-medium text-foreground
+                [&:lang(en)]:tracking-[-0.018em] aria-expanded:cursor-default aria-expanded:text-link
+                hover:text-link-hover @max-[1051px]:grid-cols-[minmax(21px,max-content)_minmax(0,1fr)_18px]
+                @max-wide:py-fib-21"
+            >
+              <span aria-hidden="true" class="text-[0.8125rem] font-normal tracking-[0.05em] text-link tabular-nums">0{index + 1}</span>
+              <span>{title}</span>
+              <svg aria-hidden="true" class="size-fib-21" viewBox="0 0 21 21" stroke="currentColor">
+                <path d="M3.5 10.5h14" />
+                <path class="group-aria-expanded:hidden" d="M10.5 3.5v14" />
+              </svg>
+            </button>
+          </h3>
+          <div id={`feature-${id}-text`} data-feature-text={id}>
+            <p class="pb-fib-21 pl-fib-42 text-balance text-body tracking-[0.025em] text-copy
+              [&:lang(en)]:tracking-normal [&:lang(en)]:leading-[1.7] @max-[1051px]:pl-[29px]">
+              {body}
+            </p>
+            <div class="mb-fib-26 ml-fib-42 flex flex-wrap items-center gap-fib-8 text-note
+              text-muted-foreground @max-[1051px]:ml-[29px]">
+              {shortcuts.keys.map(key => (
+                <kbd class="min-w-fib-26 rounded-action border border-border bg-key-surface px-[9px]
+                  py-[4px] text-center font-[-apple-system,BlinkMacSystemFont,sans-serif] text-[0.75rem]/[1.4] font-medium text-key">{key}</kbd>
+              ))}
+              <span class="flex-1">{shortcuts.action}</span>
+            </div>
+          </div>
+        </li>
+      ))}
+    </ol>
+  </div>
+</Container>
+
+<script>
+  import { setUpFeatureAccordion } from './featureAccordion.ts';
+
+  document.querySelectorAll<HTMLElement>('[data-features]').forEach(setUpFeatureAccordion);
+</script>
