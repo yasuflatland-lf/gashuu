@@ -64,7 +64,9 @@ it('renders the default slot', async () => {
 
 Tailwind runs through its Vite plugin. The shadcn CLI reads `components.json`
 and targets `@/landing/foundation`. Import `PageShell` to load
-`src/landing/foundation/theme.css`. Keep the legacy stylesheet separate.
+`src/landing/foundation/theme.css`. The legacy stylesheet scans Astro and TSX
+files under `src/`, excluding `src/landing/`, `src/testing/` and `*.test.tsx`.
+Keep the two stylesheets on separate pages until cutover.
 See [Midnight](DESIGN.md) for utilities and components. Use `cn` from
 `@/lib/utils` for conditional classes and Tailwind overrides. Register new
 font sizes and spacing names there with `createCn`.

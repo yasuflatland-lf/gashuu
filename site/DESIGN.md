@@ -9,8 +9,9 @@ footer together. Keep one shell per page.
 
 ## Foundation
 
-Import individual files from `@/landing/foundation/`. Tailwind scans
-`src/landing/`, `src/browser/`, `src/pages/` and `src/layouts/`. Use complete
+Import individual files from `@/landing/foundation/`. For Midnight, Tailwind scans
+`src/landing/`, `src/browser/`, `src/pages/` and `src/layouts/`,
+excluding `*.test.ts` and `*.test.tsx` files. Use complete
 utility names and merge overrides with `cn` from `@/lib/utils`.
 
 ```astro

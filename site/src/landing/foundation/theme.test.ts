@@ -1,13 +1,23 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
+import { buildTailwindCss } from '../../../build/buildTailwindCss.ts';
 
 const css = readFileSync(new URL('./theme.css', import.meta.url), 'utf8');
 
-it('scans landing components, browser scripts, pages and layouts for utilities', () => {
-  const sources = [...css.matchAll(/@source "([^"]+)";/g)].map(([, path]) => path);
-  expect(sources).toEqual(
-    expect.arrayContaining(['../', '../../browser/', '../../pages/', '../../layouts/']),
-  );
+it('scans Midnight sources but skips TS and TSX tests in each directory', async () => {
+  const fixtures: Record<string, string> = {
+    'src/landing/foundation/Button.tsx': 'p-1',
+    'src/browser/menu.ts': 'p-2',
+    'src/pages/index.astro': 'p-3',
+    'src/layouts/Layout.astro': 'p-4',
+  };
+  for (const file of Object.keys(fixtures)) {
+    const stem = file.slice(0, file.lastIndexOf('.'));
+    fixtures[`${stem}.test.ts`] = 'p-5';
+    fixtures[`${stem}.test.tsx`] = 'p-6';
+  }
+  const output = await buildTailwindCss('src/landing/foundation/theme.css', fixtures);
+  expect(output.match(/\.p-\d+/g)).toEqual(['.p-1', '.p-2', '.p-3', '.p-4']);
 });
 
 it('sets the ring color before focus in the overridable base layer', () => {

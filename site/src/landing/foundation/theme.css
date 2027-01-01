@@ -3,6 +3,7 @@
 @source "../../browser/";
 @source "../../pages/";
 @source "../../layouts/";
+@source not "../../**/*.test.{ts,tsx}";
 
 @theme {
   --color-background: #181f2c;
