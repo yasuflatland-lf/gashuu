@@ -1,6 +1,6 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { expect, test, vi } from 'vitest';
 import { bundleInlineScript } from './inlineScript.ts';
@@ -10,7 +10,7 @@ test('inline code preserves strings without closing the script element', async (
   try {
     const entry = join(dir, 'entry.js');
     await writeFile(entry, 'record("</ScRiPt></script>")');
-    const script = await bundleInlineScript(entry);
+    const { script } = await bundleInlineScript(entry);
     expect(script).not.toMatch(/<\/script/i);
     const record = vi.fn();
     runInNewContext(script, { record });
@@ -21,7 +21,7 @@ test('inline code preserves strings without closing the script element', async (
 });
 
 test('the root redirect runs as a classic script and replaces only for English', async () => {
-  const script = await bundleInlineScript('src/browser/rootRedirect.ts');
+  const { script } = await bundleInlineScript('src/browser/rootRedirect.ts');
   expect(script).not.toMatch(/\b(import|export)\b/);
 
   function run(languages: string[] | undefined, language: string, saved: string | null = null) {
@@ -45,4 +45,17 @@ test('the root redirect runs as a classic script and replaces only for English',
   expect(run(undefined, 'ja')).toEqual([]);
   expect(run(['ja'], 'ja', 'en')).toEqual(english);
   expect(run(['en'], 'en', 'ja')).toEqual([]);
+});
+
+test('redirect watch files include the entry and direct and transitive imports', async () => {
+  const { watchFiles } = await bundleInlineScript('src/browser/rootRedirect.ts');
+  expect(watchFiles).toEqual(
+    expect.arrayContaining([
+      resolve('src/browser/rootRedirect.ts'),
+      resolve('src/browser/savedLocale.ts'),
+      resolve('src/browser/redirectTarget.ts'),
+      resolve('src/domain/locale.ts'),
+      resolve('src/domain/site.ts'),
+    ]),
+  );
 });

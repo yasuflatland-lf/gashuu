@@ -27,9 +27,8 @@ export default defineConfig({
         },
         async load(id) {
           if (id !== `\0${redirect}`) return;
-          const entry = 'src/browser/rootRedirect.ts';
-          this.addWatchFile(entry);
-          const script = await bundleInlineScript(entry);
+          const { script, watchFiles } = await bundleInlineScript('src/browser/rootRedirect.ts');
+          for (const file of watchFiles) this.addWatchFile(file);
           return `export default ${JSON.stringify(script)}`;
         },
       },
