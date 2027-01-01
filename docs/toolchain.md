@@ -103,7 +103,9 @@ The OPFS reader and importer use synchronous `getSize()` and `close()` methods, 
 as synchronous calls starting in Safari and iPadOS 16.4.
 [WebKit release notes](https://webkit.org/blog/13966/webkit-features-in-safari-16-4/).
 
-In [site/](../site/README.md), `pnpm build` runs Astro and verifies the static output.
+In [site/](../site/README.md), `pnpm build` runs Astro and verifies the static output
+before the viewer is added. It checks the three routes, their landmarks and release
+links, and rejects stray HTML, ZIP files, local paths, inline videos and credentials.
 Astro looks up the latest usable GitHub release once with an optional `GITHUB_TOKEN`
 and prerenders Japanese at `/gashuu/` and `/gashuu/ja/` and English at `/gashuu/en/`.
 Run `mise run check` there for the full gate, including TypeScript and Astro checks.

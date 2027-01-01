@@ -1,6 +1,6 @@
 # Features
 
-For #1006, render `<Features locale={locale} />` once inside the main element of PageShell.
+`LandingPage.astro` renders Features between Hero and Download inside `main`.
 Within `[data-features]`, match `data-feature-trigger`, `data-feature-text` and
 `data-feature-media` by feature ID. Each media wrapper contains one `[data-demo-player]`.
 Without JavaScript all descriptions, shortcuts, posters and MP4 links remain visible.

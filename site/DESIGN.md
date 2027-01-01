@@ -2,12 +2,13 @@
 
 The Slint app theme and root DESIGN.md are separate. The web source of truth
 is [theme.css](src/landing/foundation/theme.css). PageShell loads Tailwind
-and its base reset for the whole document. Never load `src/styles/landing.css`
-on the same page. At cutover (#1006), remove the legacy import from Layout
-for the new routes, set the document language and wrap header, main and
-footer together. Add weight 550 to the Inter font request in `Layout.astro`
-at cutover. With only 400, 500 and 700 available, the primary Action and
-hero display currently render at 700. Keep one shell per page.
+and its base reset for the whole document. Each route uses one PageShell.
+The full-width Header sits outside the rail. The main landmark contains
+Hero, Features, Download and Faq in order. An empty block before Faq
+preserves the preview's `#questions` link. Footer follows main inside
+the same shell so the background spans the credits.
+Layout sets the document language and requests variable weights 400–700
+for Inter and Noto Sans JP, including 550 for the hero and primary action.
 
 ## Foundation
 
@@ -164,4 +165,4 @@ Keep the 2px focus outline and 4px offset clear of clipping. Aim for
 heights. Check wrapping at 200% text size in both languages. Reduced motion
 disables animation, transitions and smooth scrolling. Forced colors hide
 the sheen. Verify keyboard access and FAQ expansion at 320, 390, 901,
-1366 and wide desktop widths during composition.
+1366 and wide desktop widths. Include 768 and 900px when testing the compact layout.

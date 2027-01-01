@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import Fixture from '@/testing/Fixture.astro';
 import { renderAstro } from './renderAstro.ts';
 
-it('renders props, slots, request URL and static React children', async () => {
+it('renders props, slots, request URL and static markup', async () => {
   const html = await renderAstro(Fixture, {
     props: { label: 'Hello' },
     slots: { default: 'Details' },

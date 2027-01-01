@@ -13,10 +13,11 @@ language contracts while the current page stays live.
 ## Decision
 
 Replace custom React prerendering with static Astro routes. Use stable
-Astro, Tailwind CSS and shadcn/ui. After migration, limit React to islands
-where client behavior needs it, including interactive shadcn/ui components.
-Astro hosts the existing React page from 2/11. The React UI layers in
-[ADR-0016](0016-prerendered-landing-page.md) remain in use until 11/11.
+Astro, Tailwind CSS and shadcn/ui. Astro hosted the React page during steps
+2–10. Step 11 completed the migration and retired the UI layers from
+[ADR-0016](0016-prerendered-landing-page.md). The site has no islands.
+Reintroduce `@astrojs/react` and React dependencies with the first island
+that needs them, including any interactive React component from shadcn/ui.
 
 Prerender Japanese and English at build time. Serve Japanese at the root
 and honor a saved locale before the browser language. Preserve the query
@@ -40,17 +41,17 @@ site stays in place.
   and Linux. The deb package is an additional Linux download.
 - `demo.ts` defines `FeatureId` in reading order (spread, zoom, resume),
   `DemoId` (also hero) and `DemoMedia`. Resolve public-root-relative paths
-  once with `sitePath()`. Only `site/src/content/legacyFeatureId.ts` maps
-  the legacy `pageTurns` identifier to `spread`.
+  once with `sitePath()`.
 - `section.ts` freezes `top`, `reading`, `download`, `faq` and `credits`.
-  Preserve `#faq` and map the prototype's `#questions` alias to it in 11/11.
+  An empty block before `#faq` resolves `#questions` without JavaScript.
 - `site/src/content/landing/types.ts` defines readonly section contracts.
   Each copy owner supplies a `Localized<T>` record keyed by `Locale`,
   including captions and alt text. Keep URLs, marks and artwork and license
   names independent of translation.
 - Reserve `site/src/landing/` for components receiving typed props for
-  locale, section copy and any required release or media. Keep DOM behavior
-  in `site/src/browser/` and external I/O in `site/build/`.
+  locale, section copy and any required release or media. Keep section controllers
+  alongside their components, locale scripts in `site/src/browser/` and
+  external I/O in `site/build/`.
 
 ### Design sources
 
@@ -71,7 +72,7 @@ Keep the originals local and git-ignored. CI and production must work without th
 | `.superpowers/gashuu-site-review/gashuu-preview.html` | `66182a921fc9c2b94102d89e499df482e47eea662b239b996e4dbdc0f8c95271` |
 | `.superpowers/gashuu-site-review/gashuu-films.zip` | `51e9ff9057e3fbaca378a9d5122d0a757c33ada38e0b04a47e94f0b710992767` |
 
-### Ownership map
+### Original ownership plan
 
 Paths are relative to `site/`. The last column lists modules under
 `site/src/content/landing/`.
@@ -90,10 +91,9 @@ Paths are relative to `site/`. The last column lists modules under
 | #1005 | `src/landing/endmatter/` | `faq.ts`, `credits.ts` |
 | #1006 | Astro route composition, localized page title and description, anchor alias, legacy removal and CI/Pages | `meta.ts` |
 
-### Migration path
+### Migration history
 
-Keep the current content public through 10/11. The sequence guides work
-order. Only explicit issue dependencies block parallel work.
+The previous page stayed public through 10/11. The original plan follows.
 
 1. **1/11** Define contracts and fixtures and characterize the current output.
 2. **2/11** Host the React page on static Astro routes and retire the custom
@@ -134,6 +134,7 @@ JavaScript runs.
 ## Consequences
 
 Astro owns route generation. Visitors receive localized HTML and download
-links immediately. During migration Astro renders the existing React
-page statically. Shared fixtures let section owners work before the production media
-and release adapters are ready.
+links immediately. `LandingPage.astro` composes one Midnight shell and
+passes the same snapshot to Download and Footer. Route tests build with
+offline fixtures for required success, required failure and optional fallback.
+The build verifies the landing output before Pages merges the viewer.

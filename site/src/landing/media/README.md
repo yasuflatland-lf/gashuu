@@ -1,6 +1,8 @@
 # Shared demo player
 
-The hero (#1002) and feature panels (#1003) use the same Astro component.
+The hero and three feature panels share one Astro component. Each renders a
+poster and a direct MP4 link. The controller attaches video sources only
+after activation.
 Pass a `DemoMedia` with public-root-relative paths, the localized `DemoCopy`
 (label and description), a `PlayerCopy` from `PLAYER_COPY[locale]`, and either
 `hero` or `feature` for the presentation. The component applies the Pages base.

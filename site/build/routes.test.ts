@@ -1,11 +1,12 @@
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { COPY } from '../src/content/index.ts';
-import { LEGACY_FEATURE_IDS } from '../src/content/legacyFeatureId.ts';
-import { FEATURE_IDS } from '../src/domain/demo.ts';
+import { HERO_COPY } from '../src/content/landing/hero.ts';
+import { DEMO_MEDIA } from '../src/content/landing/media.ts';
+import { META_COPY } from '../src/content/landing/meta.ts';
+import { NAVIGATION_COPY } from '../src/content/landing/navigation.ts';
+import { DEMO_IDS } from '../src/domain/demo.ts';
 import { LOCALES } from '../src/domain/locale.ts';
 import {
   LATEST_RELEASE_URL,
@@ -15,7 +16,6 @@ import {
   sitePath,
 } from '../src/domain/site.ts';
 import { sampleRelease } from '../src/testing/sampleRelease.ts';
-import { LandingPage } from '../src/ui/LandingPage.tsx';
 import { verifyOutput } from './verifyOutput.ts';
 
 const files = ['en/index.html', 'index.html', 'ja/index.html'];
@@ -93,43 +93,90 @@ describe.each(files)('%s', (file) => {
   beforeAll(() => {
     html = fallback.get(file) ?? '';
   });
-  it('renders the existing React body with and without downloads', () => {
-    for (const release of [sampleRelease, null]) {
-      const output = (release ? success : fallback).get(file) ?? '';
-      // React's streaming renderer separates adjacent text nodes with empty comments.
-      const body = output
-        .match(/<body>(.*?)<\/body>/s)?.[1]
-        ?.trim()
-        .replaceAll('<!-- -->', '');
-      expect(body).toBe(renderToStaticMarkup(<LandingPage locale={locale} release={release} />));
+  it('composes the localized landmarks and stable fragments in order', () => {
+    for (const page of [html, success.get(file) ?? '']) {
+      const ids = Array.from(page.matchAll(/\sid="([^"]+)"/g), (m) => m[1]);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(ids).toContain('top');
+      expect(page.match(/<\/?(?:header|main|footer)\b/g)).toEqual([
+        '<header',
+        '</header',
+        '<main',
+        '</main',
+        '<footer',
+        '</footer',
+      ]);
+      const main = page.match(/<main>(.*?)<\/main>/s)?.[1] ?? '';
+      expect(Array.from(main.matchAll(/<section\b[^>]*\sid="([^"]+)"/g), (m) => m[1])).toEqual([
+        'reading',
+        'download',
+        'faq',
+      ]);
+      expect(main).toMatch(/<div id="questions"><\/div>\s*<section id="faq"/);
+      expect(page).toContain('<footer id="credits"');
+      expect(Array.from(page.matchAll(/<h1\b[^>]*>(.*?)<\/h1>/gs), (m) => m[1])).toEqual([
+        HERO_COPY[locale].heading,
+      ]);
+      const nav = page.match(/<nav\b.*?<\/nav>/s)?.[0] ?? '';
+      expect(nav).toContain(`aria-label="${NAVIGATION_COPY[locale].navLabel}"`);
+      expect(
+        Array.from(nav.matchAll(/href="#([^"]+)"[^>]*>(.*?)<\/a>/g), (m) => [m[1], m[2]]),
+      ).toEqual(Object.entries(NAVIGATION_COPY[locale].links));
+      expect(page.match(/href="\/gashuu\/app\/"/g)).toHaveLength(2);
+      expect(page).toContain('Pepper&amp;Carrot');
+      expect(page).toContain('CC BY 4.0');
+      expect(Array.from(page.matchAll(/data-feature-trigger="([^"]+)"/g), (m) => m[1])).toEqual([
+        'spread',
+        'zoom',
+        'resume',
+      ]);
     }
   });
-  it('includes the localized heading, credit and all downloads', () => {
-    const html = success.get(file) ?? '';
-    expect(html.includes('gashuu-site.lang')).toBe(file === 'index.html');
-    const english = locale === 'en';
-    expect(html.match(/<h1[^>]*>(.*?)<\/h1>/)?.[1]).toBe(
-      english ? 'A viewer made for<br/>immersive reading' : '没入感を優先した<br/>ビューアー',
+
+  it('keeps all four demos poster-only until activation', () => {
+    const players = html.split(/<div\s+data-demo-player\b/).slice(1);
+    expect(players).toHaveLength(4);
+    expect(html.match(/<video\b/g)).toHaveLength(4);
+    expect(html).not.toMatch(
+      /<source\b|<video\b[^>]*\s(?:src|autoplay)\b|<link\b[^>]*\.(mp4|webm)/i,
     );
-    expect(html.replace(/<[^>]+>/g, '').replaceAll('&amp;', '&')).toContain(
-      english
-        ? 'Artwork: Pepper&Carrot by David Revoy (CC BY 4.0)'
-        : '画面の作品：Pepper&Carrot / David Revoy（CC BY 4.0）',
-    );
-    for (const url of Object.values(sampleRelease.downloads)) {
-      expect(html).toContain(`href="${url}"`);
+    for (const [i, id] of DEMO_IDS.entries()) {
+      const player = players[i];
+      const media = DEMO_MEDIA[id];
+      expect(player).toContain(`data-mp4="${sitePath(media.mp4)}"`);
+      expect(player).toContain(`data-webm="${sitePath(media.webm)}"`);
+      expect(player).toContain(`src="${sitePath(media.poster)}"`);
+      expect(player).toMatch(/<video\b[^>]* preload="none"/);
+      expect(player).toContain(`datetime="PT${[12, 5, 4, 8][i]}S"`);
+      expect(player).toMatch(/<a\b[^>]*data-demo-fallback[^>]*href="[^"]+\.mp4"/);
     }
   });
-  it('omits release details on fallback', () => {
-    expect(html).not.toContain(sampleRelease.tag);
-    expect(html).not.toMatch(/2026年12月6日|December 6, 2026|\.deb/);
+
+  it('uses one fixture release for visible static downloads and footer', () => {
+    const page = success.get(file) ?? '';
+    expect(page.match(/href="[^"]+\/releases\/tag\/[^"]+"[^>]*>\s*([^<]+)/)?.[1].trim()).toBe(
+      sampleRelease.tag,
+    );
+    expect(page).toContain(`datetime="${sampleRelease.publishedOn}"`);
+    expect(page.match(/<div\b[^>]*data-panel\b(?![^>]* hidden)[^>]*>/g)).toHaveLength(3);
+    expect(
+      Array.from(page.matchAll(/href="([^"]+\/releases\/(?:tag|download)\/[^"]+)"/g), (m) => m[1]),
+    ).toEqual([
+      sampleRelease.detailsUrl,
+      ...Object.values(sampleRelease.downloads),
+      sampleRelease.checksumsUrl,
+    ]);
+    expect(page.match(/\d+\.\d\sMB/g)).toEqual([
+      '28.4\u00a0MB',
+      '14.6\u00a0MB',
+      '42.2\u00a0MB',
+      '11.2\u00a0MB',
+    ]);
   });
-  it('serves localized content and stable deep links', () => {
-    expect(html).toContain(`<html lang="${locale}"`);
-    expect(html).toMatch(/<h1\b/);
-    expect(html).toContain('id="reading"');
-    expect(html).toContain('id="faq"');
-    expect(html).toContain('href="#faq"');
+
+  it('falls back to latest without version, file or checksum links', () => {
+    expect(html).toContain(`href="${LATEST_RELEASE_URL}"`);
+    expect(html).not.toMatch(/\/releases\/(download|tag)\/|SHA256SUMS|\bv\d+\.\d+\.\d+|\d\sMB/);
   });
 
   it('links to the app, both languages and existing public assets under one base', () => {
@@ -145,29 +192,9 @@ describe.each(files)('%s', (file) => {
     }
   });
 
-  it('sends all three platform links to the latest release when data is missing', () => {
-    const links = [...html.matchAll(/<a [^>]*href="([^"]+)"[^>]*>(macOS|Windows|Linux)<\/a>/g)];
-    expect(links.map(([, href, name]) => [name, href])).toEqual([
-      ['macOS', LATEST_RELEASE_URL],
-      ['Windows', LATEST_RELEASE_URL],
-      ['Linux', LATEST_RELEASE_URL],
-    ]);
-    expect(html).not.toContain('/releases/download/');
-  });
-
-  it('renders the reading titles in feature order', () => {
-    const reading = html.match(/<section id="reading".*?<\/section>/s)?.[0] ?? '';
-    const titles = [...reading.matchAll(/<h3\b[^>]*>(.*?)<\/h3>/g)].map((match) => match[1]);
-    const columns = COPY[locale].reading.columns;
-    expect(titles).toEqual(
-      FEATURE_IDS.map(
-        (id) => columns.find((column) => LEGACY_FEATURE_IDS[column.id] === id)?.title,
-      ),
-    );
-  });
   it('orders localized metadata, the root-only redirect and browser assets', () => {
     const page = { locale, choosesLanguage: file === 'index.html' };
-    const copy = COPY[locale];
+    const copy = META_COPY[locale];
     const canonical = SITE_ORIGIN + localePath(locale);
     const redirect = html.match(/<script>.*?<\/script>/s)?.[0] ?? '';
     expect(Boolean(redirect)).toBe(page.choosesLanguage);
@@ -183,8 +210,8 @@ describe.each(files)('%s', (file) => {
     const tags = [
       '<meta charset="UTF-8">',
       '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
-      `<title>${copy.meta.title}</title>`,
-      `<meta name="description" content="${copy.meta.description}">`,
+      `<title>${copy.title}</title>`,
+      `<meta name="description" content="${copy.description}">`,
       ...(page.choosesLanguage ? [redirect] : []),
       `<link rel="canonical" href="${canonical}">`,
       ...LOCALES.map(
@@ -194,8 +221,8 @@ describe.each(files)('%s', (file) => {
       `<link rel="alternate" hreflang="x-default" href="${SITE_ORIGIN}${sitePath('')}">`,
       '<meta property="og:type" content="website">',
       '<meta property="og:site_name" content="gashuu">',
-      `<meta property="og:title" content="${copy.meta.title}">`,
-      `<meta property="og:description" content="${copy.meta.description}">`,
+      `<meta property="og:title" content="${copy.title}">`,
+      `<meta property="og:description" content="${copy.description}">`,
       `<meta property="og:url" content="${canonical}">`,
       `<meta property="og:locale" content="${page.locale === 'ja' ? 'ja_JP' : 'en_US'}">`,
       `<meta property="og:locale:alternate" content="${page.locale === 'ja' ? 'en_US' : 'ja_JP'}">`,
@@ -207,7 +234,7 @@ describe.each(files)('%s', (file) => {
       '<link rel="icon" type="image/svg+xml" href="/gashuu/assets/logo-mark-light.svg" media="(prefers-color-scheme: light)">',
       '<link rel="preconnect" href="https://fonts.googleapis.com">',
       '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>',
-      'family=Inter:wght@400;500;700&amp;family=Noto+Sans+JP:wght@400;700&amp;display=swap',
+      'family=Inter:wght@400..700&amp;family=Noto+Sans+JP:wght@400..700&amp;display=swap',
       '</head>',
     ];
     let previous = -1;

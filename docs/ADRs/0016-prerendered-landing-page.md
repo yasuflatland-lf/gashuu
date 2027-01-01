@@ -3,6 +3,9 @@
 - Status: Superseded by ADR-0018
 - Decided: 2026-12-30
 
+The layer table below describes the retired renderer. [ADR-0018](0018-static-astro-landing-page.md)
+records the replacement Astro layouts, sections and build checks.
+
 ## Context
 
 Visitors should see the Japanese or English introduction and download links

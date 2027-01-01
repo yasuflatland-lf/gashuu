@@ -28,7 +28,7 @@ test('the root redirect runs as a classic script and replaces only for English',
     const replace = vi.fn();
     const window = {
       navigator: { languages, language },
-      location: { search: '?from=home', hash: '#faq', replace },
+      location: { search: '?from=home', hash: '#questions', replace },
       get localStorage() {
         if (saved === null) throw new Error('Storage blocked');
         return { getItem: () => saved };
@@ -38,7 +38,7 @@ test('the root redirect runs as a classic script and replaces only for English',
     return replace.mock.calls;
   }
 
-  const english = [['/gashuu/en/?from=home#faq']];
+  const english = [['/gashuu/en/?from=home#questions']];
   expect(run(['en-US', 'ja'], 'ja')).toEqual(english);
   expect(run(['ja-JP'], 'en')).toEqual([]);
   expect(run([], 'ja')).toEqual([]);

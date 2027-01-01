@@ -5,7 +5,7 @@ import { LATEST_RELEASE_URL } from '../src/domain/site.ts';
 import { verifyOutput } from './verifyOutput.ts';
 
 let dir: string;
-const page = `<h1>Viewer</h1><section id="reading"></section><section id="faq"></section><a href="${LATEST_RELEASE_URL}">Download</a>`;
+const page = `<h1>Viewer</h1><section id="reading"></section><section id="download"></section><section id="faq"></section><footer id="credits"></footer><a href="${LATEST_RELEASE_URL}">Download</a>`;
 beforeEach(() => {
   dir = mkdtempSync('node_modules/output-');
   for (const route of ['', 'ja', 'en']) {
@@ -28,6 +28,10 @@ it('rejects empty shells', () => {
   expect(() => verifyOutput(dir)).toThrow();
 });
 it.each([
+  'data:video/mp4;base64,abc',
+  '.superpowers',
+  '/Users/local',
+  'file:///local',
   'private-value',
   'github_pat_abcdefghijk',
   'ghp_abcdefghijk',
@@ -53,3 +57,15 @@ it.each(['', '  ', '<span> </span><br>'])('rejects an empty heading with %j', (c
   writeFileSync(join(dir, 'index.html'), page.replace('Viewer', content));
   expect(() => verifyOutput(dir)).toThrow('Incomplete static page');
 });
+
+it.each(['download', 'credits'])('requires the %s landmark', (id) => {
+  writeFileSync(join(dir, 'index.html'), page.replace(id, 'other'));
+  expect(() => verifyOutput(dir)).toThrow('Incomplete static page');
+});
+it.each(['ja/sample.html', 'preview.HTML', 'en/films.zip', '.superpowers'])(
+  'rejects %s',
+  (file) => {
+    writeFileSync(join(dir, file), '');
+    expect(() => verifyOutput(dir)).toThrow();
+  },
+);

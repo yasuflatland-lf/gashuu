@@ -1,10 +1,8 @@
 ---
-import { Child } from './Child.tsx';
-
 interface Props {
   label: string;
 }
 ---
-<Child label={Astro.props.label} />
+<strong>{Astro.props.label}</strong>
 <slot />
 {Astro.url.pathname}
