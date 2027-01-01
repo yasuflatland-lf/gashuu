@@ -133,8 +133,10 @@ export function setUpDemoPlayer(host: HTMLElement): DemoPlayerController {
     checkVisibility();
   };
 
-  const start = () => {
-    if (state === 'loading' || state === 'video') return;
+  const start = function (this: HTMLElement) {
+    if (state === 'loading' || state === 'video' || hidden()) return;
+    // Some browsers leave focus outside the player on a mouse click.
+    if (doc.activeElement !== this) this.focus({ preventScroll: true });
     claimPlayback();
     interrupted = false;
     sources = [];

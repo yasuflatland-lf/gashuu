@@ -190,6 +190,23 @@ test('only activation loads media even on screen, and ended restores focus', asy
   expect(play.focus).toHaveBeenCalledWith(focusOptions);
 });
 
+test.each(['play', 'retry'] as const)(
+  'focuses the video when the browser leaves focus outside on a %s click',
+  async (button) => {
+    const player = setup();
+    if (button === 'retry') {
+      player.video.play.mockRejectedValueOnce(new DOMException('', 'NotAllowedError'));
+      player.play.click();
+      await Promise.resolve();
+    }
+    page.activeElement = page;
+    player[button].fire('click');
+    await Promise.resolve();
+    expect(player.video.focus).toHaveBeenCalledWith(focusOptions);
+    expect(page.activeElement).toBe(player.video);
+  },
+);
+
 test('Space ends paused when Chrome also toggles on keyup', async () => {
   vi.useFakeTimers();
   const { play, video } = setup();
@@ -474,6 +491,7 @@ test.each(['offscreen', 'tab', 'panel'])(
   async (reason) => {
     const { host, observer, video, play } = setup();
     play.click();
+    play.focus.mockClear();
     if (reason === 'panel') host.hidden = true;
     if (reason === 'tab') page.visibility('hidden');
     if (reason === 'offscreen') observer.show(false);

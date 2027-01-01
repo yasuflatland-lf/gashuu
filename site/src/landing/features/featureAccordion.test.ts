@@ -33,15 +33,19 @@ function fixture() {
     ownerDocument: page,
     querySelector: (key: string) => nodes.get(key),
   } as unknown as HTMLElement;
-  function entry(id: FeatureId) {
-    const trigger = Object.assign(new Control(), {
+  function focusableControl() {
+    const control = Object.assign(new Control(), {
       focus: vi.fn(() => {
-        page.activeElement = trigger;
+        page.activeElement = control;
       }),
     });
+    return control;
+  }
+  function entry(id: FeatureId) {
+    const trigger = focusableControl();
     const text = { hidden: false, contains: (target: unknown) => target === text };
-    const play = new Control();
-    const video = Object.assign(new Control(), {
+    const play = focusableControl();
+    const video = Object.assign(focusableControl(), {
       src: '',
       paused: true,
       currentTime: 0,
@@ -142,7 +146,7 @@ test.each(['video', 'text'] as const)(
 );
 
 test('rapid selection cancels pending playback and stops playing clips without stealing focus', async () => {
-  const { spread, zoom, resume, check } = fixture();
+  const { page, spread, zoom, resume, check } = fixture();
   let finish!: () => void;
   spread.video.play.mockImplementationOnce(
     () =>
@@ -152,11 +156,13 @@ test('rapid selection cancels pending playback and stops playing clips without s
   );
   spread.play.click();
   expect(spread.play.attributes.get('aria-disabled')).toBe('true');
+  page.activeElement = page;
   zoom.trigger.click();
   expect(spread.video.src).toBe('');
   zoom.play.click();
   await Promise.resolve();
   expect(zoom.video.paused).toBe(false);
+  page.activeElement = page;
   resume.trigger.click();
   expect(zoom.video.paused).toBe(true);
   resume.play.click();
