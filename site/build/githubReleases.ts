@@ -17,7 +17,11 @@ function parseAsset(value: unknown) {
     throw new Error('Unexpected JSON in release asset');
   }
   if ('state' in value && value.state !== 'uploaded') return [];
-  return [{ name: value.name, url: value.browser_download_url }];
+  const asset = { name: value.name, url: value.browser_download_url };
+  const { size } = value;
+  return typeof size === 'number' && Number.isSafeInteger(size) && size > 0
+    ? [{ ...asset, size }]
+    : [asset];
 }
 
 function parseCandidate(value: unknown): ReleaseCandidate {
