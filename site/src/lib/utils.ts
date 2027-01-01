@@ -6,7 +6,7 @@ export const cn = createCn({
       text: ['display', 'heading', 'subhead', 'body', 'note', 'nav'],
       spacing: [
         'section',
-        'block',
+        'group',
         'label',
         'fib-5',
         'fib-8',

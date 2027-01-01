@@ -20,6 +20,15 @@ it('scans Midnight sources but skips TS and TSX tests in each directory', async 
   expect(output.match(/\.p-\d+/g)).toEqual(['.p-1', '.p-2', '.p-3', '.p-4']);
 });
 
+it('keeps inline-block limited to the display property', async () => {
+  const output = await buildTailwindCss('src/landing/foundation/theme.css', {
+    'src/landing/Hero.astro': '<span class="inline-block"></span>',
+  });
+  const rules = [...output.matchAll(/\.inline-block\s*\{([^}]+)\}/g)];
+  expect(rules).toHaveLength(1);
+  expect(rules[0][1]).toMatch(/^\s*display:\s*inline-block;?\s*$/);
+});
+
 it('sets the ring color before focus in the overridable base layer', () => {
   const base = css.split('@layer base {')[1]?.split('\n}')[0];
   const resting = base?.match(/\.midnight \*\s*\{([^}]+)\}/)?.[1] ?? '';
@@ -107,7 +116,7 @@ it('switches inherited spacing, type and sheen at the rail breakpoint', () => {
   const [wide, compact] = css.split(/@container\s*\(max-width: 900px\)\s*\{\s*\.midnight > \*/);
   for (const [name, desktop, small] of [
     ['--section-space', '110px', '68px'],
-    ['--block-space', '68px', '42px'],
+    ['--group-space', '68px', '42px'],
     ['--label-space', '26px', '21px'],
     ['--heading-size', '2.125rem', '1.625rem'],
     ['filter', 'blur(34px)', 'blur(17px)'],
