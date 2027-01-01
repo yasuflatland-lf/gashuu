@@ -26,6 +26,7 @@ source, the divergence is called out in each ADR's "Implementation notes (as-bui
 | [0014](0014-web-decodes-pages-with-the-browser-native-decoder.md) | Web decodes pages with the browser-native decoder | Accepted |
 | [0015](0015-web-build-architecture.md) | Web build architecture | Accepted |
 | [0016](0016-prerendered-landing-page.md) | Prerendered landing page | Accepted |
+| [0017](0017-silver-logo.md) | Share the Silver logo across gashuu surfaces | Accepted |
 
 ## Conventions
 

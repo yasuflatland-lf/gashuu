@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3.3825 -13.88908 95.77816 95.77816">
+  <title>gashuu · Silver</title>
+  <defs>
+    <linearGradient id="gs1000" x1="0" y1="0" x2="0.72" y2="1">
+      <stop offset="0" stop-color="#D8E4F3"/>
+      <stop offset="0.55" stop-color="#ACBDD4"/>
+      <stop offset="1" stop-color="#7488A8"/>
+    </linearGradient>
+    <linearGradient id="gs1001" x1="0.84" y1="0.02" x2="0.22" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.49" stop-color="#DBE6F5"/>
+      <stop offset="1" stop-color="#9BAFCA"/>
+    </linearGradient>
+    <linearGradient id="gs1002" x1="1" y1="0.18" x2="0" y2="0.86">
+      <stop offset="0" stop-color="#8CB9FF"/>
+      <stop offset="0.55" stop-color="#5B8CFF"/>
+      <stop offset="1" stop-color="#4162C7"/>
+    </linearGradient>
+  </defs>
+  <g class="shape">
+    <path fill="url(#gs1000)" d="M0 12.9868443825 A55.0131556175 55.0131556175 0 0 1 40.49342219125 40.49342219125 L34 68 A89.0131556175 89.0131556175 0 0 1 0 12.9868443825Z"/>
+    <path fill="url(#gs1001)" d="M42.02631123499 68 L48.51973342624 40.49342219125 A34 34 0 0 1 48.6504221413 39.95917791761 A55.0131556175 55.0131556175 0 0 1 89.0131556175 0 L76.02631123499 34Z"/>
+    <path fill="url(#gs1002)" d="M55.0131556175 68 A34 34 0 0 1 85.48175919237 49.1693911168 L80.52122604486 61.78307306448 A55.0131556175 55.0131556175 0 0 0 55.0131556175 68Z"/>
+  </g>
+</svg>
