@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fetchReleaseCandidates, loadRelease } from './githubReleases.ts';
 
@@ -14,6 +15,22 @@ const release = {
     }),
   ),
 };
+
+const checksum = {
+  name: 'SHA256SUMS',
+  browser_download_url: 'https://example.org/sums',
+  state: 'uploaded',
+};
+
+it('matches the packages and checksum upload in the release workflow', () => {
+  const path = new URL('../../.github/workflows/release.yml', import.meta.url);
+  const workflow = readFileSync(path, 'utf8').replace(
+    /\$\{TAG\}|\$env:TAG|\$\{\{ env\.TAG \}\}/g,
+    release.tag_name,
+  );
+  for (const asset of release.assets) expect(workflow).toContain(asset.name);
+  expect(workflow).toContain('gh release upload "$TAG" SHA256SUMS ');
+});
 
 describe('fetchReleaseCandidates', () => {
   it.each([undefined, '', ' \n', 'secret', ' secret\n'])('sets headers for %j', async (token) => {
@@ -81,10 +98,15 @@ afterEach(() => {
 describe.each([true, false])('loadRelease required=%s', (required) => {
   it('returns the selected release without warning', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const fetch = async () => Response.json([release]);
-    const result = await loadRelease({ required, fetch });
+    const assets = [...release.assets, checksum];
+    const fetch = vi.fn(async () => Response.json([{ ...release, assets }]));
+    const token = 'private-credential';
+    const result = await loadRelease({ required, fetch, token });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(result)).not.toContain(token);
     expect(result?.tag).toBe('v1.2.3');
     expect(result?.downloads.deb).toBe('https://example.org/amd64.deb');
+    expect(result?.checksumsUrl).toBe(checksum.browser_download_url);
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -114,15 +136,43 @@ describe.each([true, false])('loadRelease required=%s', (required) => {
     },
   ])('reports $name', async ({ fetch, reason }) => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const result = loadRelease({ required, fetch });
+    const token = 'private-credential';
+    const result = loadRelease({ required, fetch, token });
     if (required) {
       await expect(result).rejects.toThrow(reason);
+      await expect(result).rejects.not.toThrow(token);
       expect(warn).not.toHaveBeenCalled();
     } else {
       await expect(result).resolves.toBeNull();
       expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(reason));
+      expect(warn).toHaveBeenCalledWith(expect.not.stringContaining(token));
     }
   });
+});
+
+it.each([undefined, null, '42', -1, 1.5, 0, Number.MAX_SAFE_INTEGER + 1])(
+  'keeps the release and omits unusable size %j',
+  async (size) => {
+    const [macos, windows, linux, deb] = release.assets;
+    const assets = [{ ...macos, size }, { ...windows, size: 42 }, linux, deb];
+    const fetch = async () => Response.json([{ ...release, assets }]);
+    const result = await loadRelease({ required: true, fetch });
+    expect(result?.sizes).toStrictEqual({ windows: 42 });
+    expect(result?.checksumsUrl).toBeNull();
+  },
+);
+
+it('rejects a release with a pending package', async () => {
+  const assets = [...release.assets];
+  assets[0] = { ...assets[0], state: 'starter' };
+  const fetch = async () => Response.json([{ ...release, assets }]);
+  await expect(loadRelease({ required: true, fetch })).rejects.toThrow(/no usable release/i);
+});
+
+it('selects a release with a pending checksum without linking to it', async () => {
+  const assets = [...release.assets, { ...checksum, state: 'starter' }];
+  const fetch = async () => Response.json([{ ...release, assets }]);
+  expect((await loadRelease({ required: true, fetch }))?.checksumsUrl).toBeNull();
 });
 
 it('redacts the token in errors, causes and warnings', async () => {
