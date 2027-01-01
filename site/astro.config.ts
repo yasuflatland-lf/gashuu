@@ -1,4 +1,3 @@
-import react from '@astrojs/react';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'astro/config';
 import { bundleInlineScript } from './build/inlineScript.ts';
@@ -11,7 +10,6 @@ export default defineConfig({
   base: SITE_BASE,
   output: 'static',
   outDir: './dist',
-  integrations: [react()],
   build: { inlineStylesheets: 'never' },
   vite: {
     build: { assetsInlineLimit: 0 },

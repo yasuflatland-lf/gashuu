@@ -53,6 +53,6 @@ class SonarTests(unittest.TestCase):
              "sonar.rust.lcov.reportPaths=coverage/lcov.info",
              # The only analysis exclusion is copy-paste detection on the
              # bilingual landing copy modules and their fixture.
-             "sonar.cpd.exclusions=site/src/content/ja.ts,site/src/content/en.ts,"
+             "sonar.cpd.exclusions="
              "site/src/content/landing/*.ts,site/src/testing/sampleLandingCopy.ts"],
         )

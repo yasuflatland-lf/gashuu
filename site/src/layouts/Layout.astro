@@ -1,19 +1,18 @@
 ---
 import redirect from 'virtual:root-redirect';
-import type { SiteCopy } from '@/content/copy.ts';
+import type { MetaCopy } from '@/content/landing/types.ts';
 import { LOCALES, type Locale } from '@/domain/locale.ts';
 import { localePath, SITE_BASE, SITE_ORIGIN, sitePath } from '@/domain/site.ts';
-import '@/styles/landing.css';
 
 interface Props {
   locale: Locale;
   chooseLanguage?: boolean;
-  meta: SiteCopy['meta'];
+  meta: MetaCopy;
 }
 
 const { chooseLanguage, locale, meta } = Astro.props;
 const canonical = SITE_ORIGIN + localePath(locale);
-const fonts = 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&family=Noto+Sans+JP:wght@400;700&display=swap';
+const fonts = 'https://fonts.googleapis.com/css2?family=Inter:wght@400..700&family=Noto+Sans+JP:wght@400..700&display=swap';
 ---
 <!doctype html>
 <html lang={locale}>
@@ -44,7 +43,6 @@ const fonts = 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&f
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href={fonts} />
-    <script src="../browser/main.ts"></script>
   </head>
   <body><slot /></body>
 </html>

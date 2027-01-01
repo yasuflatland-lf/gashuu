@@ -63,6 +63,11 @@ class Video extends Control {
     this.dispatchEvent(event);
     return event.defaultPrevented;
   }
+  keyup(key: string) {
+    const event = Object.assign(new Event('keyup', { cancelable: true }), { key });
+    this.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
   muted = false;
   error: Error | null = null;
   private source = '';
@@ -145,6 +150,7 @@ beforeEach(() => {
 afterEach(() => {
   for (const host of observers.keys()) setUpDemoPlayer(host as HTMLElement).destroy();
   observers.clear();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -184,24 +190,89 @@ test('only activation loads media even on screen, and ended restores focus', asy
   expect(play.focus).toHaveBeenCalledWith(focusOptions);
 });
 
+test.each(['play', 'retry'] as const)(
+  'focuses the video when the browser leaves focus outside on a %s click',
+  async (button) => {
+    const player = setup();
+    if (button === 'retry') {
+      player.video.play.mockRejectedValueOnce(new DOMException('', 'NotAllowedError'));
+      player.play.click();
+      await Promise.resolve();
+    }
+    page.activeElement = page;
+    player[button].fire('click');
+    await Promise.resolve();
+    expect(player.video.focus).toHaveBeenCalledWith(focusOptions);
+    expect(page.activeElement).toBe(player.video);
+  },
+);
+
+test('Space ends paused when Chrome also toggles on keyup', async () => {
+  vi.useFakeTimers();
+  const { play, video } = setup();
+  play.click();
+  await Promise.resolve();
+  video.keydown(' ');
+  video.keyup(' ');
+  video.paused = !video.paused;
+  vi.runAllTimers();
+  expect(video.paused).toBe(true);
+});
+
+test.each(['focusout', 'reset'] as const)('%s clears a held Space', async (reason) => {
+  const { play, video, controller } = setup();
+  play.click();
+  await Promise.resolve();
+  video.keydown(' ');
+  if (reason === 'reset') controller.reset();
+  else video.fire('focusout');
+  expect(video.keyup(' ')).toBe(false);
+});
+
+test.each(['reset', 'destroy'] as const)('%s invalidates a queued Space', async (reason) => {
+  vi.useFakeTimers();
+  const { play, video, controller } = setup();
+  play.click();
+  await Promise.resolve();
+  video.keydown(' ');
+  video.keyup(' ');
+  controller[reason]();
+  if (reason === 'reset') {
+    play.click();
+    await Promise.resolve();
+  }
+  video.pause.mockClear();
+  vi.runAllTimers();
+  expect(video.pause).not.toHaveBeenCalled();
+});
+
 test('Space prevents scrolling and toggles playback once per press', async () => {
+  vi.useFakeTimers();
   const { play, video, observer } = setup();
   play.click();
   await Promise.resolve();
   expect(page.activeElement).toBe(video);
   expect(video.keydown(' ')).toBe(true);
-  expect(video.paused).toBe(true);
   expect(video.keydown(' ', { repeat: true })).toBe(true);
+  expect(video.keyup(' ')).toBe(true);
+  expect(video.paused).toBe(false);
+  vi.runAllTimers();
+  expect(video.paused).toBe(true);
   expect(video.play).toHaveBeenCalledOnce();
   expect(video.keydown(' ')).toBe(true);
+  expect(video.keyup(' ')).toBe(true);
+  vi.runAllTimers();
   expect(video.paused).toBe(false);
   observer.show(false);
   video.keydown(' ');
+  video.keyup(' ');
+  vi.runAllTimers();
   expect(video.play).toHaveBeenCalledTimes(3);
   expect(video.paused).toBe(true);
 });
 
 test('a rejected Space resume leaves the peer playing', async () => {
+  vi.useFakeTimers();
   const a = setup();
   const b = setup();
   a.play.click();
@@ -211,14 +282,19 @@ test('a rejected Space resume leaves the peer playing', async () => {
   a.video.focus(focusOptions);
   a.video.play.mockRejectedValueOnce(new Error());
   a.video.keydown(' ');
+  a.video.keyup(' ');
+  vi.runAllTimers();
   await Promise.resolve();
   expect(a.video.play).toHaveBeenCalledTimes(2);
   expect(b.video.paused).toBe(false);
   a.video.keydown(' ');
+  a.video.keyup(' ');
+  vi.runAllTimers();
   expect(b.video.paused).toBe(true);
 });
 
 test('Space respects shortcuts, handled events and Tab into native controls', async () => {
+  vi.useFakeTimers();
   const { play, video } = setup();
   play.click();
   await Promise.resolve();
@@ -228,10 +304,13 @@ test('Space respects shortcuts, handled events and Tab into native controls', as
   video.keydown(' ', {}, true);
   expect(video.keydown('Tab')).toBe(false);
   expect(video.keydown(' ')).toBe(false);
+  expect(video.keyup(' ')).toBe(false);
   expect(video.pause).not.toHaveBeenCalled();
   video.fire('focusout');
   video.focus(focusOptions);
   expect(video.keydown(' ')).toBe(true);
+  expect(video.keyup(' ')).toBe(true);
+  vi.runAllTimers();
   expect(video.paused).toBe(true);
 });
 
@@ -412,6 +491,7 @@ test.each(['offscreen', 'tab', 'panel'])(
   async (reason) => {
     const { host, observer, video, play } = setup();
     play.click();
+    play.focus.mockClear();
     if (reason === 'panel') host.hidden = true;
     if (reason === 'tab') page.visibility('hidden');
     if (reason === 'offscreen') observer.show(false);

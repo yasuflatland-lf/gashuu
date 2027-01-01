@@ -1,6 +1,8 @@
 # Shared demo player
 
-The hero (#1002) and feature panels (#1003) use the same Astro component.
+The hero and three feature panels share one Astro component. Each renders a
+poster and a direct MP4 link. The controller attaches video sources only
+after activation.
 Pass a `DemoMedia` with public-root-relative paths, the localized `DemoCopy`
 (label and description), a `PlayerCopy` from `PLAYER_COPY[locale]`, and either
 `hero` or `feature` for the presentation. The component applies the Pages base.
@@ -38,7 +40,9 @@ exclusivity is automatic across all players in the document. A consumer
 hiding a panel must call `resetDemoPlayer` on the player's
 `[data-demo-player]` host before hiding it. Move focus to the accordion
 trigger first if focus is inside the panel.
-Space toggles playback on the focused video. After Tab, the browser
+Activating Play or Retry moves focus to the video without scrolling when
+playback starts, unless focus has left the player or the panel is hidden.
+Releasing Space toggles playback on the focused video. After Tab, the browser
 handles Space until focus leaves the video.
 
 ```ts

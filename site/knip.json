@@ -1,5 +1,5 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": ["src/browser/main.ts", "src/browser/rootRedirect.ts"],
-  "project": ["src/**/*.{ts,tsx,astro,css}", "build/**/*.{ts,tsx}", "*.config.ts"]
+  "entry": ["src/browser/rootRedirect.ts"],
+  "project": ["src/**/*.{ts,astro,css}", "build/**/*.ts", "*.config.ts"]
 }

@@ -5,6 +5,8 @@ import type { NavSectionId } from '../../domain/section.ts';
 
 export type Localized<T> = Readonly<Record<Locale, T>>;
 
+export type MetaCopy = Readonly<{ title: string; description: string }>;
+
 export type NavigationCopy = Readonly<{
   /** Accessible name of the navigation landmark. */
   navLabel: string;

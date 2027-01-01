@@ -79,6 +79,10 @@ test.each(LOCALES)(
       const label = copy.platforms[platform];
       const button = buttons[index];
       expect(button).toContain('flex-1');
+      for (const utility of ['flex-col', 'pt-fib-8', 'pb-fib-13']) {
+        expect(button).toContain(`@max-[536px]:${utility}`);
+        expect(button).not.toContain(`@max-wide:${utility}`);
+      }
       expect(button).toContain('type="button"');
       expect(button).toContain(`aria-pressed="${index === 0}"`);
       expect(content(button)).toBe(label.name);

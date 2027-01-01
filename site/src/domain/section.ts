@@ -9,7 +9,7 @@ export const NAV_SECTION_IDS = [
 ] as const satisfies readonly SectionId[];
 export type NavSectionId = (typeof NAV_SECTION_IDS)[number];
 
-/** Wire the prototype anchor to the public FAQ at integration (11/11). */
+/** Preserve preview links alongside the public section IDs. */
 export const SECTION_ALIASES = { questions: 'faq' } as const satisfies Readonly<
   Record<string, SectionId>
 >;

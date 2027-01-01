@@ -16,11 +16,11 @@ globalThis.fetch = async () => {
       prerelease: false,
       published_at: `${publishedOn}T12:00:00Z`,
       html_url: `${REPOSITORY_URL}/releases/tag/${tag}`,
-      assets: urls.map((url) => ({
+      assets: urls.map((url, index) => ({
         name: url.split('/').at(-1),
         browser_download_url: url,
         state: 'uploaded',
-        size: url.endsWith('SHA256SUMS') ? 425 : 12500000,
+        size: url.endsWith('SHA256SUMS') ? 425 : Object.values(sampleRelease.sizes)[index],
       })),
     },
   ]);

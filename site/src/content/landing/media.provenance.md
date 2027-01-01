@@ -39,7 +39,8 @@ An earlier gashuu desktop recording shows Japanese pages in a 31-page folder lab
 `ep07`, with window chrome, pointer, thumbnail strip and page slider visible. The approved
 inputs do not document the exact episode or page selection. Frame comparison matches
 9.4–21.4 s of `site/public/assets/view_demo.mp4`, retimed to 30 fps at the original
-900×634 size. The PNG matches the hero at about 6.5 s.
+900×634 size. The original MP4 was removed at cutover and remains in Git history.
+The PNG matches the hero at about 6.5 s.
 
 A credits page visible in the first frames of the recording reads 'Creative Commons Attribution 3.0
 Unported', while this record and issue #999 state CC BY 4.0; the license is to be confirmed.

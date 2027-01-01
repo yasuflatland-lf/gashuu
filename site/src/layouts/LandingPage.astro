@@ -1,0 +1,45 @@
+---
+import { releaseSnapshot } from '../../build/releaseSnapshot.ts';
+import { HERO_COPY } from '@/content/landing/hero.ts';
+import { META_COPY } from '@/content/landing/meta.ts';
+import { NAVIGATION_COPY } from '@/content/landing/navigation.ts';
+import type { Locale } from '@/domain/locale.ts';
+import { SECTION_ALIASES } from '@/domain/section.ts';
+import Download from '@/landing/download/Download.astro';
+import Faq from '@/landing/endmatter/Faq.astro';
+import Footer from '@/landing/endmatter/Footer.astro';
+import Features from '@/landing/features/Features.astro';
+import PageShell from '@/landing/foundation/PageShell.astro';
+import Header from '@/landing/intro/Header.astro';
+import Hero from '@/landing/intro/Hero.astro';
+import Layout from './Layout.astro';
+
+interface Props {
+  locale: Locale;
+  chooseLanguage?: boolean;
+}
+
+const { chooseLanguage, locale } = Astro.props;
+const release = await releaseSnapshot();
+---
+<Layout chooseLanguage={chooseLanguage} locale={locale} meta={META_COPY[locale]}>
+  <PageShell>
+    <Header locale={locale} copy={NAVIGATION_COPY[locale]} />
+    <main>
+      <Hero locale={locale} copy={HERO_COPY[locale]} />
+      <Features locale={locale} />
+      <Download locale={locale} release={release} />
+      {Object.entries(SECTION_ALIASES).map(([alias, target]) =>
+        target === 'faq' && <div id={alias}></div>
+      )}
+      <Faq locale={locale} />
+    </main>
+    <Footer locale={locale} release={release} />
+  </PageShell>
+</Layout>
+
+<script>
+  import { realignAnchor } from '@/browser/realignAnchor.ts';
+
+  realignAnchor(window);
+</script>
