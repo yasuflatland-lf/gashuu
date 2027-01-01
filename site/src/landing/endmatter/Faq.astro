@@ -1,0 +1,46 @@
+---
+import type { Locale } from '../../domain/locale.ts';
+import { REPOSITORY_URL } from '../../domain/site.ts';
+import Container from '../foundation/Container.astro';
+import SectionHeading from '../foundation/SectionHeading.astro';
+import { FAQ_COPY } from './endmatterCopy.ts';
+
+interface Props {
+  locale: Locale;
+}
+
+const { heading, entries } = FAQ_COPY[Astro.props.locale];
+---
+
+<section id="faq" aria-labelledby="faq-title">
+  <Container class="border-t border-border py-section">
+    <SectionHeading id="faq-title">{heading}</SectionHeading>
+    <div class="mx-auto max-w-[830px] text-left text-body">
+      {entries.map((entry) => (
+        <details class="group border-t border-border last:border-b">
+          <summary
+            class="flex cursor-pointer list-none items-center justify-between gap-fib-21 py-label font-medium tracking-[0.01em] hover:text-link group-open:text-link [&::-webkit-details-marker]:hidden"
+          >
+            {entry.question}
+            <svg class="size-4 shrink-0 stroke-current" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M1 8h14" />
+              <path class="group-open:hidden" d="M8 1v14" />
+            </svg>
+          </summary>
+          <p class="mb-fib-21 max-w-[80ch] pr-fib-34 text-balance tracking-[0.025em] text-subtle @max-wide:pr-fib-8">
+            {entry.answer}{entry.id === 'macos' && (
+              <>
+                {' '}<a
+                  class="text-link underline underline-offset-[3px]"
+                  href={`${REPOSITORY_URL}#macos-release-install`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >{entry.linkLabel} <span aria-hidden="true">↗</span></a>
+              </>
+            )}
+          </p>
+        </details>
+      ))}
+    </div>
+  </Container>
+</section>

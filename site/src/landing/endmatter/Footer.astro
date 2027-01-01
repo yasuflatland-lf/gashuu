@@ -1,0 +1,50 @@
+---
+import { cn } from '@/lib/utils.ts';
+import type { Locale } from '../../domain/locale.ts';
+import { RELEASE_HISTORY_URL, type Release } from '../../domain/release.ts';
+import { actionClass } from '../foundation/actions.ts';
+import Container from '../foundation/Container.astro';
+import { CREDITS_COPY } from './endmatterCopy.ts';
+
+interface Props {
+  locale: Locale;
+  release: Release | null;
+}
+
+const { locale, release } = Astro.props;
+const copy = CREDITS_COPY[locale];
+const row = 'flex flex-wrap justify-center text-note @max-[381px]:text-[0.8125rem] @max-[356px]:text-[0.75rem]';
+const releaseLink = actionClass('text', 'gap-fib-8 whitespace-nowrap text-[length:inherit] font-normal');
+const icon = 'size-[1em] fill-none stroke-current stroke-[1.55]';
+const creditLink = 'text-link underline-offset-4 hover:underline';
+---
+
+<footer id="credits">
+  <Container class="flex flex-col items-center gap-fib-13 border-t border-border pt-fib-42 pb-block text-center @wide:w-[min(87.64%,1180px)]">
+    <div class={cn(row, 'mb-fib-13 gap-fib-34 @max-wide:gap-fib-21')}>
+      <a class={releaseLink} href={RELEASE_HISTORY_URL} target="_blank" rel="noopener noreferrer">
+        {copy.releaseHistory}
+        <svg class={icon} viewBox="0 0 20 20" aria-hidden="true">
+          <path d="M4 16 16 4M5 4h11v11" />
+        </svg>
+      </a>
+      {release?.checksumsUrl && (
+        <a class={releaseLink} href={release.checksumsUrl}>
+          SHA256SUMS
+          <svg class={icon} viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M10 2v12m-5-5 5 5 5-5M3 17h14" />
+          </svg>
+        </a>
+      )}
+    </div>
+    <span class="text-note font-medium tracking-[0.035em] text-footer-foreground">{copy.copyright}</span>
+    <span class={cn(row, 'items-baseline gap-x-fib-13 whitespace-nowrap text-subtle @max-wide:gap-x-fib-8')}>
+      <a class={creditLink} href="https://www.peppercarrot.com/" target="_blank" rel="noopener">Pepper&amp;Carrot</a>
+      <span aria-hidden="true" class="opacity-64">/</span>
+      <span>David Revoy</span>
+      <span aria-hidden="true" class="opacity-64">·</span>
+      <a class={creditLink} href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>
+    </span>
+    <span class="text-[0.75rem] leading-[1.65] text-subtle">{copy.modificationNotice}</span>
+  </Container>
+</footer>
