@@ -6,8 +6,8 @@ export const DEMO_MEDIA: DemoMediaMap = {
     poster: 'assets/demos/hero.png',
     mp4: 'assets/demos/hero.mp4',
     webm: 'assets/demos/hero.webm',
-    width: 900,
-    height: 634,
+    width: 1800,
+    height: 1268,
     seconds: 12,
   },
   spread: {
