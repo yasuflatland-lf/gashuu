@@ -145,7 +145,7 @@ for (const id of DEMO_IDS) {
 
   it(`${id} uses the approved frame, duration and base-relative paths`, () => {
     expect(media.id).toBe(id);
-    expect([width, height]).toEqual(hero ? [900, 634] : [1280, 792]);
+    expect([width, height]).toEqual(hero ? [1800, 1268] : [1280, 792]);
     expect(seconds).toBe(durations[id]);
     const paths = [media.poster, media.mp4, media.webm];
     const expected = [hero ? 'png' : 'jpg', 'mp4', 'webm'].map(
